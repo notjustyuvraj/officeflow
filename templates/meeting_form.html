@@ -1,0 +1,72 @@
+{% extends 'base.html' %}{% block title %}{{ page_title }} · OfficeFlow{% endblock %}
+{% block content %}
+<div class="content-narrow">
+  <div class="page-heading"><div><div class="eyebrow">MEETINGS</div><h1>{{ page_title }}</h1><p class="muted">Use one form for internal meetings and startup pitches or demos.</p>{% if meeting and meeting.meeting_request_id %}<p class="help-text">This meeting will be linked to a founder's meeting request.</p>{% endif %}</div><a class="text-link" href="{{ url_for('meetings_page') }}">← Back to meetings</a></div>
+  <div class="panel">
+    <form method="post" enctype="multipart/form-data" class="form-stack" id="meeting-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="meeting_request_id" value="{{ meeting.meeting_request_id if meeting and meeting.meeting_request_id else '' }}">
+      <label>Meeting type
+        <select name="meeting_type" id="meeting-type">
+          <option value="INTERNAL" {% if not meeting or not meeting.is_startup %}selected{% endif %}>Internal meeting</option>
+          <option value="STARTUP" {% if meeting and meeting.is_startup %}selected{% endif %}>Startup meeting (confidential)</option>
+        </select>
+      </label>
+      <label>Meeting title<input name="title" required maxlength="160" value="{{ meeting.title if meeting else '' }}" placeholder="e.g. Weekly team review or Startup pitch"></label>
+      <div class="form-grid"><label>Date<input type="date" name="meeting_date" required value="{{ meeting.meeting_date if meeting else today }}"></label><label>Start time<input type="time" name="start_time" id="meeting-start" required value="{{ meeting.start_time if meeting else '' }}"></label><label>End time<input type="time" name="end_time" id="meeting-end" required value="{{ meeting.end_time if meeting else '' }}"></label></div>
+      <p class="help-text" id="meeting-duration" aria-live="polite">Duration will be calculated from the start and end times.</p>
+      <label>Location or meeting link<input name="location" value="{{ meeting.location if meeting else '' }}" placeholder="Meeting room or video link"></label>
+      <label>Agenda<textarea name="agenda" rows="4" placeholder="What will be discussed?">{{ meeting.agenda if meeting else '' }}</textarea></label>
+      <label>Internal attendees <span class="help-text">Hold Ctrl (Windows) to select more than one. The organizer is added automatically.</span>
+        <select name="attendee_user_ids" multiple size="5">
+          {% for person in users %}<option value="{{ person.id }}" {% if meeting and person.id|string in meeting.attendee_user_ids %}selected{% endif %}>{{ person.full_name }} · {{ person.role|title }}</option>{% endfor %}
+        </select>
+      </label>
+      <div class="startup-fields" id="startup-fields">
+        <div class="section-note"><b>Startup details</b><span>Only administrators and the organizer can view these fields later.</span></div>
+        <label>Related startup (optional)
+          <select name="startup_id"><option value="">No startup linked</option>{% for startup in startups %}<option value="{{ startup.id }}" {% if meeting and meeting.startup_id|string == startup.id|string %}selected{% endif %}>{{ startup.name }}{% if startup.stage %} · {{ startup.stage }}{% endif %}</option>{% endfor %}</select>
+          {% if not startups %}<span class="help-text">Create a startup profile first from the Startups page.</span>{% endif %}
+        </label>
+        <label>Investor name / company<input name="investor" value="{{ meeting.investor if meeting else '' }}" placeholder="Investor or company name"></label>
+        <label>Pitch deck link<input type="url" name="pitch_deck_link" value="{{ meeting.pitch_deck_link if meeting else '' }}" placeholder="https://..."></label>
+        <label class="confirm-label"><input type="checkbox" name="nda_required" {% if meeting and meeting.nda_required %}checked{% endif %}> NDA required</label>
+        <label>External attendee emails <span class="help-text">One email per line, or separate with commas. External guests get no portal account.</span>
+          <textarea name="external_emails" rows="3" placeholder="founder@example.com&#10;investor@example.com">{{ meeting.external_emails if meeting else '' }}</textarea>
+        </label>
+      </div>
+      <label>Optional attachments <span class="help-text">PDF, Office documents, images, text, CSV or ZIP · max 10 MB each.</span><input type="file" name="attachments" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip"></label>
+      <div><button class="btn btn-primary" type="submit">Save meeting</button></div>
+    </form>
+  </div>
+</div>
+<script>
+(function () {
+  const selector = document.getElementById('meeting-type');
+  const fields = document.getElementById('startup-fields');
+  const start = document.getElementById('meeting-start');
+  const end = document.getElementById('meeting-end');
+  const duration = document.getElementById('meeting-duration');
+  function updateDuration() {
+    if (!start.value || !end.value) { duration.textContent = 'Duration will be calculated from the start and end times.'; return; }
+    const [sh, sm] = start.value.split(':').map(Number);
+    const [eh, em] = end.value.split(':').map(Number);
+    const minutes = (eh * 60 + em) - (sh * 60 + sm);
+    if (minutes <= 0) { duration.textContent = 'End time must be later than start time.'; return; }
+    const hours = Math.floor(minutes / 60);
+    const remainder = minutes % 60;
+    duration.textContent = 'Duration: ' + (hours ? hours + 'h ' : '') + (remainder ? remainder + 'm' : (hours ? '' : '0m'));
+  }
+  function update() {
+    const isStartup = selector.value === 'STARTUP';
+    fields.hidden = !isStartup;
+    fields.querySelectorAll('input, textarea').forEach((field) => { field.disabled = !isStartup; });
+  }
+  selector.addEventListener('change', update);
+  start.addEventListener('input', updateDuration);
+  end.addEventListener('input', updateDuration);
+  update();
+  updateDuration();
+})();
+</script>
+{% endblock %}

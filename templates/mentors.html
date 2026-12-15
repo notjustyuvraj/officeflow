@@ -1,0 +1,18 @@
+{% extends 'base.html' %}{% block title %}Mentors · OfficeFlow{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">TEAM MANAGEMENT</div><h1>Mentors</h1><p class="muted">Create mentor logins and assign mentors to startup profiles.</p></div></div>
+<div class="two-column">
+  <section class="panel"><h2>Create mentor account</h2>
+    <form method="post" class="form-stack top-space"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Mentor name<input name="full_name" required maxlength="120" placeholder="Full name"></label>
+      <label>Username / email<input name="username" required maxlength="120" autocomplete="username" placeholder="mentor@example.com"></label>
+      <label>Temporary password<input type="password" name="password" required minlength="12" autocomplete="new-password" placeholder="At least 8 characters"></label>
+      <p class="help-text">Share the credentials privately. Mentors can change their password after signing in.</p>
+      <button class="btn btn-primary" type="submit">Create mentor</button>
+    </form>
+  </section>
+  <section class="panel"><div class="panel-heading"><h2>Mentor accounts</h2><span class="status">{{ mentors|length }} total</span></div>
+    {% if mentors %}<div class="simple-list">{% for mentor in mentors %}<div class="list-row"><div class="avatar">{{ mentor.full_name[:1]|upper }}</div><div class="list-main"><b>{{ mentor.full_name }}</b><span>{{ mentor.username }} · {{ mentor.startup_count }} assigned startup(s)</span></div><span class="status {{ 'status-reviewed' if mentor.active else 'status-cancelled' }}">{{ 'Active' if mentor.active else 'Disabled' }}</span><form method="post" action="{{ url_for('toggle_mentor', user_id=mentor.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-quiet btn-small" type="submit">{{ 'Disable' if mentor.active else 'Enable' }}</button></form></div>{% endfor %}</div>{% else %}<div class="empty-state">No mentor accounts yet. Create the first mentor account above.</div>{% endif %}
+  </section>
+</div>
+{% endblock %}

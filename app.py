@@ -1,0 +1,5111 @@
+from __future__ import annotations
+
+import base64
+import csv
+import hashlib
+import hmac
+import ipaddress
+import json
+import math
+import mimetypes
+import os
+import re
+import secrets
+import smtplib
+import sqlite3
+import struct
+import time
+import uuid
+import zipfile
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone as datetime_timezone
+from email.message import EmailMessage
+from cryptography.fernet import Fernet, InvalidToken
+from functools import lru_cache, wraps
+from io import BytesIO, StringIO
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from urllib.parse import quote, urlparse
+
+from flask import (
+    Flask, Response, abort, flash, g, redirect, render_template, request,
+    send_file, send_from_directory, session, url_for,
+)
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
+from dotenv import load_dotenv
+from officeflow_security import daily_office_pin, ensure_sqlite_founder_schema, haversine_distance_m, totp_code, verify_totp
+
+load_dotenv()
+
+BASE_DIR = Path(__file__).resolve().parent
+INSTANCE_DIR = Path(os.environ.get("OFFICEFLOW_INSTANCE_DIR", str(BASE_DIR / "instance"))).expanduser().resolve()
+UPLOAD_DIR = Path(os.environ.get("OFFICEFLOW_UPLOAD_DIR", str(BASE_DIR / "uploads"))).expanduser().resolve()
+DB_PATH = INSTANCE_DIR / "officeflow.db"
+INSTANCE_DIR.mkdir(exist_ok=True)
+UPLOAD_DIR.mkdir(exist_ok=True)
+
+ALLOWED_EXTENSIONS = {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "png", "jpg", "jpeg", "webp", "zip"}
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_BACKUP_BYTES = 100 * 1024 * 1024
+STORAGE_BUCKET = os.environ.get("SUPABASE_BUCKET", "officeflow-uploads")
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+if DATABASE_URL and "sslmode=" not in DATABASE_URL:
+    DATABASE_URL += ("&" if "?" in DATABASE_URL else "?") + "sslmode=require"
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+
+
+def timezone() -> ZoneInfo:
+    try:
+        return ZoneInfo(os.environ.get("APP_TIMEZONE", "Asia/Kolkata"))
+    except Exception:
+        return ZoneInfo("UTC")
+
+
+def now_dt() -> datetime:
+    return datetime.now(timezone())
+
+
+def now_text() -> str:
+    return now_dt().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def today_text() -> str:
+    return now_dt().date().isoformat()
+
+
+def google_maps_search_url(latitude: float, longitude: float) -> str:
+    """Build a no-API-key Google Maps URL for a saved coordinate pair."""
+    return (
+        "https://www.google.com/maps/search/?api=1&query="
+        f"{float(latitude):.7f}%2C{float(longitude):.7f}"
+    )
+
+
+def google_maps_directions_url(latitude: float, longitude: float) -> str:
+    """Build a Google Maps directions URL using the device's current position as origin."""
+    return (
+        "https://www.google.com/maps/dir/?api=1&destination="
+        f"{float(latitude):.7f}%2C{float(longitude):.7f}"
+    )
+
+
+def google_maps_embed_url(latitude: float, longitude: float) -> str:
+    """Build a lightweight, API-key-free Google Maps embed URL for a saved office pin."""
+    return (
+        "https://maps.google.com/maps?q="
+        f"{float(latitude):.7f}%2C{float(longitude):.7f}&z=16&output=embed"
+    )
+
+
+def env_flag(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def get_secret_key() -> str:
+    env_key = os.environ.get("SECRET_KEY")
+    if env_key:
+        return env_key
+    if DATABASE_URL or os.environ.get("RENDER"):
+        raise RuntimeError("Set SECRET_KEY in the environment before running OfficeFlow in cloud mode.")
+    key_file = INSTANCE_DIR / "secret_key.txt"
+    if not key_file.exists():
+        key_file.write_text(secrets.token_urlsafe(48), encoding="utf-8")
+    return key_file.read_text(encoding="utf-8").strip()
+
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=get_secret_key(),
+    MAX_CONTENT_LENGTH=MAX_BACKUP_BYTES,
+    UPLOAD_FOLDER=str(UPLOAD_DIR),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER") or DATABASE_URL or env_flag("FORCE_HTTPS")),
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    SESSION_REFRESH_EACH_REQUEST=True,
+)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('admin', 'intern', 'executive', 'founder', 'mentor')),
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    startup_id INTEGER REFERENCES startups(id) ON DELETE SET NULL,
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    designation TEXT NOT NULL DEFAULT '',
+    joining_date TEXT NOT NULL DEFAULT '',
+    profile_photo TEXT NOT NULL DEFAULT '',
+    totp_secret TEXT NOT NULL DEFAULT '',
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
+    session_version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS startups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    sector TEXT DEFAULT '',
+    stage TEXT DEFAULT '',
+    founder_name TEXT DEFAULT '',
+    founder_email TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Active',
+    summary TEXT DEFAULT '',
+    created_by INTEGER,
+    created_at TEXT NOT NULL,
+    mentor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY(created_by) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS meetings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    meeting_date TEXT NOT NULL,
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    location TEXT DEFAULT '',
+    attendees TEXT DEFAULT '',
+    agenda TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Scheduled',
+    created_by INTEGER,
+    created_at TEXT NOT NULL,
+    is_startup INTEGER NOT NULL DEFAULT 0,
+    investor TEXT DEFAULT '',
+    pitch_deck_link TEXT DEFAULT '',
+    nda_required INTEGER NOT NULL DEFAULT 0,
+    startup_id INTEGER REFERENCES startups(id) ON DELETE SET NULL,
+    FOREIGN KEY(created_by) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    work_date TEXT NOT NULL,
+    check_in TEXT NOT NULL,
+    check_out TEXT DEFAULT NULL,
+    location_verified INTEGER NOT NULL DEFAULT 0,
+    distance_m REAL,
+    accuracy_m REAL,
+    verification_method TEXT DEFAULT '',
+    UNIQUE(user_id, work_date),
+    FOREIGN KEY(user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS office_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    office_name TEXT NOT NULL DEFAULT 'Main Office',
+    latitude REAL,
+    longitude REAL,
+    radius_m INTEGER NOT NULL DEFAULT 150,
+    max_accuracy_m INTEGER NOT NULL DEFAULT 100,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    work_date TEXT NOT NULL,
+    work_done TEXT NOT NULL,
+    blockers TEXT DEFAULT '',
+    next_plan TEXT DEFAULT '',
+    upload_name TEXT DEFAULT '',
+    stored_name TEXT DEFAULT '',
+    submitted_at TEXT NOT NULL,
+    review_status TEXT NOT NULL DEFAULT 'Pending',
+    supervisor_comment TEXT DEFAULT '',
+    FOREIGN KEY(user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    assignee_id INTEGER NOT NULL,
+    due_date TEXT DEFAULT '',
+    priority TEXT NOT NULL DEFAULT 'Normal',
+    status TEXT NOT NULL DEFAULT 'Not Started',
+    created_by INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    meeting_id INTEGER REFERENCES meetings(id) ON DELETE SET NULL,
+    startup_id INTEGER REFERENCES startups(id) ON DELETE SET NULL,
+    FOREIGN KEY(assignee_id) REFERENCES users(id),
+    FOREIGN KEY(created_by) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS startup_milestones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    startup_id INTEGER NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    due_date TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Not Started',
+    evidence_url TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meeting_attendees (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT,
+    role TEXT NOT NULL,
+    CHECK ((user_id IS NOT NULL AND email IS NULL) OR (user_id IS NULL AND email IS NOT NULL)),
+    UNIQUE(meeting_id, user_id),
+    UNIQUE(meeting_id, email)
+);
+CREATE TABLE IF NOT EXISTS meeting_attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    check_in TEXT NOT NULL,
+    check_out TEXT DEFAULT NULL,
+    UNIQUE(meeting_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS meeting_attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    upload_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
+POSTGRES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id BIGSERIAL PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('admin', 'intern', 'executive', 'founder', 'mentor')),
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    designation TEXT NOT NULL DEFAULT '',
+    joining_date TEXT NOT NULL DEFAULT '',
+    profile_photo TEXT NOT NULL DEFAULT '',
+    totp_secret TEXT NOT NULL DEFAULT '',
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
+    session_version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS startups (
+    id BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    sector TEXT DEFAULT '',
+    stage TEXT DEFAULT '',
+    founder_name TEXT DEFAULT '',
+    founder_email TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Active',
+    summary TEXT DEFAULT '',
+    created_by BIGINT REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    mentor_id BIGINT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS meetings (
+    id BIGSERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    meeting_date TEXT NOT NULL,
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    location TEXT DEFAULT '',
+    attendees TEXT DEFAULT '',
+    agenda TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Scheduled',
+    created_by BIGINT REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    is_startup BOOLEAN NOT NULL DEFAULT FALSE,
+    investor TEXT DEFAULT '',
+    pitch_deck_link TEXT DEFAULT '',
+    nda_required BOOLEAN NOT NULL DEFAULT FALSE,
+    startup_id BIGINT REFERENCES startups(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS attendance (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    work_date TEXT NOT NULL,
+    check_in TEXT NOT NULL,
+    check_out TEXT DEFAULT NULL,
+    location_verified INTEGER NOT NULL DEFAULT 0,
+    distance_m DOUBLE PRECISION,
+    accuracy_m DOUBLE PRECISION,
+    verification_method TEXT DEFAULT '',
+    UNIQUE(user_id, work_date)
+);
+CREATE TABLE IF NOT EXISTS office_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    office_name TEXT NOT NULL DEFAULT 'Main Office',
+    latitude DOUBLE PRECISION,
+    longitude DOUBLE PRECISION,
+    radius_m INTEGER NOT NULL DEFAULT 150,
+    max_accuracy_m INTEGER NOT NULL DEFAULT 100,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reports (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    work_date TEXT NOT NULL,
+    work_done TEXT NOT NULL,
+    blockers TEXT DEFAULT '',
+    next_plan TEXT DEFAULT '',
+    upload_name TEXT DEFAULT '',
+    stored_name TEXT DEFAULT '',
+    submitted_at TEXT NOT NULL,
+    review_status TEXT NOT NULL DEFAULT 'Pending',
+    supervisor_comment TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS tasks (
+    id BIGSERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    assignee_id BIGINT NOT NULL REFERENCES users(id),
+    due_date TEXT DEFAULT '',
+    priority TEXT NOT NULL DEFAULT 'Normal',
+    status TEXT NOT NULL DEFAULT 'Not Started',
+    created_by BIGINT REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    meeting_id BIGINT REFERENCES meetings(id) ON DELETE SET NULL,
+    startup_id BIGINT REFERENCES startups(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS startup_milestones (
+    id BIGSERIAL PRIMARY KEY,
+    startup_id BIGINT NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    due_date TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Not Started',
+    evidence_url TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meeting_attendees (
+    id BIGSERIAL PRIMARY KEY,
+    meeting_id BIGINT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT,
+    role TEXT NOT NULL,
+    CHECK ((user_id IS NOT NULL AND email IS NULL) OR (user_id IS NULL AND email IS NOT NULL)),
+    UNIQUE(meeting_id, user_id),
+    UNIQUE(meeting_id, email)
+);
+CREATE TABLE IF NOT EXISTS meeting_attendance (
+    id BIGSERIAL PRIMARY KEY,
+    meeting_id BIGINT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    check_in TEXT NOT NULL,
+    check_out TEXT DEFAULT NULL,
+    UNIQUE(meeting_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS meeting_attachments (
+    id BIGSERIAL PRIMARY KEY,
+    meeting_id BIGINT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    upload_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+SQLITE_COLLABORATION_TABLES = """
+CREATE TABLE IF NOT EXISTS startup_requirements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    startup_id INTEGER NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+    submitted_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    category TEXT NOT NULL DEFAULT 'General',
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'Normal',
+    status TEXT NOT NULL DEFAULT 'New',
+    admin_response TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS startup_meeting_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    startup_id INTEGER NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+    requested_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    topic TEXT NOT NULL,
+    preferred_date TEXT NOT NULL,
+    preferred_time TEXT DEFAULT '',
+    message TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Pending',
+    admin_response TEXT DEFAULT '',
+    scheduled_meeting_id INTEGER REFERENCES meetings(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_startup_requirements_startup ON startup_requirements(startup_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_startup_meeting_requests_status ON startup_meeting_requests(status, preferred_date);
+CREATE INDEX IF NOT EXISTS idx_startups_mentor_id ON startups(mentor_id);
+"""
+
+POSTGRES_COLLABORATION_TABLES = """
+CREATE TABLE IF NOT EXISTS startup_requirements (
+    id BIGSERIAL PRIMARY KEY,
+    startup_id BIGINT NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+    submitted_by BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    category TEXT NOT NULL DEFAULT 'General',
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'Normal',
+    status TEXT NOT NULL DEFAULT 'New',
+    admin_response TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS startup_meeting_requests (
+    id BIGSERIAL PRIMARY KEY,
+    startup_id BIGINT NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+    requested_by BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    topic TEXT NOT NULL,
+    preferred_date TEXT NOT NULL,
+    preferred_time TEXT DEFAULT '',
+    message TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Pending',
+    admin_response TEXT DEFAULT '',
+    scheduled_meeting_id BIGINT REFERENCES meetings(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_startup_requirements_startup ON startup_requirements(startup_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_startup_meeting_requests_status ON startup_meeting_requests(status, preferred_date);
+CREATE INDEX IF NOT EXISTS idx_startups_mentor_id ON startups(mentor_id);
+"""
+
+
+SQLITE_INVENTORY_TABLES = """
+CREATE TABLE IF NOT EXISTS inventory_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    total_quantity INTEGER NOT NULL CHECK(total_quantity >= 0),
+    available_quantity INTEGER NOT NULL CHECK(available_quantity >= 0 AND available_quantity <= total_quantity),
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id INTEGER NOT NULL REFERENCES inventory_items(id),
+    requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Pending',
+    reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    admin_note TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory_assignments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id INTEGER NOT NULL REFERENCES inventory_items(id),
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    request_id INTEGER REFERENCES inventory_requests(id) ON DELETE SET NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    returned_quantity INTEGER NOT NULL DEFAULT 0 CHECK(returned_quantity >= 0 AND returned_quantity <= quantity),
+    assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    assigned_at TEXT NOT NULL,
+    returned_at TEXT DEFAULT NULL,
+    notes TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_requests_user ON inventory_requests(requester_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_inventory_requests_status ON inventory_requests(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_inventory_assignments_user ON inventory_assignments(user_id, assigned_at);
+CREATE INDEX IF NOT EXISTS idx_inventory_assignments_item ON inventory_assignments(item_id, returned_at);
+"""
+
+POSTGRES_INVENTORY_TABLES = """
+CREATE TABLE IF NOT EXISTS inventory_items (
+    id BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    total_quantity INTEGER NOT NULL CHECK(total_quantity >= 0),
+    available_quantity INTEGER NOT NULL CHECK(available_quantity >= 0 AND available_quantity <= total_quantity),
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory_requests (
+    id BIGSERIAL PRIMARY KEY,
+    item_id BIGINT NOT NULL REFERENCES inventory_items(id),
+    requester_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Pending',
+    reviewed_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    admin_note TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory_assignments (
+    id BIGSERIAL PRIMARY KEY,
+    item_id BIGINT NOT NULL REFERENCES inventory_items(id),
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    request_id BIGINT REFERENCES inventory_requests(id) ON DELETE SET NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    returned_quantity INTEGER NOT NULL DEFAULT 0 CHECK(returned_quantity >= 0 AND returned_quantity <= quantity),
+    assigned_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    assigned_at TEXT NOT NULL,
+    returned_at TEXT DEFAULT NULL,
+    notes TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_requests_user ON inventory_requests(requester_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_inventory_requests_status ON inventory_requests(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_inventory_assignments_user ON inventory_assignments(user_id, assigned_at);
+CREATE INDEX IF NOT EXISTS idx_inventory_assignments_item ON inventory_assignments(item_id, returned_at);
+"""
+
+
+def ensure_inventory_schema(db) -> None:
+    """Create the simple inventory, request and assignment tables on existing databases."""
+    db.executescript(POSTGRES_INVENTORY_TABLES if DATABASE_URL else SQLITE_INVENTORY_TABLES)
+
+
+class PostgresConnection:
+    """Small adapter so the existing, readable qmark SQL also works with PostgreSQL."""
+    def __init__(self, raw):
+        self.raw = raw
+
+    @staticmethod
+    def _sql(statement: str) -> str:
+        return statement.replace("?", "%s")
+
+    def execute(self, statement: str, params=()):
+        cursor = self.raw.cursor()
+        cursor.execute(self._sql(statement), params)
+        return cursor
+
+    def executemany(self, statement: str, rows):
+        cursor = self.raw.cursor()
+        cursor.executemany(self._sql(statement), rows)
+        return cursor
+
+    def executescript(self, script: str):
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def commit(self):
+        self.raw.commit()
+
+    def rollback(self):
+        self.raw.rollback()
+
+    def close(self):
+        self.raw.close()
+
+
+def connect_db():
+    if DATABASE_URL:
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise RuntimeError("PostgreSQL mode needs psycopg. Install requirements.txt again.") from exc
+        return PostgresConnection(psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10))
+    connection = sqlite3.connect(DB_PATH, timeout=20)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    return connection
+
+
+@contextmanager
+def db_session():
+    db = connect_db()
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+SQLITE_MEETING_TABLES = """
+CREATE TABLE IF NOT EXISTS startups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    sector TEXT DEFAULT '', stage TEXT DEFAULT '', founder_name TEXT DEFAULT '', founder_email TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Active', summary TEXT DEFAULT '', created_by INTEGER, created_at TEXT NOT NULL,
+    mentor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY(created_by) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS startup_milestones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    startup_id INTEGER NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, description TEXT DEFAULT '', due_date TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Not Started', evidence_url TEXT DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meeting_attendees (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT,
+    role TEXT NOT NULL,
+    CHECK ((user_id IS NOT NULL AND email IS NULL) OR (user_id IS NULL AND email IS NOT NULL)),
+    UNIQUE(meeting_id, user_id),
+    UNIQUE(meeting_id, email)
+);
+CREATE TABLE IF NOT EXISTS meeting_attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    check_in TEXT NOT NULL,
+    check_out TEXT DEFAULT NULL,
+    UNIQUE(meeting_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS meeting_attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    upload_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
+POSTGRES_MEETING_TABLES = """
+CREATE TABLE IF NOT EXISTS startups (
+    id BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    sector TEXT DEFAULT '', stage TEXT DEFAULT '', founder_name TEXT DEFAULT '', founder_email TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Active', summary TEXT DEFAULT '', created_by BIGINT REFERENCES users(id), created_at TEXT NOT NULL,
+    mentor_id BIGINT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS startup_milestones (
+    id BIGSERIAL PRIMARY KEY,
+    startup_id BIGINT NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, description TEXT DEFAULT '', due_date TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Not Started', evidence_url TEXT DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meeting_attendees (
+    id BIGSERIAL PRIMARY KEY,
+    meeting_id BIGINT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT,
+    role TEXT NOT NULL,
+    CHECK ((user_id IS NOT NULL AND email IS NULL) OR (user_id IS NULL AND email IS NOT NULL)),
+    UNIQUE(meeting_id, user_id),
+    UNIQUE(meeting_id, email)
+);
+CREATE TABLE IF NOT EXISTS meeting_attendance (
+    id BIGSERIAL PRIMARY KEY,
+    meeting_id BIGINT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    check_in TEXT NOT NULL,
+    check_out TEXT DEFAULT NULL,
+    UNIQUE(meeting_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS meeting_attachments (
+    id BIGSERIAL PRIMARY KEY,
+    meeting_id BIGINT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    upload_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def _sqlite_needs_meeting_migration() -> bool:
+    if DATABASE_URL or not DB_PATH.exists():
+        return False
+    connection = None
+    try:
+        connection = sqlite3.connect(DB_PATH)
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"meetings", "tasks"}.issubset(tables):
+            return False
+        meeting_columns = {row[1] for row in connection.execute("PRAGMA table_info(meetings)")}
+        task_columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
+        user_columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
+        profile_columns = {"email", "phone", "address", "designation", "joining_date", "profile_photo"}
+        attendance_columns = {row[1] for row in connection.execute("PRAGMA table_info(attendance)")}
+        startup_columns = {row[1] for row in connection.execute("PRAGMA table_info(startups)")} if "startups" in tables else set()
+        users_sql = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()[0] or ""
+        required_meeting_columns = {"is_startup", "investor", "pitch_deck_link", "nda_required", "startup_id"}
+        required_tables = {"meeting_attendees", "meeting_attendance", "meeting_attachments", "startups", "startup_milestones", "office_settings", "startup_requirements", "startup_meeting_requests", "inventory_items", "inventory_requests", "inventory_assignments"}
+        required_attendance_columns = {"location_verified", "distance_m", "accuracy_m", "verification_method"}
+        role_upgrade_needed = ("founder" not in users_sql.lower() or "mentor" not in users_sql.lower()
+                               or "executive" not in users_sql.lower() or "startup_id" not in user_columns)
+        return (not required_meeting_columns.issubset(meeting_columns) or "meeting_id" not in task_columns
+                or "startup_id" not in task_columns or not required_tables.issubset(tables)
+                or role_upgrade_needed or not required_attendance_columns.issubset(attendance_columns)
+                or "mentor_id" not in startup_columns or not profile_columns.issubset(user_columns))
+    except sqlite3.Error:
+        return False
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def _backup_before_sqlite_meeting_migration() -> None:
+    if not _sqlite_needs_meeting_migration():
+        return
+    backup_dir = INSTANCE_DIR / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = now_dt().strftime("%Y%m%d-%H%M%S-%f")
+    backup_path = backup_dir / f"officeflow-before-schema-migration-{stamp}.db"
+    # SQLite's backup API includes committed data safely even when journal/WAL mode is used.
+    source = sqlite3.connect(DB_PATH, timeout=20)
+    backup = sqlite3.connect(backup_path)
+    try:
+        source.backup(backup)
+    finally:
+        backup.close()
+        source.close()
+
+
+def ensure_meeting_schema(db) -> None:
+    if DATABASE_URL:
+        columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='meetings'"
+        ).fetchall()}
+        for name, definition in [
+            ("is_startup", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("investor", "TEXT DEFAULT ''"),
+            ("pitch_deck_link", "TEXT DEFAULT ''"),
+            ("nda_required", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ]:
+            if name not in columns:
+                db.execute(f"ALTER TABLE meetings ADD COLUMN {name} {definition}")
+        task_columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='tasks'"
+        ).fetchall()}
+        if "meeting_id" not in task_columns:
+            db.execute("ALTER TABLE tasks ADD COLUMN meeting_id BIGINT REFERENCES meetings(id) ON DELETE SET NULL")
+        task_columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='tasks'"
+        ).fetchall()}
+        if "startup_id" not in task_columns:
+            db.execute("ALTER TABLE tasks ADD COLUMN startup_id BIGINT REFERENCES startups(id) ON DELETE SET NULL")
+        meeting_columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='meetings'"
+        ).fetchall()}
+        if "startup_id" not in meeting_columns:
+            db.execute("ALTER TABLE meetings ADD COLUMN startup_id BIGINT REFERENCES startups(id) ON DELETE SET NULL")
+        db.executescript(POSTGRES_MEETING_TABLES)
+    else:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(meetings)").fetchall()}
+        for name, definition in [
+            ("is_startup", "INTEGER NOT NULL DEFAULT 0"),
+            ("investor", "TEXT DEFAULT ''"),
+            ("pitch_deck_link", "TEXT DEFAULT ''"),
+            ("nda_required", "INTEGER NOT NULL DEFAULT 0"),
+        ]:
+            if name not in columns:
+                db.execute(f"ALTER TABLE meetings ADD COLUMN {name} {definition}")
+        task_columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)").fetchall()}
+        if "meeting_id" not in task_columns:
+            db.execute("ALTER TABLE tasks ADD COLUMN meeting_id INTEGER REFERENCES meetings(id) ON DELETE SET NULL")
+        task_columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)").fetchall()}
+        if "startup_id" not in task_columns:
+            db.execute("ALTER TABLE tasks ADD COLUMN startup_id INTEGER REFERENCES startups(id) ON DELETE SET NULL")
+        meeting_columns = {row[1] for row in db.execute("PRAGMA table_info(meetings)").fetchall()}
+        if "startup_id" not in meeting_columns:
+            db.execute("ALTER TABLE meetings ADD COLUMN startup_id INTEGER REFERENCES startups(id) ON DELETE SET NULL")
+        db.executescript(SQLITE_MEETING_TABLES)
+    db.execute("UPDATE meetings SET is_startup=FALSE WHERE is_startup IS NULL")
+
+
+def ensure_office_schema(db) -> None:
+    """Add the office geofence settings and attendance audit fields to older databases."""
+    if DATABASE_URL:
+        attendance_columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='attendance'"
+        ).fetchall()}
+        additions = [
+            ("location_verified", "INTEGER NOT NULL DEFAULT 0"),
+            ("distance_m", "DOUBLE PRECISION"),
+            ("accuracy_m", "DOUBLE PRECISION"),
+            ("verification_method", "TEXT DEFAULT ''"),
+        ]
+        for name, definition in additions:
+            if name not in attendance_columns:
+                db.execute(f"ALTER TABLE attendance ADD COLUMN {name} {definition}")
+        db.execute("""CREATE TABLE IF NOT EXISTS office_settings (
+            id INTEGER PRIMARY KEY CHECK(id=1), office_name TEXT NOT NULL DEFAULT 'Main Office',
+            latitude DOUBLE PRECISION, longitude DOUBLE PRECISION, radius_m INTEGER NOT NULL DEFAULT 150,
+            max_accuracy_m INTEGER NOT NULL DEFAULT 100, updated_at TEXT NOT NULL)""")
+    else:
+        attendance_columns = {row[1] for row in db.execute("PRAGMA table_info(attendance)").fetchall()}
+        additions = [
+            ("location_verified", "INTEGER NOT NULL DEFAULT 0"),
+            ("distance_m", "REAL"),
+            ("accuracy_m", "REAL"),
+            ("verification_method", "TEXT DEFAULT ''"),
+        ]
+        for name, definition in additions:
+            if name not in attendance_columns:
+                db.execute(f"ALTER TABLE attendance ADD COLUMN {name} {definition}")
+        db.execute("""CREATE TABLE IF NOT EXISTS office_settings (
+            id INTEGER PRIMARY KEY CHECK(id=1), office_name TEXT NOT NULL DEFAULT 'Main Office',
+            latitude REAL, longitude REAL, radius_m INTEGER NOT NULL DEFAULT 150,
+            max_accuracy_m INTEGER NOT NULL DEFAULT 100, updated_at TEXT NOT NULL)""")
+    db.execute("INSERT INTO office_settings (id, office_name, updated_at) VALUES (1, 'Main Office', ?) ON CONFLICT (id) DO NOTHING", (now_text(),))
+
+
+
+def ensure_startup_collaboration_schema(db) -> None:
+    """Add mentor assignment, founder requirements and meeting requests to existing databases."""
+    if DATABASE_URL:
+        startup_columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='startups'"
+        ).fetchall()}
+        if "mentor_id" not in startup_columns:
+            db.execute("ALTER TABLE startups ADD COLUMN mentor_id BIGINT REFERENCES users(id) ON DELETE SET NULL")
+        db.executescript(POSTGRES_COLLABORATION_TABLES)
+    else:
+        startup_columns = {row[1] for row in db.execute("PRAGMA table_info(startups)").fetchall()}
+        if "mentor_id" not in startup_columns:
+            db.execute("ALTER TABLE startups ADD COLUMN mentor_id INTEGER REFERENCES users(id) ON DELETE SET NULL")
+        db.executescript(SQLITE_COLLABORATION_TABLES)
+
+
+def ensure_postgres_founder_schema(db) -> None:
+    """Upgrade an existing Supabase users table to support startup founder accounts."""
+    db.execute("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check")
+    db.execute("ALTER TABLE users ADD CONSTRAINT users_role_check CHECK(role IN ('admin', 'intern', 'executive', 'founder', 'mentor'))")
+    user_columns = {row["column_name"] for row in db.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='users'"
+    ).fetchall()}
+    if "startup_id" not in user_columns:
+        db.execute("ALTER TABLE users ADD COLUMN startup_id BIGINT REFERENCES startups(id) ON DELETE SET NULL")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_users_startup_id ON users(startup_id)")
+
+
+def ensure_user_profile_schema(db) -> None:
+    """Add contact/profile fields to existing user tables without changing roles or IDs."""
+    definitions = {
+        "email": "TEXT NOT NULL DEFAULT ''",
+        "phone": "TEXT NOT NULL DEFAULT ''",
+        "address": "TEXT NOT NULL DEFAULT ''",
+        "designation": "TEXT NOT NULL DEFAULT ''",
+        "joining_date": "TEXT NOT NULL DEFAULT ''",
+        "profile_photo": "TEXT NOT NULL DEFAULT ''",
+        "totp_secret": "TEXT NOT NULL DEFAULT ''",
+        "totp_enabled": "INTEGER NOT NULL DEFAULT 0",
+        "session_version": "INTEGER NOT NULL DEFAULT 1",
+    }
+    if DATABASE_URL:
+        columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='users'"
+        ).fetchall()}
+        for name, definition in definitions.items():
+            if name not in columns:
+                db.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
+        db.execute("UPDATE users SET joining_date=LEFT(created_at, 10) WHERE joining_date='' AND created_at IS NOT NULL")
+    else:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(users)").fetchall()}
+        for name, definition in definitions.items():
+            if name not in columns:
+                db.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
+        db.execute("UPDATE users SET joining_date=substr(created_at, 1, 10) WHERE joining_date='' AND created_at IS NOT NULL")
+
+
+
+SQLITE_EXTENDED_TABLES = """
+CREATE TABLE IF NOT EXISTS login_limits (
+    bucket_key TEXT PRIMARY KEY,
+    window_started REAL NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    blocked_until REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at REAL NOT NULL,
+    used_at TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    actor_role TEXT NOT NULL DEFAULT 'system',
+    action TEXT NOT NULL,
+    entity_type TEXT NOT NULL DEFAULT '',
+    entity_id TEXT NOT NULL DEFAULT '',
+    details TEXT NOT NULL DEFAULT '{}',
+    ip_address TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    link TEXT NOT NULL DEFAULT '',
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notification_email_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    notification_id INTEGER NOT NULL UNIQUE REFERENCES user_notifications(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    link TEXT NOT NULL DEFAULT '',
+    to_address TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at REAL NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    sent_at TEXT DEFAULT NULL
+);
+CREATE TABLE IF NOT EXISTS support_tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'General',
+    priority TEXT NOT NULL DEFAULT 'Normal',
+    status TEXT NOT NULL DEFAULT 'Open',
+    created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS support_ticket_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    comment TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS support_ticket_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+    actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    event_type TEXT NOT NULL,
+    old_status TEXT NOT NULL DEFAULT '',
+    new_status TEXT NOT NULL DEFAULT '',
+    old_assigned_to INTEGER,
+    new_assigned_to INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS knowledge_articles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
+    category TEXT NOT NULL DEFAULT 'Getting Started',
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS shared_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    upload_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    access_scope TEXT NOT NULL DEFAULT 'all',
+    uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS analytics_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    role TEXT NOT NULL DEFAULT 'guest',
+    event_type TEXT NOT NULL DEFAULT 'page_view',
+    route_name TEXT NOT NULL DEFAULT '',
+    search_term TEXT NOT NULL DEFAULT '',
+    result_count INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS backup_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    backup_date TEXT NOT NULL,
+    backup_type TEXT NOT NULL DEFAULT 'daily',
+    status TEXT NOT NULL DEFAULT 'Started',
+    file_name TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    message TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(backup_date, backup_type)
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON user_notifications(user_id, is_read, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notification_outbox_status ON notification_email_outbox(status, next_attempt_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_creator ON support_tickets(created_by, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ticket_comments_ticket ON support_ticket_comments(ticket_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_ticket_events_ticket ON support_ticket_events(ticket_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_shared_documents_scope ON shared_documents(access_scope, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_analytics_events_created ON analytics_events(created_at DESC);
+"""
+
+POSTGRES_EXTENDED_TABLES = """
+CREATE TABLE IF NOT EXISTS login_limits (
+    bucket_key TEXT PRIMARY KEY,
+    window_started DOUBLE PRECISION NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    blocked_until DOUBLE PRECISION NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at DOUBLE PRECISION NOT NULL,
+    used_at TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id BIGSERIAL PRIMARY KEY,
+    actor_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    actor_role TEXT NOT NULL DEFAULT 'system',
+    action TEXT NOT NULL,
+    entity_type TEXT NOT NULL DEFAULT '',
+    entity_id TEXT NOT NULL DEFAULT '',
+    details TEXT NOT NULL DEFAULT '{}',
+    ip_address TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_notifications (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    link TEXT NOT NULL DEFAULT '',
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notification_email_outbox (
+    id BIGSERIAL PRIMARY KEY,
+    notification_id BIGINT NOT NULL UNIQUE REFERENCES user_notifications(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    link TEXT NOT NULL DEFAULT '',
+    to_address TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    sent_at TEXT DEFAULT NULL
+);
+CREATE TABLE IF NOT EXISTS support_tickets (
+    id BIGSERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'General',
+    priority TEXT NOT NULL DEFAULT 'Normal',
+    status TEXT NOT NULL DEFAULT 'Open',
+    created_by BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    assigned_to BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS support_ticket_comments (
+    id BIGSERIAL PRIMARY KEY,
+    ticket_id BIGINT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    comment TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS support_ticket_events (
+    id BIGSERIAL PRIMARY KEY,
+    ticket_id BIGINT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+    actor_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    event_type TEXT NOT NULL,
+    old_status TEXT NOT NULL DEFAULT '',
+    new_status TEXT NOT NULL DEFAULT '',
+    old_assigned_to BIGINT,
+    new_assigned_to BIGINT,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS knowledge_articles (
+    id BIGSERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
+    category TEXT NOT NULL DEFAULT 'Getting Started',
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS shared_documents (
+    id BIGSERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    upload_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    access_scope TEXT NOT NULL DEFAULT 'all',
+    uploaded_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS analytics_events (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    role TEXT NOT NULL DEFAULT 'guest',
+    event_type TEXT NOT NULL DEFAULT 'page_view',
+    route_name TEXT NOT NULL DEFAULT '',
+    search_term TEXT NOT NULL DEFAULT '',
+    result_count INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS backup_runs (
+    id BIGSERIAL PRIMARY KEY,
+    backup_date TEXT NOT NULL,
+    backup_type TEXT NOT NULL DEFAULT 'daily',
+    status TEXT NOT NULL DEFAULT 'Started',
+    file_name TEXT NOT NULL DEFAULT '',
+    size_bytes BIGINT NOT NULL DEFAULT 0,
+    message TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(backup_date, backup_type)
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON user_notifications(user_id, is_read, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notification_outbox_status ON notification_email_outbox(status, next_attempt_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_creator ON support_tickets(created_by, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ticket_comments_ticket ON support_ticket_comments(ticket_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_ticket_events_ticket ON support_ticket_events(ticket_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_shared_documents_scope ON shared_documents(access_scope, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_analytics_events_created ON analytics_events(created_at DESC);
+"""
+
+DEFAULT_KNOWLEDGE_ARTICLES = [
+    ("Getting started with OfficeFlow", "getting-started", "Getting Started", "Sign in using the account created by your administrator. Use the slide-out sidebar to open your dashboard, meetings, tasks, attendance, profile and other pages. Contact an Admin or Executive if you cannot access a required page."),
+    ("Office attendance and GPS check-in", "office-attendance", "Attendance", "To check in, open OfficeFlow using its HTTPS address, allow browser location permission, enter the current office PIN and tap Check In. Your device must be inside the configured office radius. If permission was denied earlier, reset the website Location permission in your browser settings."),
+    ("Submitting a daily work report", "daily-work-report", "Interns and Executives", "Open your dashboard or Reports page, complete the work done, blockers and next plan fields, attach a permitted file if needed, then submit. Your supervisor can review the report and request a revision."),
+    ("Updating task progress", "task-progress", "Tasks", "Open Tasks, select your assigned task and update its status. Add the requested deliverable or details in the task workflow where available. You can update only tasks assigned to your account."),
+    ("Meetings and calendar invitations", "meetings-calendar", "Meetings", "Open Meetings to view meetings you are allowed to access. Use Join Meeting when an online link exists. Download the ICS calendar file to add the meeting to your calendar; the event includes a 30-minute reminder."),
+    ("Founder support and meeting requests", "founder-requests", "Founders", "From your Founder dashboard, submit a support requirement or request a meeting with a preferred date and time. Track the request status and Admin response on the same dashboard."),
+    ("Inventory item requests", "inventory-requests", "Inventory", "Interns can open Inventory and request an available item with a quantity and reason. Admins and Executives review requests, issue items and record returns. Founders and Mentors do not have inventory access."),
+    ("Profile photo and contact details", "profile-photo", "My Profile", "Open My Profile from the top-right profile menu. Update your name and contact details and upload a JPG, PNG or WEBP profile photo up to 2 MB. The photo is reused in the top navigation, sidebar and meeting attendee lists."),
+    ("Password reset and account security", "account-security", "Account & Security", "Use Change Password while signed in. If you forget your password, use Forgot password on the sign-in page; email delivery works only when the OfficeFlow administrator has configured SMTP. Reset links expire after 30 minutes and can be used once. You can optionally enable authenticator-app two-factor authentication from Account & Security."),
+    ("Submitting and tracking a support request", "support-requests", "Support", "Open Support to create a request with a category, priority and description. Open the request to add comments and follow its status history. Admins and Executives can assign requests and update their status."),
+    ("Notifications and email updates", "notifications", "Notifications", "Open Notifications from the sidebar to see in-app updates. Email delivery is optional and depends on SMTP configuration by the OfficeFlow administrator; not every in-app notification is guaranteed to be emailed."),
+    ("Shared documents and access", "shared-documents", "Documents", "Open Documents to view files shared with your role. Admins and Executives can upload or remove shared documents and choose an access scope. Downloads are checked by the server; do not share confidential files using a broad access scope."),
+    ("Privacy, data access and retention", "privacy-and-data", "Privacy", "Open Privacy to see the current OfficeFlow privacy notice. Contact the organization operating the portal to request access, correction or deletion of your information. The notice is a template and does not itself certify legal compliance."),
+]
+
+def ensure_extended_schema(db) -> None:
+    db.executescript(POSTGRES_EXTENDED_TABLES if DATABASE_URL else SQLITE_EXTENDED_TABLES)
+    if DATABASE_URL:
+        db.execute("ALTER TABLE notification_email_outbox ADD COLUMN IF NOT EXISTS link TEXT NOT NULL DEFAULT ''")
+    else:
+        outbox_columns = {row[1] for row in db.execute("PRAGMA table_info(notification_email_outbox)").fetchall()}
+        if "link" not in outbox_columns:
+            db.execute("ALTER TABLE notification_email_outbox ADD COLUMN link TEXT NOT NULL DEFAULT ''")
+    # Preserve a visible starting point for tickets created before the history timeline existed.
+    db.execute("""
+        INSERT INTO support_ticket_events
+            (ticket_id, actor_user_id, event_type, old_status, new_status, old_assigned_to, new_assigned_to, note, created_at)
+        SELECT t.id, t.created_by, 'created', '', t.status, NULL, t.assigned_to, 'Request submitted', t.created_at
+        FROM support_tickets t
+        WHERE NOT EXISTS (SELECT 1 FROM support_ticket_events e WHERE e.ticket_id=t.id)
+    """)
+    # Seed each standard help article independently. This is safe on every startup and
+    # also adds newly introduced guides to portals that already contain custom articles.
+    for title, slug, category, body in DEFAULT_KNOWLEDGE_ARTICLES:
+        db.execute(
+            "INSERT INTO knowledge_articles (title, slug, category, body, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING",
+            (title, slug, category, body, now_text()),
+        )
+
+
+
+def _base32_secret(length: int = 20) -> str:
+    return base64.b32encode(secrets.token_bytes(length)).decode("ascii").rstrip("=")
+
+
+def _totp_fernet() -> Fernet:
+    # Derive a dedicated Fernet key from SECRET_KEY; keep SECRET_KEY stable across deployments/backups.
+    material = hashlib.sha256((app.config["SECRET_KEY"] + ":officeflow-totp-v1").encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(material))
+
+
+def encrypt_totp_secret(secret: str) -> str:
+    return "enc:" + _totp_fernet().encrypt(secret.encode("utf-8")).decode("ascii")
+
+
+def decrypt_totp_secret(value: str) -> str:
+    if not value:
+        return ""
+    if not value.startswith("enc:"):
+        # Allows a pending plaintext setup created by an earlier development build to be verified once.
+        return value
+    try:
+        return _totp_fernet().decrypt(value[4:].encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeDecodeError):
+        app.logger.error("TOTP secret could not be decrypted; keep the original SECRET_KEY unchanged.")
+        return ""
+
+
+def totp_uri(secret: str, username: str) -> str:
+    label = quote(f"OfficeFlow:{username}")
+    issuer = quote("OfficeFlow")
+    return f"otpauth://totp/{label}?secret={secret}&issuer={issuer}&digits=6&period=30"
+
+
+def consume_rate_limit(bucket_key: str, maximum: int, window_seconds: int, block_seconds: int) -> bool:
+    """Persistent, database-backed rate limit shared between app workers."""
+    current = time.time()
+    with db_session() as db:
+        row = db.execute("SELECT * FROM login_limits WHERE bucket_key=?", (bucket_key,)).fetchone()
+        if row and float(row["blocked_until"] or 0) > current:
+            return False
+        if not row or current - float(row["window_started"]) > window_seconds:
+            attempts = 1
+            window_started = current
+        else:
+            attempts = int(row["attempts"]) + 1
+            window_started = float(row["window_started"])
+        blocked_until = current + block_seconds if attempts > maximum else 0
+        if row:
+            db.execute("UPDATE login_limits SET window_started=?, attempts=?, blocked_until=? WHERE bucket_key=?",
+                       (window_started, attempts, blocked_until, bucket_key))
+        else:
+            db.execute("INSERT INTO login_limits (bucket_key, window_started, attempts, blocked_until) VALUES (?, ?, ?, ?)",
+                       (bucket_key, window_started, attempts, blocked_until))
+        return attempts <= maximum
+
+
+def clear_rate_limit(bucket_key: str) -> None:
+    with db_session() as db:
+        db.execute("DELETE FROM login_limits WHERE bucket_key=?", (bucket_key,))
+
+
+def insert_audit(db, action: str, entity_type: str = "", entity_id: object = "", details: dict | None = None,
+                 actor_id: int | None = None, actor_role: str | None = None) -> None:
+    """Insert an audit event using the caller's open transaction."""
+    try:
+        current_user = getattr(g, "user", None)
+        resolved_id = actor_id if actor_id is not None else (current_user["id"] if current_user else None)
+        resolved_role = actor_role or (current_user["role"] if current_user else "system")
+        safe_details = json.dumps(details or {}, ensure_ascii=False)[:2000]
+        remote_ip = (request.remote_addr or "")[:64] if request else ""
+        db.execute(
+            "INSERT INTO audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, details, ip_address, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (resolved_id, resolved_role, action[:100], entity_type[:80], str(entity_id)[:100], safe_details, remote_ip, now_text()),
+        )
+    except Exception:
+        app.logger.exception("Could not insert audit event: %s", action)
+        raise
+
+
+def insert_notification(db, user_id: int, title: str, message: str = "", link: str = "") -> None:
+    """Create an in-app notification and queue optional email delivery in the same transaction."""
+    cursor = db.execute(
+        "INSERT INTO user_notifications (user_id, title, message, link, is_read, created_at) VALUES (?, ?, ?, ?, 0, ?) RETURNING id",
+        (user_id, title[:160], message[:1000], link[:500], now_text()),
+    )
+    notification_id = cursor.fetchone()["id"]
+    if not smtp_configured():
+        return
+    user = db.execute("SELECT email, full_name FROM users WHERE id=? AND active=1", (user_id,)).fetchone()
+    if not user or not user["email"]:
+        return
+    email_body = f"Hello {user['full_name']},\n\n{message}\n\nOpen OfficeFlow using your saved portal address.".strip()
+    db.execute(
+        "INSERT INTO notification_email_outbox (notification_id, user_id, link, to_address, subject, body, status, attempts, next_attempt_at, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, 'Pending', 0, 0, ?, ?)",
+        (notification_id, user_id, link[:500], user["email"], f"OfficeFlow: {title}"[:180], email_body, now_text(), now_text()),
+    )
+
+
+def write_audit(action: str, entity_type: str = "", entity_id: object = "", details: dict | None = None,
+                actor_id: int | None = None, actor_role: str | None = None) -> None:
+    """Write a privacy-conscious audit event in its own transaction."""
+    try:
+        with db_session() as db:
+            insert_audit(db, action, entity_type, entity_id, details, actor_id, actor_role)
+    except Exception:
+        app.logger.exception("Could not write audit event: %s", action)
+
+
+def smtp_configured() -> bool:
+    return bool(os.environ.get("SMTP_HOST") and os.environ.get("SMTP_FROM"))
+
+
+def configured_public_base_url() -> str:
+    """Return the trusted HTTPS portal origin used in outbound messages.
+
+    Production email links must use OFFICEFLOW_BASE_URL rather than a Host header
+    supplied by the password-reset requester. Local development may use request.url_root.
+    """
+    raw = os.environ.get("OFFICEFLOW_BASE_URL", "").strip().rstrip("/")
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if (parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password
+            or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+        raise ValueError("OFFICEFLOW_BASE_URL must be an HTTPS origin, such as https://officeflow.example.com")
+    return raw
+
+
+def password_reset_public_base_url() -> str:
+    """Return a trusted base for reset links, or empty when cloud config is incomplete."""
+    configured = configured_public_base_url()
+    if configured:
+        return configured
+    if DATABASE_URL or os.environ.get("RENDER"):
+        return ""
+    # Local-only development: do not use request headers for public/cloud reset links.
+    return request.url_root.rstrip("/")
+
+
+def send_email(to_address: str, subject: str, body: str) -> bool:
+    """Optional SMTP delivery. App workflows continue if SMTP isn't configured."""
+    if not smtp_configured() or not to_address:
+        return False
+    message = EmailMessage()
+    message["Subject"] = subject[:180]
+    message["From"] = os.environ["SMTP_FROM"]
+    message["To"] = to_address
+    message.set_content(body)
+    host = os.environ["SMTP_HOST"]
+    port = int(os.environ.get("SMTP_PORT", "587"))
+    timeout = int(os.environ.get("SMTP_TIMEOUT_SECONDS", "12"))
+    with smtplib.SMTP(host, port, timeout=timeout) as server:
+        server.ehlo()
+        if os.environ.get("SMTP_USE_TLS", "true").lower() in {"1", "true", "yes", "on"}:
+            server.starttls()
+            server.ehlo()
+        if os.environ.get("SMTP_USER"):
+            server.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASSWORD", ""))
+        server.send_message(message)
+    return True
+
+
+def notify_user(user_id: int, title: str, message: str = "", link: str = "") -> None:
+    """Persist a notification; optional email is queued for the scheduled dispatcher."""
+    try:
+        with db_session() as db:
+            user = db.execute("SELECT id FROM users WHERE id=? AND active=1", (user_id,)).fetchone()
+            if user:
+                insert_notification(db, user_id, title, message, link)
+    except Exception:
+        app.logger.exception("Could not create notification for user %s", user_id)
+
+
+def dispatch_notification_emails(limit: int = 50) -> int:
+    """Send queued SMTP notifications with bounded retries. Returns the sent count."""
+    if not smtp_configured():
+        return 0
+    limit = max(1, min(int(limit), 200))
+    stale_before = (now_dt() - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+    with db_session() as db:
+        db.execute("UPDATE notification_email_outbox SET status='Pending', updated_at=? WHERE status='Sending' AND updated_at<?",
+                   (now_text(), stale_before))
+        rows = db.execute(
+            "SELECT * FROM notification_email_outbox WHERE status='Pending' AND next_attempt_at<=? ORDER BY created_at, id LIMIT ?",
+            (time.time(), limit),
+        ).fetchall()
+    sent = 0
+    for row in rows:
+        with db_session() as db:
+            claimed = db.execute("UPDATE notification_email_outbox SET status='Sending', updated_at=? WHERE id=? AND status='Pending'",
+                                 (now_text(), row["id"]))
+            if claimed.rowcount != 1:
+                continue
+        try:
+            # Always use an explicitly configured public URL. A scheduler's request
+            # context may be localhost and must never leak that address into emails.
+            base_url = configured_public_base_url()
+            link = row["link"] or ""
+            target = f"{base_url}{link}" if base_url and link.startswith("/") else (link if link.startswith("https://") else "")
+            email_body = row["body"]
+            if target:
+                email_body += f"\n\nOpen OfficeFlow: {target}"
+            send_email(row["to_address"], row["subject"], email_body)
+            with db_session() as db:
+                db.execute("UPDATE notification_email_outbox SET status='Sent', sent_at=?, updated_at=?, last_error='' WHERE id=? AND status='Sending'",
+                           (now_text(), now_text(), row["id"]))
+            sent += 1
+        except Exception as exc:
+            attempts = int(row["attempts"]) + 1
+            next_status = "Failed" if attempts >= 5 else "Pending"
+            delay = min(3600, 60 * (2 ** attempts))
+            with db_session() as db:
+                db.execute("UPDATE notification_email_outbox SET status=?, attempts=?, next_attempt_at=?, last_error=?, updated_at=? WHERE id=?",
+                           (next_status, attempts, time.time() + delay, str(exc)[:500], now_text(), row["id"]))
+            app.logger.exception("Notification email delivery failed for outbox row %s", row["id"])
+    return sent
+
+
+def notify_roles(roles: set[str], title: str, message: str, link: str = "") -> None:
+    with db_session() as db:
+        placeholders = ",".join("?" for _ in roles)
+        recipients = db.execute(f"SELECT id FROM users WHERE active=1 AND role IN ({placeholders})", tuple(roles)).fetchall()
+    for recipient in recipients:
+        notify_user(recipient["id"], title, message, link)
+
+
+def log_analytics(event_type: str, route_name: str, search_term: str = "", result_count: int | None = None) -> None:
+    try:
+        user = getattr(g, "user", None)
+        with db_session() as db:
+            db.execute("INSERT INTO analytics_events (user_id, role, event_type, route_name, search_term, result_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (user["id"] if user else None, user["role"] if user else "guest", event_type[:40], route_name[:160], search_term[:100], result_count, now_text()))
+    except Exception:
+        app.logger.exception("Usage analytics event could not be recorded")
+
+
+def init_db() -> None:
+    if not DATABASE_URL:
+        _backup_before_sqlite_meeting_migration()
+    with db_session() as db:
+        db.executescript(POSTGRES_SCHEMA if DATABASE_URL else SQLITE_SCHEMA)
+        ensure_meeting_schema(db)
+        ensure_office_schema(db)
+        if DATABASE_URL:
+            ensure_postgres_founder_schema(db)
+            ensure_user_profile_schema(db)
+        ensure_startup_collaboration_schema(db)
+        ensure_inventory_schema(db)
+        ensure_extended_schema(db)
+    if not DATABASE_URL:
+        # SQLite cannot alter a role CHECK constraint in place; this rebuild preserves IDs and links.
+        ensure_sqlite_founder_schema(DB_PATH)
+        with db_session() as db:
+            ensure_user_profile_schema(db)
+
+
+# Initialise tables on startup. Existing SQLite databases are backed up before schema changes.
+init_db()
+
+
+def supabase_configured() -> bool:
+    return bool(os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_SERVICE_ROLE_KEY"))
+
+
+@lru_cache(maxsize=1)
+def storage_client():
+    if not supabase_configured():
+        return None
+    from supabase import create_client
+    return create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
+
+
+def storage_upload(path: str, content: bytes, content_type: str) -> None:
+    if not supabase_configured():
+        raise RuntimeError("Cloud file storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
+    storage_client().storage.from_(STORAGE_BUCKET).upload(
+        path=path,
+        file=content,
+        file_options={"content-type": content_type or "application/octet-stream", "upsert": "true"},
+    )
+
+
+def storage_download(path: str) -> bytes:
+    if not DATABASE_URL:
+        local_path = UPLOAD_DIR / Path(path).name
+        if not local_path.exists():
+            raise FileNotFoundError(path)
+        return local_path.read_bytes()
+    if not supabase_configured():
+        raise RuntimeError("Cloud file storage is not configured.")
+    return storage_client().storage.from_(STORAGE_BUCKET).download(path)
+
+
+def storage_delete(path: str) -> None:
+    if not DATABASE_URL:
+        local_path = UPLOAD_DIR / Path(path).name
+        if local_path.exists():
+            local_path.unlink()
+        return
+    if not supabase_configured():
+        raise RuntimeError("Cloud file storage is not configured.")
+    storage_client().storage.from_(STORAGE_BUCKET).remove([path])
+
+
+PROFILE_PHOTO_MAX_BYTES = 2 * 1024 * 1024
+PROFILE_PHOTO_TYPES = {
+    ".jpg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".jpeg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".png": ("image/png", lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
+    ".webp": ("image/webp", lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"),
+}
+
+def store_profile_photo(file_storage, user_id: int) -> tuple[str, str]:
+    """Validate and store a small raster profile photo in local or Supabase storage."""
+    original = secure_filename(file_storage.filename or "")
+    suffix = Path(original).suffix.lower()
+    if suffix not in PROFILE_PHOTO_TYPES:
+        raise ValueError("Profile photos must be JPG, PNG or WEBP images.")
+    content = file_storage.read(PROFILE_PHOTO_MAX_BYTES + 1)
+    if not content:
+        raise ValueError("Choose a profile photo first.")
+    if len(content) > PROFILE_PHOTO_MAX_BYTES:
+        raise ValueError("Profile photos must be 2 MB or smaller.")
+    content_type, signature_check = PROFILE_PHOTO_TYPES[suffix]
+    if not signature_check(content):
+        raise ValueError("The selected file does not match its image type. Choose a valid JPG, PNG or WEBP image.")
+    filename = f"profile-{user_id}-{uuid.uuid4().hex}{suffix}"
+    if DATABASE_URL:
+        key = f"profiles/{filename}"
+        storage_upload(key, content, content_type)
+    else:
+        key = filename
+        (UPLOAD_DIR / filename).write_bytes(content)
+    return key, content_type
+
+
+def store_report_upload(file_storage) -> tuple[str, str]:
+    original = secure_filename(file_storage.filename or "")
+    suffix = Path(original).suffix.lower()
+    stored = f"{uuid.uuid4().hex}{suffix}"
+    content = file_storage.read()
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise ValueError("The attachment is larger than 10 MB.")
+    if DATABASE_URL:
+        key = f"reports/{stored}"
+        storage_upload(key, content, file_storage.mimetype or "application/octet-stream")
+        return original, key
+    (UPLOAD_DIR / stored).write_bytes(content)
+    return original, stored
+
+
+def store_meeting_upload(file_storage, meeting_id: int) -> tuple[str, str]:
+    original = secure_filename(file_storage.filename or "")
+    if not original or not allowed_file(original):
+        raise ValueError("This file type is not allowed.")
+    suffix = Path(original).suffix.lower()
+    stored = f"{uuid.uuid4().hex}{suffix}"
+    content = file_storage.read()
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise ValueError("Meeting attachments must be 10 MB or smaller.")
+    if DATABASE_URL:
+        key = f"meetings/{meeting_id}/{stored}"
+        storage_upload(key, content, file_storage.mimetype or "application/octet-stream")
+        return original, key
+    (UPLOAD_DIR / stored).write_bytes(content)
+    return original, stored
+
+
+def parse_external_emails(raw: str) -> list[str]:
+    values = re.split(r"[,;\n\r]+", raw or "")
+    emails = []
+    for item in values:
+        email = item.strip().lower()
+        if not email:
+            continue
+        if len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+            raise ValueError(f"Invalid external attendee email: {email}")
+        if email not in emails:
+            emails.append(email)
+    return emails
+
+
+def meeting_duration_label(meeting) -> str:
+    try:
+        start = datetime.strptime(f"{meeting['meeting_date']} {meeting['start_time']}", "%Y-%m-%d %H:%M")
+        end = datetime.strptime(f"{meeting['meeting_date']} {meeting['end_time']}", "%Y-%m-%d %H:%M")
+        minutes = max(0, int((end - start).total_seconds() // 60))
+        hours, remainder = divmod(minutes, 60)
+        return f"{hours}h {remainder}m" if hours else f"{remainder}m"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def get_meeting(db, meeting_id: int):
+    return db.execute("SELECT * FROM meetings WHERE id=?", (meeting_id,)).fetchone()
+
+
+def is_meeting_attendee(db, meeting_id: int, user_id: int) -> bool:
+    return db.execute(
+        "SELECT id FROM meeting_attendees WHERE meeting_id=? AND user_id=?",
+        (meeting_id, user_id),
+    ).fetchone() is not None
+
+
+def can_view_meeting(db, meeting, user) -> bool:
+    if user["role"] == "founder":
+        return bool(meeting["is_startup"] and meeting["startup_id"] == user["startup_id"])
+    if not meeting["is_startup"]:
+        return user["role"] in {"admin", "intern", "executive", "mentor"}
+    if user["role"] == "admin" or meeting["created_by"] == user["id"]:
+        return True
+    return is_meeting_attendee(db, meeting["id"], user["id"])
+
+
+def can_view_sensitive_meeting(meeting, user) -> bool:
+    return user["role"] == "admin" or meeting["created_by"] == user["id"]
+
+
+def can_manage_meeting(meeting, user) -> bool:
+    if meeting["is_startup"]:
+        return user["role"] == "admin" or meeting["created_by"] == user["id"]
+    return user["role"] == "admin"
+
+
+def add_internal_attendees(db, meeting_id: int, user_ids: list[str], organizer_id: int) -> None:
+    clean_ids = {organizer_id}
+    for value in user_ids:
+        try:
+            clean_ids.add(int(value))
+        except (TypeError, ValueError):
+            raise ValueError("One of the selected internal attendees is invalid.")
+    for user_id in clean_ids:
+        user = db.execute("SELECT id, role FROM users WHERE id=? AND active=1 AND role IN ('admin','intern','executive','mentor')", (user_id,)).fetchone()
+        if not user:
+            raise ValueError("An internal attendee is inactive, is not an internal user, or no longer exists.")
+        role = {"admin": "Admin", "intern": "Intern", "executive": "Executive", "mentor": "Mentor"}[user["role"]]
+        db.execute(
+            "INSERT INTO meeting_attendees (meeting_id, user_id, email, role) VALUES (?, ?, NULL, ?) ON CONFLICT DO NOTHING",
+            (meeting_id, user_id, role),
+        )
+
+
+def add_external_attendees(db, meeting_id: int, emails: list[str]) -> None:
+    for email in emails:
+        db.execute(
+            "INSERT INTO meeting_attendees (meeting_id, user_id, email, role) VALUES (?, NULL, ?, 'External') ON CONFLICT DO NOTHING",
+            (meeting_id, email),
+        )
+
+
+def meeting_form_users(db):
+    return db.execute("SELECT id, full_name, role FROM users WHERE active=1 AND role IN ('admin','intern','executive','mentor') ORDER BY full_name").fetchall()
+
+
+def meeting_form_data() -> dict:
+    return {
+        key: request.form.get(key, "").strip()
+        for key in ("title", "meeting_date", "start_time", "end_time", "location", "agenda", "investor", "pitch_deck_link")
+    } | {
+        "is_startup": request.form.get("meeting_type", "INTERNAL").upper() == "STARTUP",
+        "nda_required": request.form.get("nda_required") == "on",
+        "attendee_user_ids": request.form.getlist("attendee_user_ids"),
+        "external_emails": request.form.get("external_emails", "").strip(),
+        "startup_id": request.form.get("startup_id", "").strip(),
+        "meeting_request_id": request.form.get("meeting_request_id", "").strip(),
+    }
+
+
+def validate_meeting_times(data: dict) -> None:
+    try:
+        datetime.strptime(data["meeting_date"], "%Y-%m-%d")
+        start = datetime.strptime(data["start_time"], "%H:%M")
+        end = datetime.strptime(data["end_time"], "%H:%M")
+    except (TypeError, ValueError):
+        raise ValueError("Enter a valid meeting date, start time and end time.")
+    if end <= start:
+        raise ValueError("End time must be later than start time on the selected date.")
+
+
+def meeting_people(db, meeting_id: int):
+    return db.execute(
+        "SELECT ma.id, ma.user_id, ma.email, ma.role, u.full_name, u.profile_photo "
+        "FROM meeting_attendees ma LEFT JOIN users u ON u.id=ma.user_id "
+        "WHERE ma.meeting_id=? ORDER BY CASE WHEN ma.user_id IS NULL THEN 1 ELSE 0 END, u.full_name, ma.email",
+        (meeting_id,),
+    ).fetchall()
+
+
+def meeting_task_rows(db, meeting_id: int):
+    return db.execute(
+        "SELECT t.*, u.full_name AS assignee_name FROM tasks t JOIN users u ON u.id=t.assignee_id "
+        "WHERE t.meeting_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, t.due_date, t.id",
+        (meeting_id,),
+    ).fetchall()
+
+
+def store_meeting_attachments(db, meeting_id: int) -> None:
+    for item in request.files.getlist("attachments"):
+        if not item or not item.filename:
+            continue
+        if not allowed_file(item.filename):
+            raise ValueError(f"Unsupported attachment type: {item.filename}")
+        upload_name, stored_name = store_meeting_upload(item, meeting_id)
+        db.execute(
+            "INSERT INTO meeting_attachments (meeting_id, upload_name, stored_name, created_at) VALUES (?, ?, ?, ?)",
+            (meeting_id, upload_name, stored_name, now_text()),
+        )
+
+
+def ics_escape(value: str) -> str:
+    return (value or "").replace("\\", "\\\\").replace(";", r"\;").replace(",", r"\,").replace("\r\n", r"\n").replace("\n", r"\n")
+
+
+def ics_fold(line: str) -> str:
+    parts = []
+    current = ""
+    current_bytes = 0
+    for char in line:
+        char_bytes = len(char.encode("utf-8"))
+        if current_bytes + char_bytes > 72:
+            parts.append(current)
+            current = " "
+            current_bytes = 1
+        current += char
+        current_bytes += char_bytes
+    parts.append(current)
+    return "\r\n".join(parts)
+
+
+def setup_needed() -> bool:
+    with db_session() as db:
+        return db.execute("SELECT COUNT(*) AS n FROM users WHERE role='admin'").fetchone()["n"] == 0
+
+
+def allowed_file(filename: str) -> bool:
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def generate_csrf_token() -> str:
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+app.jinja_env.globals["csrf_token"] = generate_csrf_token
+
+
+@app.before_request
+def enforce_https_when_configured():
+    if not (env_flag("FORCE_HTTPS") or bool(os.environ.get("RENDER"))):
+        return
+    if request.is_secure:
+        return
+    target = request.url
+    if target.startswith("http://"):
+        return redirect("https://" + target[7:], code=308)
+
+
+@app.after_request
+def add_security_headers(response):
+    # Browser hardening. Geolocation remains first-party and user-consented.
+    response.headers.setdefault("Permissions-Policy", "geolocation=(self)")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    response.headers.setdefault("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-src 'self' https://maps.google.com https://www.google.com https://maps.googleapis.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self'")
+    if request.is_secure or request.headers.get("X-Forwarded-Proto", "").lower() == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
+
+@app.before_request
+def csrf_protect():
+    if request.method == "POST":
+        expected = session.get("_csrf_token", "")
+        provided = request.form.get("csrf_token", "")
+        if not expected or not secrets.compare_digest(expected, provided):
+            abort(400, description="The form expired or could not be verified. Refresh the page and try again.")
+
+
+@app.before_request
+def load_user() -> None:
+    user_id = session.get("user_id")
+    g.user = None
+    if user_id:
+        with db_session() as db:
+            g.user = db.execute(
+                "SELECT id, username, full_name, role, active, startup_id, email, phone, address, designation, joining_date, profile_photo, session_version, totp_secret, totp_enabled FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        if g.user is None or not g.user["active"] or session.get("session_version", -1) != g.user["session_version"]:
+            session.clear()
+            g.user = None
+
+
+@app.before_request
+def record_page_view():
+    if request.method != "GET" or not getattr(g, "user", None) or request.endpoint in {"static", "health", "profile_photo", "report_attachment", "meeting_attachment_download", "document_download"}:
+        return
+    route_name = request.url_rule.rule if request.url_rule else request.path[:160]
+    log_analytics("page_view", route_name)
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not g.user:
+            return redirect(url_for("login"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def admin_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.user["role"] != "admin":
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def admin_or_executive_required(view):
+    """Allow Admins and Executives to perform delegated office operations."""
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.user["role"] not in {"admin", "executive"}:
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def inventory_manager_required(view):
+    """Only Admins and Executives can manage stock or issue/return inventory."""
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.user["role"] not in {"admin", "executive"}:
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def inventory_access_required(view):
+    """Inventory is available to Admins, Executives and Interns only.
+
+    Founders and Mentors do not have inventory navigation or direct access.
+    Interns can request items; Admins and Executives can manage and assign them.
+    """
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.user["role"] not in {"admin", "executive", "intern"}:
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def intern_required(view):
+    """Allow Intern and Executive accounts to use the shared staff workspace."""
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.user["role"] not in {"intern", "executive"}:
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def executive_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.user["role"] != "executive":
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def staff_dashboard_endpoint() -> str:
+    """Return the role-specific dashboard endpoint for a staff account."""
+    return "executive_dashboard" if g.user and g.user["role"] == "executive" else "intern_dashboard"
+
+
+def founder_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.user["role"] != "founder" or not g.user["startup_id"]:
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def mentor_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.user["role"] != "mentor":
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def next_month_start(month_text: str) -> str:
+    try:
+        year, month = (int(part) for part in month_text.split("-", 1))
+        first = date(year, month, 1)
+    except Exception:
+        first = now_dt().date().replace(day=1)
+    if first.month == 12:
+        following = date(first.year + 1, 1, 1)
+    else:
+        following = date(first.year, first.month + 1, 1)
+    return first.isoformat(), following.isoformat()
+
+
+def duration_hours(check_in: str, check_out: str | None) -> float:
+    if not check_in or not check_out:
+        return 0.0
+    try:
+        start = datetime.strptime(check_in, "%Y-%m-%d %H:%M:%S")
+        end = datetime.strptime(check_out, "%Y-%m-%d %H:%M:%S")
+        return max(0.0, (end - start).total_seconds() / 3600)
+    except ValueError:
+        return 0.0
+
+
+@app.context_processor
+def inject_globals():
+    unread_notifications = 0
+    if getattr(g, "user", None):
+        try:
+            with db_session() as db:
+                unread_notifications = db.execute(
+                    "SELECT COUNT(*) AS n FROM user_notifications WHERE user_id=? AND is_read=0",
+                    (g.user["id"],),
+                ).fetchone()["n"]
+        except Exception:
+            app.logger.exception("Could not load notification count")
+    return {"today": today_text(), "setup_needed": setup_needed(), "cloud_mode": bool(DATABASE_URL),
+            "unread_notification_count": unread_notifications}
+
+
+@app.route("/")
+def index():
+    if setup_needed():
+        return redirect(url_for("setup"))
+    if not g.user:
+        return redirect(url_for("login"))
+    return redirect(url_for({"admin": "admin_dashboard", "intern": "intern_dashboard", "executive": "executive_dashboard", "founder": "founder_dashboard", "mentor": "mentor_dashboard"}.get(g.user["role"], "login")))
+
+
+@app.route("/setup", methods=["GET", "POST"])
+def setup():
+    if not setup_needed():
+        return redirect(url_for("login"))
+    cloud_setup = bool(DATABASE_URL or os.environ.get("RENDER"))
+    setup_token = os.environ.get("INITIAL_ADMIN_SETUP_TOKEN", "").strip()
+    if cloud_setup and not setup_token:
+        return render_template("error.html", code=503,
+                               message="Initial Admin setup is locked. Set INITIAL_ADMIN_SETUP_TOKEN in the hosting environment, then reopen this page."), 503
+    if not cloud_setup:
+        # Local first-admin bootstrap is allowed only from the same device. If testing via
+        # a public HTTPS tunnel, create the first Admin on the laptop's localhost URL.
+        try:
+            if not ipaddress.ip_address(request.remote_addr or "").is_loopback:
+                return render_template("error.html", code=403,
+                                       message="For local setup, create the first Admin from the OfficeFlow laptop using http://127.0.0.1:5000/setup."), 403
+        except ValueError:
+            return render_template("error.html", code=403, message="Local first-admin setup is restricted to localhost."), 403
+    if request.method == "POST":
+        setup_ip_key = hashlib.sha256(f"initial-setup:{request.remote_addr or 'unknown'}".encode("utf-8")).hexdigest()
+        if not consume_rate_limit(setup_ip_key, maximum=5, window_seconds=900, block_seconds=900):
+            flash("Too many initial setup attempts. Wait 15 minutes and try again.", "error")
+            return render_template("setup.html", require_setup_token=cloud_setup), 429
+        full_name = request.form.get("full_name", "").strip()[:120]
+        username = request.form.get("username", "").strip().lower()[:120]
+        password = request.form.get("password", "")
+        supplied_token = request.form.get("setup_token", "")
+        if cloud_setup and not hmac.compare_digest(setup_token, supplied_token):
+            write_audit("initial_admin_setup_rejected", "auth", "", {}, actor_id=None, actor_role="guest")
+            flash("The initial setup key is incorrect.", "error")
+        elif not full_name or not username or len(password) < 12:
+            flash("Enter your name, a username, and a password of at least 12 characters.", "error")
+        else:
+            try:
+                with db_session() as db:
+                    if db.execute("SELECT id FROM users WHERE role='admin' LIMIT 1").fetchone():
+                        abort(409)
+                    db.execute(
+                        "INSERT INTO users (username, full_name, password_hash, role, created_at) VALUES (?, ?, ?, 'admin', ?)",
+                        (username, full_name, generate_password_hash(password), now_text()),
+                    )
+                clear_rate_limit(setup_ip_key)
+                write_audit("initial_admin_created", "user", username, {"username": username}, actor_id=None, actor_role="system")
+                flash("Admin account created. Please sign in.", "success")
+                return redirect(url_for("login"))
+            except Exception as exc:
+                if "unique" in str(exc).lower():
+                    flash("That username is already in use.", "error")
+                else:
+                    raise
+    return render_template("setup.html", require_setup_token=cloud_setup)
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if setup_needed():
+        return redirect(url_for("setup"))
+    if request.method == "POST":
+        username = request.form.get("username", "").strip().lower()[:120]
+        password = request.form.get("password", "")
+        ip = request.remote_addr or "unknown"
+        login_key = hashlib.sha256(f"login:{ip}:{username}".encode("utf-8")).hexdigest()
+        ip_key = hashlib.sha256(f"login-ip:{ip}".encode("utf-8")).hexdigest()
+        if not consume_rate_limit(ip_key, maximum=25, window_seconds=900, block_seconds=900) or not consume_rate_limit(login_key, maximum=5, window_seconds=900, block_seconds=900):
+            flash("Too many sign-in attempts. Please wait 15 minutes before trying again.", "error")
+            return render_template("login.html"), 429
+        with db_session() as db:
+            user = db.execute("SELECT * FROM users WHERE username=? AND active=1", (username,)).fetchone()
+        if user and check_password_hash(user["password_hash"], password):
+            clear_rate_limit(login_key)
+            clear_rate_limit(ip_key)
+            write_audit("login_password_accepted", "user", user["id"], {"role": user["role"]}, actor_id=user["id"], actor_role=user["role"])
+            if user["totp_enabled"] and user["totp_secret"]:
+                session.clear()
+                session["pending_2fa_user_id"] = user["id"]
+                session["pending_2fa_until"] = int(time.time()) + 300
+                generate_csrf_token()
+                return redirect(url_for("login_verify_2fa"))
+            session.clear()
+            session.permanent = True
+            session["user_id"] = user["id"]
+            session["session_version"] = user["session_version"]
+            generate_csrf_token()
+            return redirect(url_for("index"))
+        write_audit("login_failed", "auth", "", {"username_submitted": bool(username)}, actor_id=None, actor_role="guest")
+        flash("Incorrect username or password.", "error")
+    return render_template("login.html")
+
+
+@app.route("/login/verify-2fa", methods=["GET", "POST"])
+def login_verify_2fa():
+    user_id = session.get("pending_2fa_user_id")
+    expires = session.get("pending_2fa_until", 0)
+    if not user_id or time.time() > float(expires):
+        session.clear()
+        flash("Your two-factor sign-in expired. Please sign in again.", "error")
+        return redirect(url_for("login"))
+    if request.method == "POST":
+        code = re.sub(r"\s+", "", request.form.get("code", ""))
+        ip = request.remote_addr or "unknown"
+        ip_key = hashlib.sha256(f"2fa-ip:{ip}".encode("utf-8")).hexdigest()
+        user_key = hashlib.sha256(f"2fa-user:{user_id}:{ip}".encode("utf-8")).hexdigest()
+        if not consume_rate_limit(ip_key, maximum=20, window_seconds=300, block_seconds=900) or not consume_rate_limit(user_key, maximum=5, window_seconds=300, block_seconds=900):
+            flash("Too many verification attempts. Please sign in again after 15 minutes.", "error")
+            session.clear()
+            return redirect(url_for("login"))
+        with db_session() as db:
+            user = db.execute("SELECT * FROM users WHERE id=? AND active=1", (user_id,)).fetchone()
+        if user and verify_totp(decrypt_totp_secret(user["totp_secret"]), code):
+            clear_rate_limit(ip_key)
+            clear_rate_limit(user_key)
+            session.clear()
+            session.permanent = True
+            session["user_id"] = user["id"]
+            session["session_version"] = user["session_version"]
+            generate_csrf_token()
+            write_audit("login_2fa_success", "user", user["id"], {}, actor_id=user["id"], actor_role=user["role"])
+            return redirect(url_for("index"))
+        flash("The verification code is incorrect or expired.", "error")
+        write_audit("login_2fa_failed", "auth", str(user_id), {}, actor_id=user_id, actor_role="user")
+    return render_template("login_2fa.html")
+
+
+@app.post("/logout")
+@login_required
+def logout():
+    write_audit("logout", "user", g.user["id"], {}, actor_id=g.user["id"], actor_role=g.user["role"])
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/my-profile", methods=["GET", "POST"])
+@login_required
+def my_profile():
+    """Allow every role to maintain their own contact/profile information."""
+    if request.method == "POST":
+        action = request.form.get("action", "save_profile")
+        old_photo_to_delete = ""
+        new_photo = ""
+        with db_session() as db:
+            current = db.execute("SELECT * FROM users WHERE id=? AND active=1", (g.user["id"],)).fetchone()
+            if not current:
+                abort(404)
+            old_photo_to_delete = current["profile_photo"] or ""
+            if action == "remove_photo":
+                db.execute("UPDATE users SET profile_photo='' WHERE id=?", (g.user["id"],))
+                insert_audit(db, "profile_photo_removed", "user", g.user["id"], {}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Profile photo removed.", "success")
+            else:
+                full_name = request.form.get("full_name", "").strip()[:120]
+                email = request.form.get("email", "").strip().lower()[:254]
+                phone = request.form.get("phone", "").strip()[:30]
+                address = request.form.get("address", "").strip()[:250]
+                designation = request.form.get("designation", "").strip()[:100]
+                if not full_name:
+                    flash("Full name is required.", "error")
+                    return redirect(url_for("my_profile"))
+                if email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+                    flash("Enter a valid email address.", "error")
+                    return redirect(url_for("my_profile"))
+                if phone and (not re.fullmatch(r"[0-9+() .-]{7,30}", phone) or sum(ch.isdigit() for ch in phone) < 7):
+                    flash("Enter a valid contact number.", "error")
+                    return redirect(url_for("my_profile"))
+                photo_file = request.files.get("profile_photo")
+                if photo_file and photo_file.filename:
+                    try:
+                        new_photo, _content_type = store_profile_photo(photo_file, g.user["id"])
+                    except ValueError as exc:
+                        flash(str(exc), "error")
+                        return redirect(url_for("my_profile"))
+                    except Exception:
+                        app.logger.exception("Profile photo upload failed")
+                        flash("Profile photo could not be uploaded. Check storage configuration and try again.", "error")
+                        return redirect(url_for("my_profile"))
+                if new_photo:
+                    db.execute(
+                        "UPDATE users SET full_name=?, email=?, phone=?, address=?, designation=?, profile_photo=? WHERE id=?",
+                        (full_name, email, phone, address, designation, new_photo, g.user["id"]),
+                    )
+                else:
+                    db.execute(
+                        "UPDATE users SET full_name=?, email=?, phone=?, address=?, designation=? WHERE id=?",
+                        (full_name, email, phone, address, designation, g.user["id"]),
+                    )
+                changed_fields = [field for field, old_value, new_value in (
+                    ("full_name", current["full_name"], full_name),
+                    ("email", current["email"], email),
+                    ("phone", current["phone"], phone),
+                    ("address", current["address"], address),
+                    ("designation", current["designation"], designation),
+                ) if (old_value or "") != new_value]
+                if new_photo:
+                    changed_fields.append("profile_photo")
+                insert_audit(db, "profile_updated", "user", g.user["id"], {"fields": changed_fields}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Profile updated successfully.", "success")
+
+        # Delete the previous photo only after the database has committed the new path.
+        if old_photo_to_delete and (action == "remove_photo" or new_photo) and old_photo_to_delete != new_photo:
+            try:
+                storage_delete(old_photo_to_delete)
+            except Exception:
+                app.logger.warning("Old profile photo could not be deleted after the profile update.")
+        return redirect(url_for("my_profile"))
+
+    with db_session() as db:
+        profile = db.execute(
+            "SELECT id, username, full_name, role, email, phone, address, designation, joining_date, created_at, profile_photo "
+            "FROM users WHERE id=? AND active=1", (g.user["id"],)
+        ).fetchone()
+    if not profile:
+        abort(404)
+    joining_date = profile["joining_date"] or (profile["created_at"] or "")[:10]
+    return render_template("my_profile.html", profile=profile, joining_date=joining_date)
+
+
+@app.get("/my-activity")
+@login_required
+def my_activity():
+    """Show only the signed-in user's own recent audit events."""
+    with db_session() as db:
+        events = db.execute(
+            "SELECT action, entity_type, entity_id, details, created_at FROM audit_logs "
+            "WHERE actor_user_id=? ORDER BY created_at DESC, id DESC LIMIT 100",
+            (g.user["id"],),
+        ).fetchall()
+    return render_template("my_activity.html", events=events)
+
+
+@app.get("/my-data/export")
+@login_required
+def my_data_export():
+    """Download the signed-in user's own records and available uploaded files."""
+    user_id = g.user["id"]
+    with db_session() as db:
+        profile = db.execute(
+            "SELECT id, username, full_name, role, email, phone, address, designation, joining_date, created_at, profile_photo "
+            "FROM users WHERE id=?", (user_id,)
+        ).fetchone()
+        attendance = db.execute(
+            "SELECT work_date, check_in, check_out, location_verified, distance_m, accuracy_m, verification_method "
+            "FROM attendance WHERE user_id=? ORDER BY work_date DESC", (user_id,)
+        ).fetchall()
+        reports = db.execute(
+            "SELECT id, work_date, work_done, blockers, next_plan, upload_name, stored_name, submitted_at, review_status, supervisor_comment "
+            "FROM reports WHERE user_id=? ORDER BY submitted_at DESC", (user_id,)
+        ).fetchall()
+        tasks = db.execute(
+            "SELECT id, title, description, due_date, priority, status, created_at, updated_at "
+            "FROM tasks WHERE assignee_id=? ORDER BY created_at DESC", (user_id,)
+        ).fetchall()
+        notifications = db.execute(
+            "SELECT title, message, link, is_read, created_at FROM user_notifications WHERE user_id=? ORDER BY created_at DESC", (user_id,)
+        ).fetchall()
+        tickets = db.execute(
+            "SELECT id, title, description, category, priority, status, created_at, updated_at "
+            "FROM support_tickets WHERE created_by=? ORDER BY created_at DESC", (user_id,)
+        ).fetchall()
+        founder_requirements = db.execute(
+            "SELECT id, category, title, description, priority, status, admin_response, created_at, updated_at "
+            "FROM startup_requirements WHERE submitted_by=? ORDER BY created_at DESC", (user_id,)
+        ).fetchall()
+        founder_meeting_requests = db.execute(
+            "SELECT id, topic, preferred_date, preferred_time, message, status, admin_response, scheduled_meeting_id, created_at, updated_at "
+            "FROM startup_meeting_requests WHERE requested_by=? ORDER BY created_at DESC", (user_id,)
+        ).fetchall()
+        inventory_requests = db.execute(
+            "SELECT id, item_id, quantity, reason, status, admin_note, created_at, updated_at "
+            "FROM inventory_requests WHERE requester_id=? ORDER BY created_at DESC", (user_id,)
+        ).fetchall()
+        inventory_assignments = db.execute(
+            "SELECT id, item_id, request_id, quantity, returned_quantity, assigned_at, returned_at, notes "
+            "FROM inventory_assignments WHERE user_id=? ORDER BY assigned_at DESC", (user_id,)
+        ).fetchall()
+        ticket_comments = db.execute(
+            "SELECT c.ticket_id, c.comment, c.created_at FROM support_ticket_comments c "
+            "JOIN support_tickets t ON t.id=c.ticket_id WHERE t.created_by=? ORDER BY c.created_at", (user_id,)
+        ).fetchall()
+        documents = db.execute(
+            "SELECT id, title, upload_name, stored_name, access_scope, created_at "
+            "FROM shared_documents WHERE uploaded_by=? ORDER BY created_at DESC", (user_id,)
+        ).fetchall()
+
+    profile_data = dict(profile) if profile else {}
+    profile_photo_key = profile_data.pop("profile_photo", "")
+    profile_data["profile_photo_included"] = False
+    report_data = []
+    for row in reports:
+        data = dict(row)
+        data["attachment_included"] = False
+        data.pop("stored_name", None)
+        report_data.append(data)
+    document_data = []
+    for row in documents:
+        data = dict(row)
+        data["file_included"] = False
+        data.pop("stored_name", None)
+        document_data.append(data)
+
+    payload = {
+        "format": "officeflow-personal-data-v2",
+        "exported_at": now_text(),
+        "profile": profile_data,
+        "attendance": [dict(row) for row in attendance],
+        "daily_reports": report_data,
+        "assigned_tasks": [dict(row) for row in tasks],
+        "notifications": [dict(row) for row in notifications],
+        "support_requests": [dict(row) for row in tickets],
+        "support_comments": [dict(row) for row in ticket_comments],
+        "founder_requirements": [dict(row) for row in founder_requirements],
+        "founder_meeting_requests": [dict(row) for row in founder_meeting_requests],
+        "inventory_requests": [dict(row) for row in inventory_requests],
+        "inventory_assignments": [dict(row) for row in inventory_assignments],
+        "uploaded_documents": document_data,
+        "files": [],
+        "export_notes": [],
+    }
+    archive_buffer = BytesIO()
+    included_bytes = 0
+
+    def add_personal_file(kind: str, record_id: str, display_name: str, storage_key: str, suffix_hint: str = "") -> str:
+        nonlocal included_bytes
+        if not storage_key:
+            return ""
+        suffix = Path(display_name or suffix_hint or "file.bin").suffix.lower() or Path(suffix_hint).suffix.lower() or ".bin"
+        safe_name = secure_filename(Path(display_name or f"{kind}{suffix}").name) or f"{kind}{suffix}"
+        try:
+            content = storage_download(storage_key)
+        except Exception:
+            app.logger.warning("Personal data export could not retrieve %s for user %s.", kind, user_id)
+            payload["export_notes"].append(f"A {kind} file could not be retrieved from storage.")
+            payload["files"].append({"kind": kind, "name": safe_name, "included": False, "reason": "File unavailable from storage"})
+            return ""
+        if included_bytes + len(content) > MAX_BACKUP_BYTES:
+            payload["export_notes"].append("Some files were omitted because the personal export reached the 100 MB limit.")
+            payload["files"].append({"kind": kind, "name": safe_name, "included": False, "reason": "100 MB export limit"})
+            return ""
+        if kind == "profile photo":
+            member = f"files/profile-photo{suffix}"
+        elif kind == "daily report attachment":
+            member = f"files/report-{record_id}-{safe_name}"
+        else:
+            member = f"files/document-{record_id}-{safe_name}"
+        with zipfile.ZipFile(archive_buffer, "a", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(member, content)
+        included_bytes += len(content)
+        payload["files"].append({"kind": kind, "name": safe_name, "included": True, "archive_path": member})
+        return member
+
+    if profile_photo_key:
+        profile_data["profile_photo_archive_path"] = add_personal_file(
+            "profile photo", str(user_id), f"profile-photo{Path(profile_photo_key).suffix}", profile_photo_key
+        )
+        profile_data["profile_photo_included"] = bool(profile_data["profile_photo_archive_path"])
+
+    for index, row in enumerate(reports):
+        stored_name = row["stored_name"] or ""
+        if stored_name:
+            member = add_personal_file(
+                "daily report attachment", str(row["id"]), row["upload_name"] or stored_name, stored_name
+            )
+            report_data[index]["attachment_included"] = bool(member)
+            if member:
+                report_data[index]["attachment_archive_path"] = member
+
+    for index, row in enumerate(documents):
+        stored_name = row["stored_name"] or ""
+        if stored_name:
+            member = add_personal_file(
+                "uploaded document", str(row["id"]), row["upload_name"] or stored_name, stored_name
+            )
+            document_data[index]["file_included"] = bool(member)
+            if member:
+                document_data[index]["file_archive_path"] = member
+
+    with zipfile.ZipFile(archive_buffer, "a", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("data.json", json.dumps(payload, ensure_ascii=False, indent=2))
+    write_audit("personal_data_exported", "user", user_id, {"file_count": len(payload["files"])}, actor_id=user_id, actor_role=g.user["role"])
+    response = send_file(
+        BytesIO(archive_buffer.getvalue()), as_attachment=True,
+        download_name=f"officeflow-my-data-{user_id}.zip", mimetype="application/zip"
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.get("/profile-photo/<int:user_id>")
+@login_required
+def profile_photo(user_id: int):
+    """Serve stored profile photos only to authenticated OfficeFlow users."""
+    with db_session() as db:
+        record = db.execute("SELECT profile_photo FROM users WHERE id=? AND active=1", (user_id,)).fetchone()
+    if not record or not record["profile_photo"]:
+        abort(404)
+    stored = record["profile_photo"]
+    suffix = Path(stored).suffix.lower()
+    content_type = PROFILE_PHOTO_TYPES.get(suffix, ("application/octet-stream", None))[0]
+    try:
+        content = storage_download(stored)
+    except FileNotFoundError:
+        abort(404)
+    except Exception:
+        app.logger.exception("Profile photo could not be retrieved")
+        abort(404)
+    response = send_file(BytesIO(content), mimetype=content_type, max_age=300)
+    response.headers["Cache-Control"] = "private, max-age=300"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.get("/teammates")
+@login_required
+def teammates_page():
+    """Directory access is deliberately limited to Admin, Executive and Intern roles."""
+    if g.user["role"] not in {"admin", "executive", "intern"}:
+        abort(403)
+    search = request.args.get("q", "").strip()[:100]
+    with db_session() as db:
+        sql = ("SELECT id, full_name, role, designation, email, phone, profile_photo "
+               "FROM users WHERE active=1 AND role IN ('admin','executive','intern')")
+        params = []
+        if search:
+            pattern = f"%{search}%"
+            sql += " AND (full_name LIKE ? OR email LIKE ? OR phone LIKE ?)"
+            params.extend([pattern, pattern, pattern])
+        sql += " ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'executive' THEN 1 ELSE 2 END, full_name"
+        teammates = db.execute(sql, tuple(params)).fetchall()
+    return render_template("teammates.html", teammates=teammates, search=search)
+
+
+@app.route("/change-password", methods=["GET", "POST"])
+@login_required
+def change_password():
+    if request.method == "POST":
+        current = request.form.get("current_password", "")
+        new = request.form.get("new_password", "")
+        confirm = request.form.get("confirm_password", "")
+        with db_session() as db:
+            user = db.execute("SELECT * FROM users WHERE id=?", (g.user["id"],)).fetchone()
+            if not check_password_hash(user["password_hash"], current):
+                flash("Current password is incorrect.", "error")
+            elif len(new) < 12:
+                flash("New password must be at least 12 characters.", "error")
+            elif new != confirm:
+                flash("The new passwords do not match.", "error")
+            else:
+                db.execute("UPDATE users SET password_hash=?, session_version=session_version+1 WHERE id=?", (generate_password_hash(new), g.user["id"]))
+                session["session_version"] = int(g.user["session_version"]) + 1
+                insert_audit(db, "password_changed", "user", g.user["id"], {}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Password updated.", "success")
+                return redirect(url_for("index"))
+    return render_template("change_password.html")
+
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()[:254]
+        ip_key = hashlib.sha256(f"reset-request:{request.remote_addr or 'unknown'}".encode()).hexdigest()
+        email_key = hashlib.sha256(f"reset-email:{email}".encode("utf-8")).hexdigest()
+        ip_allowed = consume_rate_limit(ip_key, maximum=3, window_seconds=3600, block_seconds=3600)
+        email_allowed = consume_rate_limit(email_key, maximum=5, window_seconds=3600, block_seconds=3600)
+        if ip_allowed and email_allowed:
+            if re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+                reset_message = None
+                audit_user = None
+                try:
+                    public_base = password_reset_public_base_url()
+                except ValueError:
+                    app.logger.exception("OFFICEFLOW_BASE_URL is invalid; password reset email was not created.")
+                    public_base = ""
+                with db_session() as db:
+                    user = db.execute("SELECT id, email, full_name FROM users WHERE lower(email)=? AND active=1", (email,)).fetchone()
+                    if user and public_base:
+                        raw_token = secrets.token_urlsafe(36)
+                        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+                        db.execute(
+                            "INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)",
+                            (user["id"], token_hash, time.time() + 1800, now_text()),
+                        )
+                        reset_path = url_for("reset_password", token=raw_token)
+                        reset_url = f"{public_base}{reset_path}"
+                        reset_message = (user["email"], user["full_name"], reset_url, user["id"])
+                        audit_user = user["id"]
+                    elif user and not public_base:
+                        app.logger.error("Password reset link not generated: set OFFICEFLOW_BASE_URL to the exact HTTPS portal origin.")
+                # Never send SMTP mail or open a second DB transaction while the token transaction is held.
+                if reset_message:
+                    recipient, full_name, reset_url, user_id = reset_message
+                    try:
+                        if not send_email(
+                            recipient,
+                            "Reset your OfficeFlow password",
+                            f"Hello {full_name},\n\nUse this one-time link within 30 minutes to reset your OfficeFlow password:\n{reset_url}\n\nIf you did not request this, ignore this email.",
+                        ):
+                            app.logger.warning("Password reset requested for user %s but SMTP is not configured.", user_id)
+                    except Exception:
+                        app.logger.exception("Password reset email could not be sent")
+                    write_audit("password_reset_requested", "user", audit_user, {}, actor_id=audit_user, actor_role="user")
+        flash("If an active account uses that email address, a password reset link will be sent when email delivery is configured.", "success")
+        return redirect(url_for("login"))
+    return render_template("forgot_password.html")
+
+
+@app.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token: str):
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    current_time = time.time()
+    with db_session() as db:
+        reset_row = db.execute(
+            "SELECT * FROM password_reset_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>?",
+            (token_hash, current_time),
+        ).fetchone()
+    if not reset_row:
+        return render_template("reset_password.html", invalid=True), 400
+    if request.method == "POST":
+        ip_key = hashlib.sha256(f"reset-submit:{request.remote_addr or 'unknown'}".encode()).hexdigest()
+        if not consume_rate_limit(ip_key, maximum=5, window_seconds=900, block_seconds=900):
+            flash("Too many reset attempts. Please wait and try again.", "error")
+            return render_template("reset_password.html", invalid=False), 429
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm_password", "")
+        if len(password) < 12:
+            flash("Choose a password with at least 12 characters.", "error")
+        elif password != confirm:
+            flash("The passwords do not match.", "error")
+        else:
+            with db_session() as db:
+                # Atomically claim the single-use link. A concurrent/replayed POST can
+                # update the password only if this token is still unused and unexpired.
+                claimed = db.execute(
+                    "UPDATE password_reset_tokens SET used_at=? WHERE id=? AND token_hash=? AND used_at IS NULL AND expires_at>?",
+                    (now_text(), reset_row["id"], token_hash, time.time()),
+                )
+                if claimed.rowcount != 1:
+                    return render_template("reset_password.html", invalid=True), 400
+                current = db.execute(
+                    "SELECT id, role FROM users WHERE id=? AND active=1",
+                    (reset_row["user_id"],),
+                ).fetchone()
+                if not current:
+                    return render_template("reset_password.html", invalid=True), 400
+                db.execute(
+                    "UPDATE users SET password_hash=?, session_version=session_version+1 WHERE id=?",
+                    (generate_password_hash(password), reset_row["user_id"]),
+                )
+                db.execute(
+                    "UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",
+                    (now_text(), reset_row["user_id"]),
+                )
+                insert_audit(db, "password_reset_completed", "user", reset_row["user_id"], {},
+                             actor_id=reset_row["user_id"], actor_role=current["role"])
+            clear_rate_limit(ip_key)
+            flash("Password reset successfully. Sign in with your new password.", "success")
+            return redirect(url_for("login"))
+    return render_template("reset_password.html", invalid=False)
+
+
+@app.route("/account/security", methods=["GET", "POST"])
+@login_required
+def account_security():
+    action = request.form.get("action", "") if request.method == "POST" else ""
+    totp_action_key = ""
+    totp_action_allowed = True
+    if action in {"confirm_totp", "disable_totp"}:
+        # Rate-limit in its own transaction before opening the account update transaction.
+        # This avoids nested SQLite write transactions and lock contention.
+        totp_action_key = hashlib.sha256(
+            f"2fa-{action}:{g.user['id']}:{request.remote_addr or 'unknown'}".encode("utf-8")
+        ).hexdigest()
+        totp_action_allowed = consume_rate_limit(
+            totp_action_key, maximum=5, window_seconds=300, block_seconds=900
+        )
+
+    clear_totp_action_limit = False
+    if request.method == "POST":
+        with db_session() as db:
+            user = db.execute("SELECT * FROM users WHERE id=? AND active=1", (g.user["id"],)).fetchone()
+            if not user:
+                abort(404)
+            if action == "start_totp":
+                secret = _base32_secret()
+                db.execute("UPDATE users SET totp_secret=?, totp_enabled=0 WHERE id=?",
+                           (encrypt_totp_secret(secret), g.user["id"]))
+                insert_audit(db, "two_factor_setup_started", "user", g.user["id"], {},
+                             actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Authenticator setup started. Add the secret shown below to your authenticator app, then verify a code.", "info")
+            elif action == "confirm_totp":
+                code = re.sub(r"\s+", "", request.form.get("code", ""))
+                if not totp_action_allowed:
+                    flash("Too many setup attempts. Wait 15 minutes before trying again.", "error")
+                elif not user["totp_secret"] or not verify_totp(decrypt_totp_secret(user["totp_secret"]), code):
+                    flash("The code did not match. Try the latest 6-digit code from your authenticator app.", "error")
+                else:
+                    db.execute("UPDATE users SET totp_enabled=1 WHERE id=?", (g.user["id"],))
+                    insert_audit(db, "two_factor_enabled", "user", g.user["id"], {},
+                                 actor_id=g.user["id"], actor_role=g.user["role"])
+                    clear_totp_action_limit = True
+                    flash("Two-factor authentication is now enabled.", "success")
+            elif action == "disable_totp":
+                password = request.form.get("current_password", "")
+                code = re.sub(r"\s+", "", request.form.get("code", ""))
+                stored_secret = decrypt_totp_secret(user["totp_secret"])
+                if not totp_action_allowed:
+                    flash("Too many attempts. Wait 15 minutes before trying again.", "error")
+                elif not check_password_hash(user["password_hash"], password) or not verify_totp(stored_secret, code):
+                    flash("Password or authenticator code is incorrect.", "error")
+                else:
+                    db.execute("UPDATE users SET totp_enabled=0, totp_secret='', session_version=session_version+1 WHERE id=?", (g.user["id"],))
+                    session["session_version"] = int(user["session_version"]) + 1
+                    insert_audit(db, "two_factor_disabled", "user", g.user["id"], {},
+                                 actor_id=g.user["id"], actor_role=g.user["role"])
+                    clear_totp_action_limit = True
+                    flash("Two-factor authentication has been disabled.", "success")
+            else:
+                abort(400)
+        # Clear only after the account update transaction has committed.
+        if clear_totp_action_limit and totp_action_key:
+            clear_rate_limit(totp_action_key)
+
+    with db_session() as db:
+        user = db.execute("SELECT username, totp_secret, totp_enabled FROM users WHERE id=?", (g.user["id"],)).fetchone()
+    pending_secret = decrypt_totp_secret(user["totp_secret"]) if user["totp_secret"] and not user["totp_enabled"] else ""
+    view_user = {"username": user["username"], "totp_enabled": user["totp_enabled"], "totp_secret": pending_secret}
+    uri = totp_uri(pending_secret, user["username"]) if pending_secret else ""
+    return render_template("account_security.html", user=view_user, totp_uri=uri)
+
+
+@app.route("/notifications")
+@login_required
+def notifications_page():
+    with db_session() as db:
+        rows = db.execute("SELECT * FROM user_notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 100", (g.user["id"],)).fetchall()
+    return render_template("notifications.html", notifications=rows)
+
+
+@app.post("/notifications/<int:notification_id>/read")
+@login_required
+def notification_mark_read(notification_id: int):
+    with db_session() as db:
+        result = db.execute("UPDATE user_notifications SET is_read=1 WHERE id=? AND user_id=?", (notification_id, g.user["id"]))
+        if result.rowcount == 0:
+            abort(404)
+        note = db.execute("SELECT link FROM user_notifications WHERE id=?", (notification_id,)).fetchone()
+    target = note["link"] if note and note["link"].startswith("/") else url_for("notifications_page")
+    return redirect(target)
+
+
+@app.post("/notifications/read-all")
+@login_required
+def notifications_mark_all_read():
+    with db_session() as db:
+        db.execute("UPDATE user_notifications SET is_read=1 WHERE user_id=?", (g.user["id"],))
+    flash("All notifications marked as read.", "success")
+    return redirect(url_for("notifications_page"))
+
+
+@app.route("/support", methods=["GET", "POST"])
+@login_required
+def support_page():
+    is_manager = g.user["role"] in {"admin", "executive"}
+    if request.method == "POST":
+        title = request.form.get("title", "").strip()[:160]
+        description = request.form.get("description", "").strip()[:4000]
+        category = request.form.get("category", "General")
+        priority = request.form.get("priority", "Normal")
+        if category not in {"General", "Attendance", "Meetings", "Tasks", "Inventory", "Startup", "Technical", "Privacy / account data"}:
+            category = "General"
+        if priority not in {"Low", "Normal", "High"}:
+            priority = "Normal"
+        if not title or not description:
+            flash("Enter a title and describe the support you need.", "error")
+        else:
+            with db_session() as db:
+                cursor = db.execute("INSERT INTO support_tickets (title, description, category, priority, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'Open', ?, ?, ?) RETURNING id",
+                                    (title, description, category, priority, g.user["id"], now_text(), now_text()))
+                ticket_id = cursor.fetchone()["id"]
+                db.execute("INSERT INTO support_ticket_events (ticket_id, actor_user_id, event_type, new_status, note, created_at) VALUES (?, ?, 'created', 'Open', 'Request submitted', ?)",
+                           (ticket_id, g.user["id"], now_text()))
+            notify_roles({"admin", "executive"}, "New support request", f"{g.user['full_name']} submitted: {title}", url_for("support_ticket_detail", ticket_id=ticket_id))
+            write_audit("support_ticket_created", "ticket", ticket_id, {"category": category, "priority": priority}, actor_id=g.user["id"], actor_role=g.user["role"])
+            flash("Your support request has been submitted.", "success")
+            return redirect(url_for("support_ticket_detail", ticket_id=ticket_id))
+    with db_session() as db:
+        if is_manager:
+            tickets = db.execute("SELECT t.*, u.full_name AS creator_name, u.role AS creator_role FROM support_tickets t JOIN users u ON u.id=t.created_by ORDER BY CASE t.status WHEN 'Open' THEN 0 WHEN 'In Progress' THEN 1 ELSE 2 END, t.updated_at DESC").fetchall()
+        else:
+            tickets = db.execute("SELECT t.*, u.full_name AS creator_name, u.role AS creator_role FROM support_tickets t JOIN users u ON u.id=t.created_by WHERE t.created_by=? ORDER BY t.updated_at DESC", (g.user["id"],)).fetchall()
+    return render_template("support.html", tickets=tickets, is_manager=is_manager)
+
+
+@app.route("/support/<int:ticket_id>", methods=["GET", "POST"])
+@login_required
+def support_ticket_detail(ticket_id: int):
+    is_manager = g.user["role"] in {"admin", "executive"}
+    with db_session() as db:
+        ticket = db.execute("SELECT t.*, creator.full_name AS creator_name, creator.role AS creator_role, assigned.full_name AS assignee_name FROM support_tickets t JOIN users creator ON creator.id=t.created_by LEFT JOIN users assigned ON assigned.id=t.assigned_to WHERE t.id=?", (ticket_id,)).fetchone()
+        if not ticket:
+            abort(404)
+        if not is_manager and ticket["created_by"] != g.user["id"]:
+            abort(404)
+        if request.method == "POST":
+            action = request.form.get("action", "comment")
+            if action == "comment":
+                comment = request.form.get("comment", "").strip()[:4000]
+                if not comment:
+                    flash("Write a comment before submitting.", "error")
+                else:
+                    db.execute("INSERT INTO support_ticket_comments (ticket_id, user_id, comment, created_at) VALUES (?, ?, ?, ?)",
+                               (ticket_id, g.user["id"], comment, now_text()))
+                    db.execute("INSERT INTO support_ticket_events (ticket_id, actor_user_id, event_type, old_status, new_status, old_assigned_to, new_assigned_to, note, created_at) VALUES (?, ?, 'comment', ?, ?, ?, ?, 'Comment added', ?)",
+                               (ticket_id, g.user["id"], ticket["status"], ticket["status"], ticket["assigned_to"], ticket["assigned_to"], now_text()))
+                    db.execute("UPDATE support_tickets SET updated_at=? WHERE id=?", (now_text(), ticket_id))
+                    recipient_ids = set()
+                    if g.user["id"] != ticket["created_by"]:
+                        recipient_ids.add(ticket["created_by"])
+                    elif ticket["assigned_to"]:
+                        recipient_ids.add(ticket["assigned_to"])
+                    if is_manager and ticket["created_by"] != g.user["id"]:
+                        recipient_ids.add(ticket["created_by"])
+                    for recipient_id in recipient_ids:
+                        insert_notification(db, recipient_id, f"Update on request #{ticket_id}", f"{g.user['full_name']} added a comment.", url_for("support_ticket_detail", ticket_id=ticket_id))
+                    insert_audit(db, "support_ticket_comment_added", "ticket", ticket_id, {}, actor_id=g.user["id"], actor_role=g.user["role"])
+                    flash("Comment added.", "success")
+            elif action == "update" and is_manager:
+                status = request.form.get("status", ticket["status"])
+                if status not in {"Open", "In Progress", "Waiting", "Resolved", "Closed"}:
+                    abort(400)
+                assigned_raw = request.form.get("assigned_to", "").strip()
+                assigned_to = None
+                if assigned_raw:
+                    try:
+                        assigned_to = int(assigned_raw)
+                    except ValueError:
+                        abort(400)
+                    valid = db.execute("SELECT id FROM users WHERE id=? AND active=1 AND role IN ('admin','executive')", (assigned_to,)).fetchone()
+                    if not valid:
+                        abort(400)
+                db.execute("UPDATE support_tickets SET status=?, assigned_to=?, updated_at=? WHERE id=?", (status, assigned_to, now_text(), ticket_id))
+                if status != ticket["status"] or assigned_to != ticket["assigned_to"]:
+                    db.execute("INSERT INTO support_ticket_events (ticket_id, actor_user_id, event_type, old_status, new_status, old_assigned_to, new_assigned_to, note, created_at) VALUES (?, ?, 'updated', ?, ?, ?, ?, 'Request details updated', ?)",
+                               (ticket_id, g.user["id"], ticket["status"], status, ticket["assigned_to"], assigned_to, now_text()))
+                insert_notification(db, ticket["created_by"], f"Request #{ticket_id} updated", f"Your request status is now {status}.", url_for("support_ticket_detail", ticket_id=ticket_id))
+                insert_audit(db, "support_ticket_updated", "ticket", ticket_id, {"status": status, "assigned_to": assigned_to}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Support request updated.", "success")
+            else:
+                abort(403)
+            return redirect(url_for("support_ticket_detail", ticket_id=ticket_id))
+        comments = db.execute("SELECT c.*, u.full_name, u.role, u.profile_photo FROM support_ticket_comments c JOIN users u ON u.id=c.user_id WHERE c.ticket_id=? ORDER BY c.created_at", (ticket_id,)).fetchall()
+        events = db.execute("SELECT e.*, actor.full_name AS actor_name, old_user.full_name AS old_assignee_name, new_user.full_name AS new_assignee_name FROM support_ticket_events e LEFT JOIN users actor ON actor.id=e.actor_user_id LEFT JOIN users old_user ON old_user.id=e.old_assigned_to LEFT JOIN users new_user ON new_user.id=e.new_assigned_to WHERE e.ticket_id=? ORDER BY e.created_at, e.id", (ticket_id,)).fetchall()
+        managers = db.execute("SELECT id, full_name FROM users WHERE active=1 AND role IN ('admin','executive') ORDER BY full_name").fetchall() if is_manager else []
+    return render_template("support_ticket_detail.html", ticket=ticket, comments=comments, events=events, is_manager=is_manager, managers=managers)
+
+
+@app.get("/admin/notification-delivery")
+@admin_required
+def notification_delivery_page():
+    with db_session() as db:
+        counts = db.execute(
+            "SELECT SUM(CASE WHEN status='Pending' THEN 1 ELSE 0 END) AS pending, "
+            "SUM(CASE WHEN status='Failed' THEN 1 ELSE 0 END) AS failed, "
+            "SUM(CASE WHEN status='Sent' THEN 1 ELSE 0 END) AS sent FROM notification_email_outbox"
+        ).fetchone()
+        rows = db.execute(
+            "SELECT o.id, o.to_address, o.subject, o.status, o.attempts, o.last_error, o.created_at, o.updated_at, u.full_name "
+            "FROM notification_email_outbox o LEFT JOIN users u ON u.id=o.user_id "
+            "ORDER BY o.created_at DESC, o.id DESC LIMIT 100"
+        ).fetchall()
+    return render_template("admin_notification_delivery.html", rows=rows, counts=counts, smtp_enabled=smtp_configured())
+
+
+@app.post("/admin/notification-delivery/<int:outbox_id>/retry")
+@admin_required
+def retry_notification_email(outbox_id: int):
+    with db_session() as db:
+        row = db.execute("SELECT status FROM notification_email_outbox WHERE id=?", (outbox_id,)).fetchone()
+        if not row:
+            abort(404)
+        if row["status"] == "Sent":
+            flash("A delivered email cannot be queued again from this screen.", "error")
+        else:
+            db.execute(
+                "UPDATE notification_email_outbox SET status='Pending', attempts=0, next_attempt_at=0, last_error='', updated_at=? WHERE id=?",
+                (now_text(), outbox_id),
+            )
+            insert_audit(db, "notification_email_requeued", "notification_email", outbox_id, {}, actor_id=g.user["id"], actor_role=g.user["role"])
+            flash("Email queued for retry. The scheduled mail dispatcher will attempt delivery.", "success")
+    return redirect(url_for("notification_delivery_page"))
+
+
+@app.route("/help", methods=["GET", "POST"])
+@login_required
+def help_center():
+    query = request.args.get("q", "").strip()[:100]
+    with db_session() as db:
+        if query:
+            pattern = f"%{query}%"
+            articles = db.execute("SELECT * FROM knowledge_articles WHERE title LIKE ? OR category LIKE ? OR body LIKE ? ORDER BY category, title", (pattern, pattern, pattern)).fetchall()
+        else:
+            articles = db.execute("SELECT * FROM knowledge_articles ORDER BY category, title").fetchall()
+    if query:
+        log_analytics("search", request.url_rule.rule if request.url_rule else "/help", query, len(articles))
+    return render_template("help_center.html", articles=articles, query=query)
+
+
+@app.route("/help/new", methods=["GET", "POST"])
+@admin_or_executive_required
+def help_article_new():
+    if request.method == "POST":
+        title = request.form.get("title", "").strip()[:160]
+        category = request.form.get("category", "General").strip()[:80]
+        body = request.form.get("body", "").strip()[:10000]
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:120]
+        if not title or not body or not slug:
+            flash("Enter an article title and content.", "error")
+        else:
+            try:
+                with db_session() as db:
+                    db.execute("INSERT INTO knowledge_articles (title, slug, category, body, updated_at, created_by) VALUES (?, ?, ?, ?, ?, ?)",
+                               (title, slug, category, body, now_text(), g.user["id"]))
+                write_audit("knowledge_article_created", "article", slug, {}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Help article published.", "success")
+                return redirect(url_for("help_center"))
+            except Exception:
+                flash("An article with a similar title may already exist. Change the title and try again.", "error")
+    return render_template("help_article_form.html")
+
+
+def store_document_upload(file_storage) -> tuple[str, str]:
+    original = secure_filename(file_storage.filename or "")
+    if not original or not allowed_file(original):
+        raise ValueError("This document type is not allowed.")
+    suffix = Path(original).suffix.lower()
+    content = file_storage.read(MAX_UPLOAD_BYTES + 1)
+    if not content:
+        raise ValueError("Choose a document first.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise ValueError("Documents must be 10 MB or smaller.")
+    stored = f"{uuid.uuid4().hex}{suffix}"
+    if DATABASE_URL:
+        key = f"documents/{stored}"
+        storage_upload(key, content, file_storage.mimetype or "application/octet-stream")
+    else:
+        key = stored
+        (UPLOAD_DIR / stored).write_bytes(content)
+    return original, key
+
+
+def document_visible_to_role(scope: str, role: str) -> bool:
+    if scope == "all":
+        return True
+    if scope == "staff":
+        return role in {"admin", "executive", "intern"}
+    return scope == role
+
+
+@app.route("/documents", methods=["GET", "POST"])
+@login_required
+def documents_page():
+    can_upload = g.user["role"] in {"admin", "executive"}
+    if request.method == "POST":
+        if not can_upload:
+            abort(403)
+        title = request.form.get("title", "").strip()[:160]
+        scope = request.form.get("access_scope", "all")
+        file_storage = request.files.get("document")
+        if scope not in {"all", "staff", "intern", "executive", "founder", "mentor"}:
+            scope = "all"
+        if not title:
+            flash("Enter a document title.", "error")
+        elif not file_storage or not file_storage.filename:
+            flash("Choose a file to upload.", "error")
+        else:
+            try:
+                original, stored = store_document_upload(file_storage)
+                with db_session() as db:
+                    cursor = db.execute("INSERT INTO shared_documents (title, upload_name, stored_name, access_scope, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+                                        (title, original, stored, scope, g.user["id"], now_text()))
+                    doc_id = cursor.fetchone()["id"]
+                write_audit("document_uploaded", "document", doc_id, {"title": title, "scope": scope}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Document uploaded.", "success")
+                return redirect(url_for("documents_page"))
+            except Exception as exc:
+                app.logger.exception("Document upload failed")
+                flash(str(exc) if isinstance(exc, ValueError) else "Document upload failed. Check storage configuration.", "error")
+    with db_session() as db:
+        rows = db.execute("SELECT d.*, u.full_name AS uploader_name FROM shared_documents d LEFT JOIN users u ON u.id=d.uploaded_by ORDER BY d.created_at DESC").fetchall()
+    documents = [row for row in rows if document_visible_to_role(row["access_scope"], g.user["role"]) or row["uploaded_by"] == g.user["id"]]
+    return render_template("documents.html", documents=documents, can_upload=can_upload)
+
+
+@app.get("/documents/<int:document_id>/download")
+@login_required
+def document_download(document_id: int):
+    with db_session() as db:
+        record = db.execute("SELECT * FROM shared_documents WHERE id=?", (document_id,)).fetchone()
+    if not record:
+        abort(404)
+    if not document_visible_to_role(record["access_scope"], g.user["role"]) and record["uploaded_by"] != g.user["id"]:
+        abort(404)
+    try:
+        content = storage_download(record["stored_name"])
+    except Exception:
+        app.logger.exception("Shared document download failed")
+        abort(404)
+    response = send_file(BytesIO(content), as_attachment=True, download_name=record["upload_name"],
+                        mimetype=mimetypes.guess_type(record["upload_name"])[0] or "application/octet-stream")
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.post("/documents/<int:document_id>/delete")
+@admin_or_executive_required
+def document_delete(document_id: int):
+    with db_session() as db:
+        row = db.execute("SELECT stored_name FROM shared_documents WHERE id=?", (document_id,)).fetchone()
+        if not row:
+            abort(404)
+        db.execute("DELETE FROM shared_documents WHERE id=?", (document_id,))
+    try:
+        storage_delete(row["stored_name"])
+    except Exception:
+        app.logger.warning("Could not delete shared document file %s", document_id)
+    write_audit("document_deleted", "document", document_id, {}, actor_id=g.user["id"], actor_role=g.user["role"])
+    flash("Document deleted.", "success")
+    return redirect(url_for("documents_page"))
+
+
+@app.get("/privacy")
+def privacy_policy():
+    return render_template("privacy.html")
+
+
+@app.get("/admin/audit-log")
+@admin_required
+def audit_log_page():
+    action = request.args.get("action", "").strip()[:100]
+    with db_session() as db:
+        if action:
+            rows = db.execute("SELECT a.*, u.full_name FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id WHERE a.action LIKE ? ORDER BY a.created_at DESC LIMIT 250", (f"%{action}%",)).fetchall()
+        else:
+            rows = db.execute("SELECT a.*, u.full_name FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.created_at DESC LIMIT 250").fetchall()
+    return render_template("audit_log.html", entries=rows, action_filter=action)
+
+
+@app.get("/admin/analytics")
+@admin_required
+def analytics_dashboard():
+    with db_session() as db:
+        page_rows = db.execute("SELECT route_name, COUNT(*) AS hits FROM analytics_events WHERE event_type='page_view' AND created_at>=? GROUP BY route_name ORDER BY hits DESC LIMIT 15",
+                               ((now_dt() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S"),)).fetchall()
+        search_rows = db.execute("SELECT search_term, COUNT(*) AS searches, SUM(CASE WHEN result_count=0 THEN 1 ELSE 0 END) AS failed FROM analytics_events WHERE event_type='search' AND created_at>=? GROUP BY search_term ORDER BY searches DESC LIMIT 20",
+                                 ((now_dt() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S"),)).fetchall()
+        totals = db.execute("SELECT COUNT(*) AS views, COUNT(DISTINCT user_id) AS users FROM analytics_events WHERE event_type='page_view' AND created_at>=?",
+                            ((now_dt() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S"),)).fetchone()
+    return render_template("analytics.html", pages=page_rows, searches=search_rows, totals=totals)
+
+
+@app.route("/admin")
+@admin_required
+def admin_dashboard():
+    today = today_text()
+    with db_session() as db:
+        interns = db.execute("SELECT COUNT(*) AS n FROM users WHERE role='intern' AND active=1").fetchone()["n"]
+        executives = db.execute("SELECT COUNT(*) AS n FROM users WHERE role='executive' AND active=1").fetchone()["n"]
+        present = db.execute("SELECT COUNT(*) AS n FROM attendance WHERE work_date=? AND check_in IS NOT NULL", (today,)).fetchone()["n"]
+        reports = db.execute("SELECT COUNT(*) AS n FROM reports WHERE work_date=?", (today,)).fetchone()["n"]
+        open_tasks = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE status NOT IN ('Completed')").fetchone()["n"]
+        total_tasks = db.execute("SELECT COUNT(*) AS n FROM tasks").fetchone()["n"]
+        task_status_rows = db.execute("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
+        task_status_counts = {row["status"]: row["n"] for row in task_status_rows}
+        completed_tasks = task_status_counts.get("Completed", 0)
+        total_staff = interns + executives
+        attendance_rate = round((present / total_staff) * 100) if total_staff else 0
+        report_rate = round((reports / total_staff) * 100) if total_staff else 0
+        active_startups = db.execute("SELECT COUNT(*) AS n FROM startups WHERE status='Active'").fetchone()["n"]
+        overdue_milestones = db.execute("SELECT COUNT(*) AS n FROM startup_milestones WHERE due_date<>'' AND due_date<? AND status<>'Completed'", (today,)).fetchone()["n"]
+        pending_startup_requirements = db.execute("SELECT COUNT(*) AS n FROM startup_requirements WHERE status IN ('New','In Review')").fetchone()["n"]
+        pending_meeting_requests = db.execute("SELECT COUNT(*) AS n FROM startup_meeting_requests WHERE status='Pending'").fetchone()["n"]
+        active_mentors = db.execute("SELECT COUNT(*) AS n FROM users WHERE role='mentor' AND active=1").fetchone()["n"]
+        mentored_startups = db.execute("SELECT COUNT(*) AS n FROM startups WHERE status='Active' AND mentor_id IS NOT NULL").fetchone()["n"]
+        unassigned_startups = db.execute("SELECT COUNT(*) AS n FROM startups WHERE status='Active' AND mentor_id IS NULL").fetchone()["n"]
+        stage_rows = db.execute(
+            "SELECT COALESCE(NULLIF(TRIM(stage), ''), 'Not set') AS stage, COUNT(*) AS n "
+            "FROM startups WHERE status<>'Archived' GROUP BY COALESCE(NULLIF(TRIM(stage), ''), 'Not set')"
+        ).fetchall()
+        startup_stage_counts = {row["stage"]: row["n"] for row in stage_rows}
+        sector_rows = db.execute(
+            "SELECT COALESCE(NULLIF(TRIM(sector), ''), 'Other') AS sector, COUNT(*) AS n "
+            "FROM startups WHERE status<>'Archived' GROUP BY COALESCE(NULLIF(TRIM(sector), ''), 'Other') "
+            "ORDER BY n DESC, sector LIMIT 6"
+        ).fetchall()
+        upcoming = db.execute("SELECT * FROM meetings WHERE meeting_date >= ? AND status='Scheduled' ORDER BY meeting_date, start_time LIMIT 6", (today,)).fetchall()
+        recent_reports = db.execute("SELECT r.*, u.full_name FROM reports r JOIN users u ON u.id=r.user_id ORDER BY r.submitted_at DESC LIMIT 5").fetchall()
+    journey_stages = ["Idea", "Validation", "Prototype", "MVP", "Pilot", "Revenue", "Growth"]
+    return render_template("admin_dashboard.html", interns=interns, executives=executives, present=present, reports=reports,
+                           open_tasks=open_tasks, active_startups=active_startups, overdue_milestones=overdue_milestones,
+                           upcoming=upcoming, recent_reports=recent_reports,
+                           pending_startup_requirements=pending_startup_requirements,
+                           pending_meeting_requests=pending_meeting_requests, active_mentors=active_mentors,
+                           mentored_startups=mentored_startups, unassigned_startups=unassigned_startups,
+                           startup_stage_counts=startup_stage_counts, journey_stages=journey_stages,
+                           sector_rows=sector_rows, total_staff=total_staff, attendance_rate=attendance_rate,
+                           report_rate=report_rate, total_tasks=total_tasks, completed_tasks=completed_tasks,
+                           task_status_counts=task_status_counts)
+
+
+@app.route("/admin/interns", methods=["GET", "POST"])
+@admin_required
+def interns_page():
+    if request.method == "POST":
+        full_name = request.form.get("full_name", "").strip()
+        username = request.form.get("username", "").strip().lower()
+        password = request.form.get("password", "")
+        if not full_name or not username or len(password) < 12:
+            flash("Enter the intern's name, username, and a password of at least 12 characters.", "error")
+        else:
+            try:
+                with db_session() as db:
+                    db.execute("INSERT INTO users (username, full_name, password_hash, role, created_at) VALUES (?, ?, ?, 'intern', ?)",
+                               (username, full_name, generate_password_hash(password), now_text()))
+                new_user = db.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+                write_audit("intern_account_created", "user", new_user["id"], {}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Intern account created.", "success")
+                return redirect(url_for("interns_page"))
+            except Exception as exc:
+                if "unique" in str(exc).lower():
+                    flash("That username is already in use.", "error")
+                else:
+                    raise
+    with db_session() as db:
+        interns = db.execute("SELECT id, username, full_name, active, created_at FROM users WHERE role='intern' ORDER BY full_name").fetchall()
+    return render_template("interns.html", interns=interns)
+
+
+@app.post("/admin/interns/<int:user_id>/toggle")
+@admin_required
+def toggle_intern(user_id: int):
+    with db_session() as db:
+        user = db.execute("SELECT * FROM users WHERE id=? AND role='intern'", (user_id,)).fetchone()
+        if not user:
+            abort(404)
+        new_active = 0 if user["active"] else 1
+        db.execute("UPDATE users SET active=? WHERE id=?", (new_active, user_id))
+    write_audit("intern_account_status_changed", "user", user_id, {"active": bool(new_active)}, actor_id=g.user["id"], actor_role=g.user["role"])
+    flash("Intern account status updated.", "success")
+    return redirect(url_for("interns_page"))
+
+
+@app.route("/admin/executives", methods=["GET", "POST"])
+@admin_required
+def executives_page():
+    """Create and manage Executive accounts; their portal permissions mirror Interns."""
+    if request.method == "POST":
+        full_name = request.form.get("full_name", "").strip()
+        username = request.form.get("username", "").strip().lower()
+        password = request.form.get("password", "")
+        if not full_name or not username or len(password) < 12:
+            flash("Enter the executive's name, username, and a password of at least 12 characters.", "error")
+        else:
+            try:
+                with db_session() as db:
+                    db.execute(
+                        "INSERT INTO users (username, full_name, password_hash, role, created_at) VALUES (?, ?, ?, 'executive', ?)",
+                        (username, full_name, generate_password_hash(password), now_text()),
+                    )
+                new_user = db.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+                write_audit("executive_account_created", "user", new_user["id"], {}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Executive account created.", "success")
+                return redirect(url_for("executives_page"))
+            except Exception as exc:
+                if "unique" in str(exc).lower():
+                    flash("That username is already in use.", "error")
+                else:
+                    raise
+    with db_session() as db:
+        executives = db.execute(
+            "SELECT id, username, full_name, active, created_at FROM users WHERE role='executive' ORDER BY full_name"
+        ).fetchall()
+    return render_template("executives.html", executives=executives)
+
+
+@app.post("/admin/executives/<int:user_id>/toggle")
+@admin_required
+def toggle_executive(user_id: int):
+    with db_session() as db:
+        user = db.execute("SELECT id, active FROM users WHERE id=? AND role='executive'", (user_id,)).fetchone()
+        if not user:
+            abort(404)
+        new_active = 0 if user["active"] else 1
+        db.execute("UPDATE users SET active=? WHERE id=?", (new_active, user_id))
+    write_audit("executive_account_status_changed", "user", user_id, {"active": bool(new_active)}, actor_id=g.user["id"], actor_role=g.user["role"])
+    flash("Executive account status updated.", "success")
+    return redirect(url_for("executives_page"))
+
+
+def _is_valid_iso_date(value: str) -> bool:
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+@app.route("/admin/startups")
+@admin_or_executive_required
+def startups_page():
+    search = request.args.get("q", "").strip()[:100]
+    status = request.args.get("status", "all")
+    clauses, params = [], []
+    if status in {"Active", "Paused", "Graduated", "Archived"}:
+        clauses.append("s.status=?")
+        params.append(status)
+    if search:
+        clauses.append("(LOWER(s.name) LIKE ? OR LOWER(s.sector) LIKE ? OR LOWER(s.founder_name) LIKE ?)")
+        params.extend([f"%{search.lower()}%"] * 3)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    with db_session() as db:
+        startups = db.execute(
+            "SELECT s.*, (SELECT COUNT(*) FROM startup_milestones sm WHERE sm.startup_id=s.id) AS milestone_count, "
+            "(SELECT COUNT(*) FROM startup_milestones sm WHERE sm.startup_id=s.id AND sm.status='Completed') AS completed_milestones, "
+            "(SELECT COUNT(*) FROM meetings m WHERE m.startup_id=s.id) AS meeting_count, "
+            "mentor.full_name AS mentor_name FROM startups s LEFT JOIN users mentor ON mentor.id=s.mentor_id "
+            f"{where} ORDER BY CASE s.status WHEN 'Active' THEN 0 WHEN 'Paused' THEN 1 WHEN 'Graduated' THEN 2 ELSE 3 END, s.name",
+            tuple(params),
+        ).fetchall()
+    return render_template("startups.html", startups=startups, search=search, selected_status=status)
+
+
+@app.route("/admin/startups/new", methods=["GET", "POST"])
+@admin_required
+def new_startup():
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        sector = request.form.get("sector", "").strip()
+        stage = request.form.get("stage", "").strip()
+        founder_name = request.form.get("founder_name", "").strip()
+        founder_email = request.form.get("founder_email", "").strip().lower()
+        summary = request.form.get("summary", "").strip()
+        if not name:
+            flash("Enter the startup or company name.", "error")
+        elif founder_email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", founder_email):
+            flash("Enter a valid founder email address.", "error")
+        else:
+            with db_session() as db:
+                cursor = db.execute(
+                    "INSERT INTO startups (name, sector, stage, founder_name, founder_email, status, summary, created_by, created_at) VALUES (?, ?, ?, ?, ?, 'Active', ?, ?, ?) RETURNING id",
+                    (name, sector, stage, founder_name, founder_email, summary, g.user["id"], now_text()),
+                )
+                startup_id = cursor.fetchone()["id"]
+            write_audit("startup_created", "startup", startup_id, {"name": name}, actor_id=g.user["id"], actor_role=g.user["role"])
+            flash("Startup profile created.", "success")
+            return redirect(url_for("startup_detail", startup_id=startup_id))
+    return render_template("startup_form.html")
+
+
+@app.route("/admin/startups/<int:startup_id>", methods=["GET", "POST"])
+@admin_or_executive_required
+def startup_detail(startup_id: int):
+    with db_session() as db:
+        startup = db.execute("SELECT * FROM startups WHERE id=?", (startup_id,)).fetchone()
+        if not startup:
+            abort(404)
+        if request.method == "POST":
+            action = request.form.get("action", "add_milestone")
+            if action == "assign_mentor":
+                mentor_raw = request.form.get("mentor_id", "").strip()
+                mentor_id = None
+                if mentor_raw:
+                    try:
+                        mentor_id = int(mentor_raw)
+                    except ValueError:
+                        abort(400)
+                    mentor = db.execute("SELECT id FROM users WHERE id=? AND role='mentor' AND active=1", (mentor_id,)).fetchone()
+                    if not mentor:
+                        flash("Choose an active mentor account or clear the assignment.", "error")
+                        return redirect(url_for("startup_detail", startup_id=startup_id))
+                db.execute("UPDATE startups SET mentor_id=? WHERE id=?", (mentor_id, startup_id))
+                insert_audit(db, "startup_mentor_assigned", "startup", startup_id, {"mentor_id": mentor_id}, actor_id=g.user["id"], actor_role=g.user["role"])
+                if mentor_id:
+                    insert_notification(db, mentor_id, "Startup assigned to you", f"You have been assigned to {startup['name']}.", url_for("mentor_dashboard"))
+                flash("Startup mentor assignment updated.", "success")
+                return redirect(url_for("startup_detail", startup_id=startup_id))
+            if g.user["role"] != "admin":
+                abort(403)
+            if action == "create_founder":
+                full_name = request.form.get("founder_full_name", "").strip()
+                username = request.form.get("founder_username", "").strip().lower()
+                password = request.form.get("founder_password", "")
+                if not full_name or not username or len(password) < 12:
+                    flash("Enter the founder name, username and a temporary password of at least 12 characters.", "error")
+                else:
+                    username_exists = db.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+                    if username_exists:
+                        flash("That username is already in use.", "error")
+                    else:
+                        cursor = db.execute(
+                            "INSERT INTO users (username, full_name, password_hash, role, active, created_at, startup_id) VALUES (?, ?, ?, 'founder', 1, ?, ?) RETURNING id",
+                            (username, full_name, generate_password_hash(password), now_text(), startup_id),
+                        )
+                        founder_id = cursor.fetchone()["id"]
+                        insert_audit(db, "founder_account_created", "user", founder_id, {"startup_id": startup_id}, actor_id=g.user["id"], actor_role=g.user["role"])
+                        flash("Founder login created. Share the username and temporary password securely; ask the founder to change it after signing in.", "success")
+                return redirect(url_for("startup_detail", startup_id=startup_id))
+            if action == "update_profile":
+                name = request.form.get("name", "").strip()
+                founder_email = request.form.get("founder_email", "").strip().lower()
+                status = request.form.get("status", "Active")
+                if status not in {"Active", "Paused", "Graduated", "Archived"}:
+                    status = startup["status"]
+                if not name or (founder_email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", founder_email)):
+                    flash("Enter a startup name and a valid founder email.", "error")
+                else:
+                    db.execute("UPDATE startups SET name=?, sector=?, stage=?, founder_name=?, founder_email=?, status=?, summary=? WHERE id=?",
+                               (name, request.form.get("sector", "").strip(), request.form.get("stage", "").strip(), request.form.get("founder_name", "").strip(), founder_email, status, request.form.get("summary", "").strip(), startup_id))
+                    insert_audit(db, "startup_profile_updated", "startup", startup_id, {"name": name, "status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
+                    flash("Startup profile updated.", "success")
+                return redirect(url_for("startup_detail", startup_id=startup_id))
+            title = request.form.get("title", "").strip()
+            due_date = request.form.get("due_date", "").strip()
+            description = request.form.get("description", "").strip()
+            evidence_url = request.form.get("evidence_url", "").strip()
+            if not title:
+                flash("Enter a milestone title.", "error")
+            elif due_date and not _is_valid_iso_date(due_date):
+                flash("Enter a valid milestone due date.", "error")
+            elif evidence_url and (urlparse(evidence_url).scheme not in {"http", "https"} or not urlparse(evidence_url).netloc):
+                flash("Evidence link must be a valid HTTP or HTTPS URL.", "error")
+            else:
+                cursor = db.execute("INSERT INTO startup_milestones (startup_id, title, description, due_date, status, evidence_url, created_at, updated_at) VALUES (?, ?, ?, ?, 'Not Started', ?, ?, ?) RETURNING id",
+                                    (startup_id, title, description, due_date, evidence_url, now_text(), now_text()))
+                milestone_id = cursor.fetchone()["id"]
+                insert_audit(db, "startup_milestone_created", "milestone", milestone_id, {"startup_id": startup_id, "title": title}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Milestone added.", "success")
+            return redirect(url_for("startup_detail", startup_id=startup_id))
+        startup = db.execute("SELECT * FROM startups WHERE id=?", (startup_id,)).fetchone()
+        milestones = db.execute("SELECT * FROM startup_milestones WHERE startup_id=? ORDER BY CASE WHEN status='Completed' THEN 1 ELSE 0 END, CASE WHEN due_date='' THEN 1 ELSE 0 END, due_date, id", (startup_id,)).fetchall()
+        meetings = db.execute("SELECT id, title, meeting_date, start_time, status, is_startup FROM meetings WHERE startup_id=? ORDER BY meeting_date DESC, start_time DESC LIMIT 8", (startup_id,)).fetchall()
+        tasks = db.execute("SELECT t.id, t.title, t.due_date, t.status, u.full_name AS assignee_name FROM tasks t JOIN users u ON u.id=t.assignee_id WHERE t.startup_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, t.due_date LIMIT 8", (startup_id,)).fetchall()
+        completed = sum(1 for row in milestones if row["status"] == "Completed")
+        founder_users = db.execute("SELECT id, username, full_name, active, created_at FROM users WHERE role='founder' AND startup_id=? ORDER BY full_name", (startup_id,)).fetchall()
+        mentors = db.execute("SELECT id, full_name FROM users WHERE role='mentor' AND active=1 ORDER BY full_name").fetchall()
+        assigned_mentor = db.execute("SELECT id, full_name FROM users WHERE id=? AND role='mentor'", (startup["mentor_id"],)).fetchone() if startup["mentor_id"] else None
+    return render_template("startup_detail.html", startup=startup, milestones=milestones, meetings=meetings, tasks=tasks, completed=completed, founder_users=founder_users, mentors=mentors, assigned_mentor=assigned_mentor)
+
+
+@app.post("/admin/startups/<int:startup_id>/milestones/<int:milestone_id>")
+@admin_required
+def update_startup_milestone(startup_id: int, milestone_id: int):
+    status = request.form.get("status", "Not Started")
+    if status not in {"Not Started", "In Progress", "Blocked", "Completed"}:
+        abort(400)
+    with db_session() as db:
+        result = db.execute("UPDATE startup_milestones SET status=?, updated_at=? WHERE id=? AND startup_id=?", (status, now_text(), milestone_id, startup_id))
+        if result.rowcount == 0:
+            abort(404)
+    write_audit("startup_milestone_status_changed", "milestone", milestone_id, {"startup_id": startup_id, "status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
+    flash("Milestone status updated.", "success")
+    return redirect(url_for("startup_detail", startup_id=startup_id))
+
+
+@app.post("/admin/founders/<int:user_id>/toggle")
+@admin_required
+def toggle_founder(user_id: int):
+    with db_session() as db:
+        user = db.execute("SELECT * FROM users WHERE id=? AND role='founder'", (user_id,)).fetchone()
+        if not user:
+            abort(404)
+        new_active = 0 if user["active"] else 1
+        db.execute("UPDATE users SET active=? WHERE id=?", (new_active, user_id))
+        startup_id = user["startup_id"]
+    write_audit("founder_account_status_changed", "user", user_id, {"active": bool(new_active), "startup_id": startup_id}, actor_id=g.user["id"], actor_role=g.user["role"])
+    flash("Founder account status updated.", "success")
+    return redirect(url_for("startup_detail", startup_id=startup_id))
+
+
+@app.route("/admin/mentors", methods=["GET", "POST"])
+@admin_required
+def mentors_page():
+    if request.method == "POST":
+        full_name = request.form.get("full_name", "").strip()[:120]
+        username = request.form.get("username", "").strip().lower()[:120]
+        password = request.form.get("password", "")
+        if not full_name or not username or len(password) < 12:
+            flash("Enter a mentor name, username and password of at least 12 characters.", "error")
+        else:
+            try:
+                with db_session() as db:
+                    cursor = db.execute("INSERT INTO users (username, full_name, password_hash, role, active, created_at) VALUES (?, ?, ?, 'mentor', 1, ?) RETURNING id",
+                                        (username, full_name, generate_password_hash(password), now_text()))
+                    mentor_id = cursor.fetchone()["id"]
+                write_audit("mentor_account_created", "user", mentor_id, {}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Mentor account created. Share the login details privately.", "success")
+                return redirect(url_for("mentors_page"))
+            except Exception as exc:
+                if "unique" in str(exc).lower():
+                    flash("That username is already in use.", "error")
+                else:
+                    raise
+    with db_session() as db:
+        mentors = db.execute(
+            "SELECT u.id, u.username, u.full_name, u.active, "
+            "(SELECT COUNT(*) FROM startups s WHERE s.mentor_id=u.id) AS startup_count "
+            "FROM users u WHERE u.role='mentor' ORDER BY u.full_name"
+        ).fetchall()
+    return render_template("mentors.html", mentors=mentors)
+
+
+@app.post("/admin/mentors/<int:user_id>/toggle")
+@admin_required
+def toggle_mentor(user_id: int):
+    with db_session() as db:
+        mentor = db.execute("SELECT id, active FROM users WHERE id=? AND role='mentor'", (user_id,)).fetchone()
+        if not mentor:
+            abort(404)
+        new_active = 0 if mentor["active"] else 1
+        db.execute("UPDATE users SET active=? WHERE id=?", (new_active, user_id))
+        if mentor["active"]:
+            db.execute("UPDATE startups SET mentor_id=NULL WHERE mentor_id=?", (user_id,))
+    write_audit("mentor_account_status_changed", "user", user_id, {"active": bool(new_active)}, actor_id=g.user["id"], actor_role=g.user["role"])
+    flash("Mentor account status updated. Disabled mentors have been unassigned from startups.", "success")
+    return redirect(url_for("mentors_page"))
+
+
+@app.route("/mentor")
+@mentor_required
+def mentor_dashboard():
+    with db_session() as db:
+        startups = db.execute(
+            "SELECT s.*, (SELECT COUNT(*) FROM startup_milestones sm WHERE sm.startup_id=s.id) AS milestone_count, "
+            "(SELECT COUNT(*) FROM startup_milestones sm WHERE sm.startup_id=s.id AND sm.status='Completed') AS completed_milestones, "
+            "(SELECT COUNT(*) FROM startup_requirements sr WHERE sr.startup_id=s.id AND sr.status IN ('New','In Review')) AS open_requirements "
+            "FROM startups s WHERE s.mentor_id=? AND s.status<>'Archived' ORDER BY s.name",
+            (g.user["id"],),
+        ).fetchall()
+    return render_template("mentor_dashboard.html", startups=startups)
+
+
+@app.route("/admin/startup-requests", methods=["GET", "POST"])
+@admin_required
+def startup_requests_page():
+    if request.method == "POST":
+        action = request.form.get("action", "")
+        response_text = request.form.get("admin_response", "").strip()[:2000]
+        try:
+            request_id = int(request.form.get("request_id", ""))
+        except (TypeError, ValueError):
+            abort(400)
+        with db_session() as db:
+            if action == "requirement":
+                status = request.form.get("status", "New")
+                if status not in {"New", "In Review", "Resolved", "Declined"}:
+                    abort(400)
+                existing = db.execute("SELECT id, submitted_by, status, startup_id FROM startup_requirements WHERE id=?", (request_id,)).fetchone()
+                if not existing:
+                    abort(404)
+                result = db.execute("UPDATE startup_requirements SET status=?, admin_response=?, updated_at=? WHERE id=?",
+                                    (status, response_text, now_text(), request_id))
+                if result.rowcount == 0:
+                    abort(404)
+                insert_audit(db, "startup_requirement_reviewed", "startup_requirement", request_id,
+                             {"old_status": existing["status"], "new_status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
+                insert_notification(db, existing["submitted_by"], "Startup requirement updated",
+                                    f"Your requirement status is now {status}. {response_text}".strip(), url_for("founder_dashboard"))
+            elif action == "meeting":
+                status = request.form.get("status", "Pending")
+                if status not in {"Pending", "Reviewed", "Approved", "Declined"}:
+                    abort(400)
+                existing = db.execute("SELECT id, requested_by, status, startup_id FROM startup_meeting_requests WHERE id=? AND scheduled_meeting_id IS NULL", (request_id,)).fetchone()
+                if not existing:
+                    abort(404)
+                result = db.execute("UPDATE startup_meeting_requests SET status=?, admin_response=?, updated_at=? WHERE id=? AND scheduled_meeting_id IS NULL",
+                                    (status, response_text, now_text(), request_id))
+                if result.rowcount == 0:
+                    abort(404)
+                insert_audit(db, "startup_meeting_request_reviewed", "startup_meeting_request", request_id,
+                             {"old_status": existing["status"], "new_status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
+                insert_notification(db, existing["requested_by"], "Startup meeting request updated",
+                                    f"Your meeting request status is now {status}. {response_text}".strip(), url_for("founder_dashboard"))
+            else:
+                abort(400)
+        flash("Startup request updated.", "success")
+        return redirect(url_for("startup_requests_page"))
+    with db_session() as db:
+        requirements = db.execute(
+            "SELECT r.*, s.name AS startup_name, u.full_name AS founder_name "
+            "FROM startup_requirements r JOIN startups s ON s.id=r.startup_id "
+            "JOIN users u ON u.id=r.submitted_by ORDER BY CASE r.status WHEN 'New' THEN 0 WHEN 'In Review' THEN 1 ELSE 2 END, r.created_at DESC"
+        ).fetchall()
+        meeting_requests = db.execute(
+            "SELECT r.*, s.name AS startup_name, u.full_name AS founder_name "
+            "FROM startup_meeting_requests r JOIN startups s ON s.id=r.startup_id "
+            "JOIN users u ON u.id=r.requested_by ORDER BY CASE r.status WHEN 'Pending' THEN 0 WHEN 'Reviewed' THEN 1 ELSE 2 END, r.preferred_date, r.created_at DESC"
+        ).fetchall()
+    return render_template("startup_requests.html", requirements=requirements, meeting_requests=meeting_requests)
+
+
+@app.route("/founder")
+@founder_required
+def founder_dashboard():
+    with db_session() as db:
+        startup = db.execute("SELECT * FROM startups WHERE id=?", (g.user["startup_id"],)).fetchone()
+        if not startup:
+            abort(403)
+        milestones = db.execute(
+            "SELECT * FROM startup_milestones WHERE startup_id=? ORDER BY CASE WHEN status='Completed' THEN 1 ELSE 0 END, CASE WHEN due_date='' THEN 1 ELSE 0 END, due_date, id",
+            (startup["id"],),
+        ).fetchall()
+        meetings = db.execute(
+            "SELECT id, title, meeting_date, start_time, end_time, location, status FROM meetings WHERE startup_id=? AND is_startup=TRUE AND meeting_date>=? AND status='Scheduled' ORDER BY meeting_date, start_time LIMIT 8",
+            (startup["id"], today_text()),
+        ).fetchall()
+        tasks = db.execute(
+            "SELECT t.title, t.due_date, t.status, t.priority, u.full_name AS assignee_name FROM tasks t JOIN users u ON u.id=t.assignee_id WHERE t.startup_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, t.due_date LIMIT 8",
+            (startup["id"],),
+        ).fetchall()
+        requirements = db.execute("SELECT * FROM startup_requirements WHERE startup_id=? ORDER BY created_at DESC LIMIT 10", (startup["id"],)).fetchall()
+        meeting_requests = db.execute("SELECT * FROM startup_meeting_requests WHERE startup_id=? ORDER BY created_at DESC LIMIT 10", (startup["id"],)).fetchall()
+        mentor = db.execute("SELECT full_name FROM users WHERE id=? AND role='mentor' AND active=1", (startup["mentor_id"],)).fetchone() if startup["mentor_id"] else None
+        completed = sum(1 for row in milestones if row["status"] == "Completed")
+    journey_stages = ["Idea", "Validation", "Prototype", "MVP", "Pilot", "Revenue", "Growth"]
+    return render_template("founder_dashboard.html", startup=startup, milestones=milestones, meetings=meetings, tasks=tasks, completed=completed,
+                           requirements=requirements, meeting_requests=meeting_requests, mentor=mentor, journey_stages=journey_stages)
+
+
+@app.post("/founder/requirements")
+@founder_required
+def founder_submit_requirement():
+    category = request.form.get("category", "General").strip()
+    title = request.form.get("title", "").strip()[:160]
+    description = request.form.get("description", "").strip()[:4000]
+    priority = request.form.get("priority", "Normal")
+    if category not in {"Technical", "Marketing", "Funding", "Legal", "Mentorship", "Infrastructure", "General"}:
+        category = "General"
+    if priority not in {"Low", "Normal", "High"}:
+        priority = "Normal"
+    if not title or not description:
+        flash("Enter a requirement title and describe what support your startup needs.", "error")
+    else:
+        with db_session() as db:
+            db.execute("INSERT INTO startup_requirements (startup_id, submitted_by, category, title, description, priority, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'New', ?, ?)",
+                       (g.user["startup_id"], g.user["id"], category, title, description, priority, now_text(), now_text()))
+        write_audit("startup_requirement_submitted", "startup", g.user["startup_id"], {"title": title}, actor_id=g.user["id"], actor_role=g.user["role"])
+        notify_roles({"admin", "executive"}, "New startup requirement", f"{g.user['full_name']} submitted: {title}", url_for("startup_requests_page"))
+        flash("Your requirement was sent to the incubation team.", "success")
+    return redirect(url_for("founder_dashboard"))
+
+
+@app.post("/founder/meeting-requests")
+@founder_required
+def founder_request_meeting():
+    topic = request.form.get("topic", "").strip()[:160]
+    preferred_date = request.form.get("preferred_date", "").strip()
+    preferred_time = request.form.get("preferred_time", "").strip()
+    message = request.form.get("message", "").strip()[:2000]
+    valid_date = _is_valid_iso_date(preferred_date)
+    valid_time = True
+    if preferred_time:
+        try:
+            datetime.strptime(preferred_time, "%H:%M")
+        except ValueError:
+            valid_time = False
+    if not topic or not valid_date or preferred_date < today_text() or not valid_time:
+        flash("Enter a meeting topic and a valid date today or later. Time is optional.", "error")
+    else:
+        with db_session() as db:
+            db.execute("INSERT INTO startup_meeting_requests (startup_id, requested_by, topic, preferred_date, preferred_time, message, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'Pending', ?, ?)",
+                       (g.user["startup_id"], g.user["id"], topic, preferred_date, preferred_time, message, now_text(), now_text()))
+        write_audit("startup_meeting_requested", "startup", g.user["startup_id"], {"topic": topic}, actor_id=g.user["id"], actor_role=g.user["role"])
+        notify_roles({"admin", "executive"}, "New startup meeting request", f"{g.user['full_name']} requested: {topic}", url_for("startup_requests_page"))
+        flash("Your meeting request was sent to the incubation team.", "success")
+    return redirect(url_for("founder_dashboard"))
+
+
+@app.post("/founder/milestones/<int:milestone_id>")
+@founder_required
+def founder_update_milestone(milestone_id: int):
+    status = request.form.get("status", "Not Started")
+    evidence_url = request.form.get("evidence_url", "").strip()
+    if status not in {"Not Started", "In Progress", "Blocked", "Completed"}:
+        abort(400)
+    if evidence_url:
+        parsed = urlparse(evidence_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            flash("Evidence link must be a valid HTTP or HTTPS URL.", "error")
+            return redirect(url_for("founder_dashboard"))
+    with db_session() as db:
+        milestone = db.execute("SELECT title, status FROM startup_milestones WHERE id=? AND startup_id=?", (milestone_id, g.user["startup_id"])).fetchone()
+        if not milestone:
+            abort(404)
+        result = db.execute(
+            "UPDATE startup_milestones SET status=?, evidence_url=?, updated_at=? WHERE id=? AND startup_id=?",
+            (status, evidence_url, now_text(), milestone_id, g.user["startup_id"]),
+        )
+        if result.rowcount == 0:
+            abort(404)
+        insert_audit(db, "founder_milestone_updated", "milestone", milestone_id,
+                     {"old_status": milestone["status"], "new_status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
+    notify_roles({"admin", "executive"}, "Startup milestone updated",
+                 f"{g.user['full_name']} updated {milestone['title']} to {status}.", url_for("startup_requests_page"))
+    with db_session() as db:
+        assigned_mentor = db.execute("SELECT mentor_id FROM startups WHERE id=?", (g.user["startup_id"],)).fetchone()
+    if assigned_mentor and assigned_mentor["mentor_id"]:
+        notify_user(assigned_mentor["mentor_id"], "Startup milestone updated",
+                    f"{g.user['full_name']} updated {milestone['title']} to {status}.", url_for("mentor_dashboard"))
+    flash("Startup progress updated.", "success")
+    return redirect(url_for("founder_dashboard"))
+
+
+@app.route("/meetings")
+@login_required
+def meetings_page():
+    meeting_type = request.args.get("type", "all").lower()
+    if meeting_type not in {"all", "internal", "startup"}:
+        meeting_type = "all"
+    search = request.args.get("q", "").strip()[:100]
+    sort = request.args.get("sort", "newest")
+    order = "m.meeting_date DESC, m.start_time DESC" if sort != "oldest" else "m.meeting_date ASC, m.start_time ASC"
+    clauses = []
+    params = []
+    if g.user["role"] == "founder":
+        clauses.append("m.is_startup=TRUE AND m.startup_id=?")
+        params.append(g.user["startup_id"])
+    elif g.user["role"] != "admin":
+        clauses.append("(m.is_startup=FALSE OR m.created_by=? OR EXISTS (SELECT 1 FROM meeting_attendees ma WHERE ma.meeting_id=m.id AND ma.user_id=?))")
+        params.extend([g.user["id"], g.user["id"]])
+    if meeting_type == "internal":
+        clauses.append("m.is_startup=FALSE")
+    elif meeting_type == "startup":
+        clauses.append("m.is_startup=TRUE")
+    if search:
+        if g.user["role"] == "admin":
+            clauses.append("(LOWER(m.title) LIKE ? OR LOWER(m.agenda) LIKE ? OR LOWER(COALESCE(m.investor,'')) LIKE ?)")
+            params.extend([f"%{search.lower()}%"] * 3)
+        else:
+            clauses.append("(LOWER(m.title) LIKE ? OR LOWER(m.agenda) LIKE ?)")
+            params.extend([f"%{search.lower()}%"] * 2)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    with db_session() as db:
+        meetings = db.execute(f"SELECT m.* FROM meetings m{where} ORDER BY {order}", tuple(params)).fetchall()
+    return render_template("meetings.html", meetings=meetings, selected_type=meeting_type, search=search, sort=sort)
+
+
+@app.route("/meetings/new", methods=["GET", "POST"])
+@admin_required
+def new_meeting():
+    data = None
+    with db_session() as db:
+        users = meeting_form_users(db)
+        startups = db.execute("SELECT id, name, stage FROM startups WHERE status<>'Archived' ORDER BY name").fetchall()
+        if request.method == "GET":
+            selected_startup = request.args.get("startup_id", "").strip()
+            request_raw = request.args.get("request_id", "").strip()
+            request_row = None
+            if request_raw:
+                try:
+                    request_id = int(request_raw)
+                except ValueError:
+                    request_id = 0
+                request_row = db.execute("SELECT * FROM startup_meeting_requests WHERE id=? AND status IN ('Pending','Reviewed','Approved') AND scheduled_meeting_id IS NULL", (request_id,)).fetchone()
+                if request_row:
+                    selected_startup = str(request_row["startup_id"])
+            if selected_startup:
+                try:
+                    selected_startup_id = int(selected_startup)
+                except ValueError:
+                    selected_startup_id = 0
+                if any(item["id"] == selected_startup_id for item in startups):
+                    preferred_date = request_row["preferred_date"] if request_row else today_text()
+                    preferred_time = request_row["preferred_time"] if request_row else ""
+                    end_time = ""
+                    if preferred_time:
+                        try:
+                            end_time = (datetime.strptime(preferred_time, "%H:%M") + timedelta(minutes=60)).strftime("%H:%M")
+                        except ValueError:
+                            end_time = ""
+                    startup_contact = db.execute("SELECT founder_email FROM startups WHERE id=?", (selected_startup_id,)).fetchone()
+                    founder_email = (startup_contact["founder_email"] or "") if request_row and startup_contact else ""
+                    data = {"is_startup": True, "startup_id": str(selected_startup_id), "title": f"Meeting: {request_row['topic']}" if request_row else "", "meeting_date": preferred_date,
+                            "start_time": preferred_time, "end_time": end_time, "location": "", "agenda": request_row["message"] if request_row else "", "investor": "",
+                            "pitch_deck_link": "", "nda_required": False, "attendee_user_ids": [], "external_emails": founder_email,
+                            "meeting_request_id": str(request_row["id"]) if request_row else ""}
+        if request.method == "POST":
+            data = meeting_form_data()
+            try:
+                external_emails = parse_external_emails(data["external_emails"]) if data["is_startup"] else []
+                startup_id = None
+                if data["is_startup"] and data["startup_id"]:
+                    try:
+                        startup_id = int(data["startup_id"])
+                    except ValueError:
+                        raise ValueError("Choose a valid startup profile.")
+                    if not db.execute("SELECT id FROM startups WHERE id=?", (startup_id,)).fetchone():
+                        raise ValueError("The selected startup profile no longer exists.")
+                if not data["title"] or not data["meeting_date"] or not data["start_time"] or not data["end_time"]:
+                    raise ValueError("Please fill in the meeting title, date, start time, and end time.")
+                validate_meeting_times(data)
+                if data["is_startup"] and data["pitch_deck_link"]:
+                    parsed = urlparse(data["pitch_deck_link"])
+                    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                        raise ValueError("Pitch deck link must be a valid HTTP or HTTPS URL.")
+                cursor = db.execute(
+                    "INSERT INTO meetings (title, meeting_date, start_time, end_time, location, attendees, agenda, notes, status, created_by, created_at, is_startup, investor, pitch_deck_link, nda_required, startup_id) "
+                    "VALUES (?, ?, ?, ?, ?, '', ?, '', 'Scheduled', ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                    (data["title"], data["meeting_date"], data["start_time"], data["end_time"], data["location"], data["agenda"],
+                     g.user["id"], now_text(), bool(data["is_startup"]), data["investor"] if data["is_startup"] else "",
+                     data["pitch_deck_link"] if data["is_startup"] else "", bool(data["nda_required"]) if data["is_startup"] else False, startup_id),
+                )
+                meeting_id = cursor.fetchone()["id"]
+                if data.get("meeting_request_id"):
+                    try:
+                        request_id = int(data["meeting_request_id"])
+                    except ValueError:
+                        raise ValueError("The linked meeting request is invalid.")
+                    request_update = db.execute(
+                        "UPDATE startup_meeting_requests SET status='Meeting Scheduled', scheduled_meeting_id=?, updated_at=? "
+                        "WHERE id=? AND startup_id=? AND scheduled_meeting_id IS NULL",
+                        (meeting_id, now_text(), request_id, startup_id),
+                    )
+                    if request_update.rowcount == 0:
+                        raise ValueError("The meeting request was already scheduled or no longer matches this startup.")
+                add_internal_attendees(db, meeting_id, data["attendee_user_ids"], g.user["id"])
+                add_external_attendees(db, meeting_id, external_emails)
+                store_meeting_attachments(db, meeting_id)
+                insert_audit(db, "meeting_created", "meeting", meeting_id, {"type": "STARTUP" if data["is_startup"] else "INTERNAL", "title": data["title"]}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Meeting created. Download its ICS invite to share with attendees.", "success")
+                return redirect(url_for("meeting_detail", meeting_id=meeting_id))
+            except ValueError as exc:
+                flash(str(exc), "error")
+            except Exception:
+                app.logger.exception("Meeting creation failed")
+                flash("The meeting could not be saved. Check the selected attendees and attachment settings.", "error")
+    return render_template("meeting_form.html", meeting=data, users=users, startups=startups, page_title="Schedule meeting")
+
+
+@app.route("/meetings/<int:meeting_id>", methods=["GET", "POST"])
+@login_required
+def meeting_detail(meeting_id: int):
+    with db_session() as db:
+        meeting = get_meeting(db, meeting_id)
+        if not meeting or not can_view_meeting(db, meeting, g.user):
+            abort(404)
+        sensitive_access = can_view_sensitive_meeting(meeting, g.user)
+        can_manage = can_manage_meeting(meeting, g.user)
+
+        if request.method == "POST":
+            action = request.form.get("action", "save_meeting")
+            if action == "delete_meeting":
+                if not can_manage:
+                    abort(403)
+                attachment_rows = db.execute("SELECT stored_name FROM meeting_attachments WHERE meeting_id=?", (meeting_id,)).fetchall()
+                for attachment_row in attachment_rows:
+                    try:
+                        storage_delete(attachment_row["stored_name"])
+                    except Exception:
+                        app.logger.exception("Could not remove a meeting attachment during deletion")
+                insert_audit(db, "meeting_deleted", "meeting", meeting_id, {"type": "STARTUP" if meeting["is_startup"] else "INTERNAL", "title": meeting["title"]}, actor_id=g.user["id"], actor_role=g.user["role"])
+                db.execute("DELETE FROM meetings WHERE id=?", (meeting_id,))
+                flash("Meeting deleted.", "success")
+                return redirect(url_for("meetings_page"))
+
+            if action == "add_action_item":
+                if not can_manage:
+                    abort(403)
+                description = request.form.get("description", "").strip()
+                due_date = request.form.get("due_date", "").strip()
+                try:
+                    assignee_id = int(request.form.get("assignee_id", ""))
+                except ValueError:
+                    assignee_id = 0
+                assignee = db.execute("SELECT id FROM users WHERE id=? AND active=1 AND role IN ('admin','intern','executive','mentor')", (assignee_id,)).fetchone()
+                if not description or not assignee:
+                    flash("Enter an action item and choose an active internal assignee.", "error")
+                else:
+                    title = description[:120]
+                    task_cursor = db.execute(
+                        "INSERT INTO tasks (title, description, assignee_id, due_date, priority, status, created_by, created_at, updated_at, meeting_id, startup_id) "
+                        "VALUES (?, ?, ?, ?, 'Normal', 'Not Started', ?, ?, ?, ?, ?) RETURNING id",
+                        (title, description, assignee_id, due_date, g.user["id"], now_text(), now_text(), meeting_id, meeting["startup_id"]),
+                    )
+                    task_id = task_cursor.fetchone()["id"]
+                    insert_audit(db, "meeting_action_item_created", "task", task_id, {"meeting_id": meeting_id, "assignee_id": assignee_id}, actor_id=g.user["id"], actor_role=g.user["role"])
+                    insert_notification(db, assignee_id, "Meeting action item assigned", title, url_for("task_detail", task_id=task_id))
+                    flash("Action item added and assigned.", "success")
+                return redirect(url_for("meeting_detail", meeting_id=meeting_id))
+
+            if not can_manage:
+                abort(403)
+            data = meeting_form_data()
+            status = request.form.get("status", "Scheduled")
+            if status not in {"Scheduled", "Completed", "Cancelled"}:
+                status = "Scheduled"
+            try:
+                if not data["title"] or not data["meeting_date"] or not data["start_time"] or not data["end_time"]:
+                    raise ValueError("Enter a title, date, start time and end time.")
+                validate_meeting_times(data)
+                if meeting["is_startup"] and data["pitch_deck_link"]:
+                    parsed = urlparse(data["pitch_deck_link"])
+                    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                        raise ValueError("Pitch deck link must be a valid HTTP or HTTPS URL.")
+                external_emails = parse_external_emails(data["external_emails"]) if meeting["is_startup"] else []
+                startup_id = None
+                if meeting["is_startup"] and data["startup_id"]:
+                    try:
+                        startup_id = int(data["startup_id"])
+                    except ValueError:
+                        raise ValueError("Choose a valid startup profile.")
+                    if not db.execute("SELECT id FROM startups WHERE id=?", (startup_id,)).fetchone():
+                        raise ValueError("The selected startup profile no longer exists.")
+                # Meeting type is fixed after creation to avoid accidental visibility changes.
+                notes = request.form.get("notes", "").strip() if sensitive_access else meeting["notes"]
+                investor = request.form.get("investor", "").strip() if meeting["is_startup"] and sensitive_access else meeting["investor"]
+                pitch_deck_link = request.form.get("pitch_deck_link", "").strip() if meeting["is_startup"] and sensitive_access else meeting["pitch_deck_link"]
+                nda_required = request.form.get("nda_required") == "on" if meeting["is_startup"] and sensitive_access else meeting["nda_required"]
+                db.execute(
+                    "UPDATE meetings SET title=?, meeting_date=?, start_time=?, end_time=?, location=?, agenda=?, notes=?, status=?, investor=?, pitch_deck_link=?, nda_required=?, startup_id=? WHERE id=?",
+                    (data["title"], data["meeting_date"], data["start_time"], data["end_time"], data["location"], data["agenda"], notes,
+                     status, investor, pitch_deck_link, bool(nda_required), startup_id, meeting_id),
+                )
+                db.execute("UPDATE tasks SET startup_id=? WHERE meeting_id=?", (startup_id, meeting_id))
+                db.execute("DELETE FROM meeting_attendees WHERE meeting_id=?", (meeting_id,))
+                add_internal_attendees(db, meeting_id, data["attendee_user_ids"], meeting["created_by"] or g.user["id"])
+                add_external_attendees(db, meeting_id, external_emails)
+                if sensitive_access:
+                    store_meeting_attachments(db, meeting_id)
+                insert_audit(db, "meeting_updated", "meeting", meeting_id, {"status": status, "title": data["title"]}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Meeting record updated.", "success")
+                return redirect(url_for("meeting_detail", meeting_id=meeting_id))
+            except ValueError as exc:
+                flash(str(exc), "error")
+            except Exception:
+                app.logger.exception("Meeting update failed")
+                flash("The meeting could not be updated. Check the details and attachments.", "error")
+
+        meeting = get_meeting(db, meeting_id)
+        attendees = meeting_people(db, meeting_id)
+        tasks = meeting_task_rows(db, meeting_id)
+        attendance = db.execute(
+            "SELECT a.*, u.full_name FROM meeting_attendance a JOIN users u ON u.id=a.user_id WHERE a.meeting_id=? ORDER BY u.full_name",
+            (meeting_id,),
+        ).fetchall()
+        own_attendance = db.execute(
+            "SELECT * FROM meeting_attendance WHERE meeting_id=? AND user_id=?",
+            (meeting_id, g.user["id"]),
+        ).fetchone()
+        attachments = db.execute(
+            "SELECT * FROM meeting_attachments WHERE meeting_id=? ORDER BY id DESC", (meeting_id,)
+        ).fetchall() if sensitive_access or not meeting["is_startup"] else []
+        users = meeting_form_users(db) if can_manage else []
+        startups = db.execute("SELECT id, name, stage FROM startups WHERE status<>'Archived' ORDER BY name").fetchall() if can_manage and meeting["is_startup"] else []
+        startup = db.execute("SELECT id, name FROM startups WHERE id=?", (meeting["startup_id"],)).fetchone() if sensitive_access and meeting["startup_id"] else None
+        parsed_location = urlparse((meeting["location"] or "").strip())
+        join_url = meeting["location"] if parsed_location.scheme in {"http", "https"} and parsed_location.netloc else ""
+
+    return render_template(
+        "meeting_detail.html", meeting=meeting, attendees=attendees, tasks=tasks, attendance=attendance,
+        own_attendance=own_attendance, attachments=attachments, can_manage=can_manage,
+        sensitive_access=sensitive_access, is_attendee=is_meeting_attendee_for_page(attendees, g.user["id"]),
+        users=users, startups=startups, startup=startup, join_url=join_url, duration=meeting_duration_label(meeting),
+    )
+
+
+def is_meeting_attendee_for_page(attendees, user_id: int) -> bool:
+    return any(row["user_id"] == user_id for row in attendees)
+
+
+@app.post("/meetings/<int:meeting_id>/check-in")
+@login_required
+def meeting_check_in(meeting_id: int):
+    if g.user["role"] == "founder":
+        abort(403)
+    with db_session() as db:
+        meeting = get_meeting(db, meeting_id)
+        if not meeting or not can_view_meeting(db, meeting, g.user):
+            abort(404)
+        if meeting["is_startup"] and not is_meeting_attendee(db, meeting_id, g.user["id"]):
+            abort(403)
+        if not meeting["is_startup"] and not is_meeting_attendee(db, meeting_id, g.user["id"]):
+            role = {"admin": "Admin", "intern": "Intern", "executive": "Executive", "mentor": "Mentor"}.get(g.user["role"], "Staff")
+            db.execute("INSERT INTO meeting_attendees (meeting_id, user_id, email, role) VALUES (?, ?, NULL, ?) ON CONFLICT DO NOTHING",
+                       (meeting_id, g.user["id"], role))
+        record = db.execute("SELECT * FROM meeting_attendance WHERE meeting_id=? AND user_id=?", (meeting_id, g.user["id"])).fetchone()
+        if record:
+            flash("You have already checked in to this meeting.", "error")
+        else:
+            db.execute("INSERT INTO meeting_attendance (meeting_id, user_id, check_in) VALUES (?, ?, ?)",
+                       (meeting_id, g.user["id"], now_text()))
+            flash("Meeting check-in recorded.", "success")
+    return redirect(url_for("meeting_detail", meeting_id=meeting_id))
+
+
+@app.post("/meetings/<int:meeting_id>/check-out")
+@login_required
+def meeting_check_out(meeting_id: int):
+    if g.user["role"] == "founder":
+        abort(403)
+    with db_session() as db:
+        meeting = get_meeting(db, meeting_id)
+        if not meeting or not can_view_meeting(db, meeting, g.user):
+            abort(404)
+        if meeting["is_startup"] and not is_meeting_attendee(db, meeting_id, g.user["id"]):
+            abort(403)
+        record = db.execute("SELECT * FROM meeting_attendance WHERE meeting_id=? AND user_id=?", (meeting_id, g.user["id"])).fetchone()
+        if not record:
+            flash("Check in before checking out.", "error")
+        elif record["check_out"]:
+            flash("You have already checked out of this meeting.", "error")
+        else:
+            db.execute("UPDATE meeting_attendance SET check_out=? WHERE id=?", (now_text(), record["id"]))
+            flash("Meeting check-out recorded.", "success")
+    return redirect(url_for("meeting_detail", meeting_id=meeting_id))
+
+
+@app.get("/meetings/attachments/<int:attachment_id>")
+@login_required
+def meeting_attachment_download(attachment_id: int):
+    with db_session() as db:
+        attachment = db.execute(
+            "SELECT a.*, m.is_startup, m.created_by FROM meeting_attachments a JOIN meetings m ON m.id=a.meeting_id WHERE a.id=?",
+            (attachment_id,),
+        ).fetchone()
+        if not attachment:
+            abort(404)
+        meeting = get_meeting(db, attachment["meeting_id"])
+        if not can_view_meeting(db, meeting, g.user):
+            abort(404)
+        if meeting["is_startup"] and not can_view_sensitive_meeting(meeting, g.user):
+            abort(404)
+        stored_name = attachment["stored_name"]
+    try:
+        content = storage_download(stored_name)
+    except Exception:
+        app.logger.exception("Meeting attachment download failed")
+        abort(404)
+    mimetype = mimetypes.guess_type(attachment["upload_name"])[0] or "application/octet-stream"
+    return send_file(BytesIO(content), mimetype=mimetype, as_attachment=True, download_name=attachment["upload_name"])
+
+
+@app.get("/meetings/<int:meeting_id>/calendar.ics")
+@login_required
+def meeting_calendar(meeting_id: int):
+    with db_session() as db:
+        meeting = get_meeting(db, meeting_id)
+        if not meeting or not can_view_meeting(db, meeting, g.user):
+            abort(404)
+        attendees = meeting_people(db, meeting_id)
+    local_zone = timezone()
+    start_local = datetime.strptime(f"{meeting['meeting_date']} {meeting['start_time']}", "%Y-%m-%d %H:%M").replace(tzinfo=local_zone)
+    end_local = datetime.strptime(f"{meeting['meeting_date']} {meeting['end_time']}", "%Y-%m-%d %H:%M").replace(tzinfo=local_zone)
+    start_utc = start_local.astimezone(datetime_timezone.utc)
+    end_utc = end_local.astimezone(datetime_timezone.utc)
+    stamp = datetime.now(datetime_timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines = [
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//OfficeFlow//Meetings//EN", "CALSCALE:GREGORIAN",
+        "METHOD:REQUEST", "BEGIN:VEVENT", f"UID:officeflow-{meeting_id}@officeflow", f"DTSTAMP:{stamp}",
+        f"DTSTART:{start_utc.strftime('%Y%m%dT%H%M%SZ')}", f"DTEND:{end_utc.strftime('%Y%m%dT%H%M%SZ')}",
+        f"SUMMARY:{ics_escape(meeting['title'])}", f"LOCATION:{ics_escape(meeting['location'])}",
+        f"DESCRIPTION:{ics_escape(meeting['agenda'])}",
+    ]
+    if meeting["is_startup"]:
+        lines.append("CLASS:CONFIDENTIAL")
+    for attendee in attendees:
+        if attendee["email"]:
+            lines.append(f"ATTENDEE;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:{attendee['email']}")
+    lines.extend([
+        "BEGIN:VALARM", "TRIGGER:-PT30M", "ACTION:DISPLAY", "DESCRIPTION:Meeting starts in 30 minutes", "END:VALARM",
+        "END:VEVENT", "END:VCALENDAR",
+    ])
+    body = "\r\n".join(ics_fold(line) for line in lines) + "\r\n"
+    return Response(body, mimetype="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename=officeflow-meeting-{meeting_id}.ics"})
+
+
+@app.route("/admin/office-settings", methods=["GET", "POST"])
+@admin_required
+def office_settings_page():
+    with db_session() as db:
+        settings = db.execute("SELECT * FROM office_settings WHERE id=1").fetchone()
+        if request.method == "POST":
+            office_name = request.form.get("office_name", "Main Office").strip()[:100] or "Main Office"
+            try:
+                latitude = float(request.form.get("latitude", ""))
+                longitude = float(request.form.get("longitude", ""))
+                radius_m = int(request.form.get("radius_m", "150"))
+                max_accuracy_m = int(request.form.get("max_accuracy_m", "100"))
+                if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                    raise ValueError
+                if not (50 <= radius_m <= 1000 and 10 <= max_accuracy_m <= 200):
+                    raise ValueError
+            except (TypeError, ValueError):
+                flash("Enter valid coordinates, a radius between 50 and 1,000 metres, and maximum GPS accuracy between 10 and 200 metres.", "error")
+            else:
+                db.execute(
+                    "UPDATE office_settings SET office_name=?, latitude=?, longitude=?, radius_m=?, max_accuracy_m=?, updated_at=? WHERE id=1",
+                    (office_name, latitude, longitude, radius_m, max_accuracy_m, now_text()),
+                )
+                insert_audit(db, "office_location_updated", "office_settings", 1, {"office_name": office_name, "radius_m": radius_m, "max_accuracy_m": max_accuracy_m}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Office check-in location saved.", "success")
+                return redirect(url_for("office_settings_page"))
+            settings = db.execute("SELECT * FROM office_settings WHERE id=1").fetchone()
+    configured = settings and settings["latitude"] is not None and settings["longitude"] is not None
+    google_maps_url = google_maps_search_url(settings["latitude"], settings["longitude"]) if configured else None
+    google_directions_url = google_maps_directions_url(settings["latitude"], settings["longitude"]) if configured else None
+    return render_template(
+        "office_settings.html", settings=settings, configured=configured,
+        today_pin=daily_office_pin(app.config["SECRET_KEY"], today_text()),
+        google_maps_url=google_maps_url, google_directions_url=google_directions_url,
+    )
+
+
+def _render_staff_dashboard():
+    """Render the shared Intern/Executive workspace with role-appropriate labels."""
+    today = today_text()
+    with db_session() as db:
+        attendance = db.execute("SELECT * FROM attendance WHERE user_id=? AND work_date=?", (g.user["id"], today)).fetchone()
+        reports = db.execute("SELECT * FROM reports WHERE user_id=? ORDER BY work_date DESC, submitted_at DESC LIMIT 8", (g.user["id"],)).fetchall()
+        meetings = db.execute(
+            "SELECT m.* FROM meetings m WHERE m.meeting_date >= ? AND m.status='Scheduled' "
+            "AND (m.is_startup=FALSE OR m.created_by=? OR EXISTS "
+            "(SELECT 1 FROM meeting_attendees ma WHERE ma.meeting_id=m.id AND ma.user_id=?)) "
+            "ORDER BY m.meeting_date, m.start_time LIMIT 5",
+            (today, g.user["id"], g.user["id"]),
+        ).fetchall()
+        tasks = db.execute("SELECT * FROM tasks WHERE assignee_id=? AND status NOT IN ('Completed') ORDER BY CASE WHEN due_date='' THEN 1 ELSE 0 END, due_date LIMIT 5", (g.user["id"],)).fetchall()
+        task_total = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE assignee_id=?", (g.user["id"],)).fetchone()["n"]
+        task_completed = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE assignee_id=? AND status='Completed'", (g.user["id"],)).fetchone()["n"]
+        attendance_days = db.execute("SELECT COUNT(*) AS n FROM attendance WHERE user_id=?", (g.user["id"],)).fetchone()["n"]
+        office_settings = db.execute("SELECT office_name, latitude, longitude, radius_m FROM office_settings WHERE id=1").fetchone()
+    office_configured = bool(office_settings and office_settings["latitude"] is not None and office_settings["longitude"] is not None)
+    office_maps_url = google_maps_search_url(office_settings["latitude"], office_settings["longitude"]) if office_configured else None
+    office_directions_url = google_maps_directions_url(office_settings["latitude"], office_settings["longitude"]) if office_configured else None
+    office_map_embed_url = google_maps_embed_url(office_settings["latitude"], office_settings["longitude"]) if office_configured else None
+    task_completion = round((task_completed / task_total) * 100) if task_total else 0
+    return render_template(
+        "intern_dashboard.html", attendance=attendance, reports=reports, meetings=meetings, tasks=tasks,
+        office_configured=office_configured, office_radius=office_settings["radius_m"] if office_configured else None,
+        office_name=office_settings["office_name"] if office_settings else "Main Office",
+        office_maps_url=office_maps_url, office_directions_url=office_directions_url,
+        office_map_embed_url=office_map_embed_url, task_total=task_total, task_completed=task_completed,
+        task_completion=task_completion, attendance_days=attendance_days,
+        dashboard_role="Executive" if g.user["role"] == "executive" else "Intern",
+    )
+
+
+@app.route("/intern")
+@intern_required
+def intern_dashboard():
+    return _render_staff_dashboard()
+
+
+@app.route("/executive")
+@executive_required
+def executive_dashboard():
+    return _render_staff_dashboard()
+
+
+@app.post("/intern/check-in")
+@intern_required
+def check_in():
+    today = today_text()
+    try:
+        latitude = float(request.form.get("latitude", ""))
+        longitude = float(request.form.get("longitude", ""))
+        accuracy = float(request.form.get("accuracy", ""))
+        position_timestamp = float(request.form.get("position_timestamp", ""))
+    except (TypeError, ValueError):
+        flash("Office check-in needs your current device location. Allow location access and try again.", "error")
+        return redirect(url_for(staff_dashboard_endpoint()))
+    if not all(math.isfinite(value) for value in (latitude, longitude, accuracy, position_timestamp)):
+        flash("Your device returned an invalid location. Please try again.", "error")
+        return redirect(url_for(staff_dashboard_endpoint()))
+    if accuracy <= 0:
+        flash("Your location accuracy could not be verified. Try again outdoors or near a window.", "error")
+        return redirect(url_for(staff_dashboard_endpoint()))
+    # Refuse stale browser fixes; location must have been obtained for this check-in.
+    if abs(datetime.now(datetime_timezone.utc).timestamp() - position_timestamp / 1000) > 120:
+        flash("Your location reading is too old. Press Check in and allow a fresh location reading.", "error")
+        return redirect(url_for(staff_dashboard_endpoint()))
+    entered_pin = request.form.get("office_pin", "").strip()
+    expected_pin = daily_office_pin(app.config["SECRET_KEY"], today)
+    if not secrets.compare_digest(entered_pin, expected_pin):
+        flash("The office check-in code is incorrect. Ask your office administrator for today's code.", "error")
+        return redirect(url_for(staff_dashboard_endpoint()))
+    with db_session() as db:
+        settings = db.execute("SELECT * FROM office_settings WHERE id=1").fetchone()
+        if not settings or settings["latitude"] is None or settings["longitude"] is None:
+            flash("Office location is not configured yet. Please contact your administrator.", "error")
+            return redirect(url_for(staff_dashboard_endpoint()))
+        if accuracy > float(settings["max_accuracy_m"]):
+            flash(f"Location accuracy is too low ({accuracy:.0f} m). The allowed maximum is {settings['max_accuracy_m']} m. Try again with precise location enabled.", "error")
+            return redirect(url_for(staff_dashboard_endpoint()))
+        try:
+            distance = haversine_distance_m(latitude, longitude, float(settings["latitude"]), float(settings["longitude"]))
+        except ValueError:
+            flash("Your device returned invalid coordinates. Please try again.", "error")
+            return redirect(url_for(staff_dashboard_endpoint()))
+        if distance + accuracy > float(settings["radius_m"]):
+            flash(f"Your location could not be confirmed fully inside the office boundary (about {distance:.0f} m away with {accuracy:.0f} m GPS uncertainty). Move closer to the office centre or try again with a better GPS signal.", "error")
+            return redirect(url_for(staff_dashboard_endpoint()))
+        record = db.execute("SELECT * FROM attendance WHERE user_id=? AND work_date=?", (g.user["id"], today)).fetchone()
+        if record:
+            flash("You have already checked in today.", "error")
+        else:
+            db.execute(
+                "INSERT INTO attendance (user_id, work_date, check_in, location_verified, distance_m, accuracy_m, verification_method) VALUES (?, ?, ?, 1, ?, ?, 'GPS + daily office code')",
+                (g.user["id"], today, now_text(), round(distance, 1), round(accuracy, 1)),
+            )
+            insert_audit(db, "office_check_in", "attendance", g.user["id"], {"work_date": today, "distance_m": round(distance, 1), "accuracy_m": round(accuracy, 1)}, actor_id=g.user["id"], actor_role=g.user["role"])
+            flash("Office check-in successful. Your location was verified inside the office area.", "success")
+    return redirect(url_for(staff_dashboard_endpoint()))
+
+
+@app.post("/intern/check-out")
+@intern_required
+def check_out():
+    today = today_text()
+    with db_session() as db:
+        record = db.execute("SELECT * FROM attendance WHERE user_id=? AND work_date=?", (g.user["id"], today)).fetchone()
+        if not record:
+            flash("Please check in first.", "error")
+        elif record["check_out"]:
+            flash("You have already checked out today.", "error")
+        else:
+            db.execute("UPDATE attendance SET check_out=? WHERE id=?", (now_text(), record["id"]))
+            insert_audit(db, "office_check_out", "attendance", record["id"], {"work_date": today}, actor_id=g.user["id"], actor_role=g.user["role"])
+            flash("Checked out successfully.", "success")
+    return redirect(url_for(staff_dashboard_endpoint()))
+
+
+@app.route("/intern/report", methods=["GET", "POST"])
+@intern_required
+def new_report():
+    if request.method == "POST":
+        work_done = request.form.get("work_done", "").strip()
+        blockers = request.form.get("blockers", "").strip()
+        next_plan = request.form.get("next_plan", "").strip()
+        work_date = request.form.get("work_date", today_text())
+        upload = request.files.get("attachment")
+        upload_name = ""
+        stored_name = ""
+        if not work_done:
+            flash("Please describe the work you completed.", "error")
+        elif upload and upload.filename:
+            if not allowed_file(upload.filename):
+                flash("This file type is not allowed. Please upload a document, image, spreadsheet, PDF, or ZIP file.", "error")
+                return render_template("report_form.html", work_date=work_date)
+            try:
+                upload_name, stored_name = store_report_upload(upload)
+            except (ValueError, RuntimeError) as exc:
+                flash(str(exc), "error")
+                return render_template("report_form.html", work_date=work_date)
+            except Exception:
+                app.logger.exception("Report attachment upload failed")
+                flash("The attachment could not be uploaded. Please check the cloud storage settings and try again.", "error")
+                return render_template("report_form.html", work_date=work_date)
+        if work_done:
+            with db_session() as db:
+                cursor = db.execute("INSERT INTO reports (user_id, work_date, work_done, blockers, next_plan, upload_name, stored_name, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                                    (g.user["id"], work_date, work_done, blockers, next_plan, upload_name, stored_name, now_text()))
+                report_id = cursor.fetchone()["id"]
+                insert_audit(db, "daily_report_submitted", "report", report_id, {"work_date": work_date}, actor_id=g.user["id"], actor_role=g.user["role"])
+                managers = db.execute("SELECT id FROM users WHERE active=1 AND role IN ('admin','executive')").fetchall()
+                for manager in managers:
+                    insert_notification(db, manager["id"], "New daily work report", f"{g.user['full_name']} submitted a report for {work_date}.", url_for("report_detail", report_id=report_id))
+            flash("Daily work report submitted.", "success")
+            return redirect(url_for(staff_dashboard_endpoint()))
+    return render_template("report_form.html", work_date=today_text())
+
+
+@app.route("/admin/reports")
+@admin_or_executive_required
+def admin_reports():
+    with db_session() as db:
+        if g.user["role"] == "admin":
+            reports = db.execute("SELECT r.*, u.full_name, u.role FROM reports r JOIN users u ON u.id=r.user_id ORDER BY r.work_date DESC, r.submitted_at DESC").fetchall()
+        else:
+            reports = db.execute("SELECT r.*, u.full_name, u.role FROM reports r JOIN users u ON u.id=r.user_id WHERE u.role='intern' ORDER BY r.work_date DESC, r.submitted_at DESC").fetchall()
+    return render_template("admin_reports.html", reports=reports)
+
+
+@app.route("/reports/<int:report_id>", methods=["GET", "POST"])
+@login_required
+def report_detail(report_id: int):
+    with db_session() as db:
+        report = db.execute("SELECT r.*, u.full_name, u.role AS submitter_role FROM reports r JOIN users u ON u.id=r.user_id WHERE r.id=?", (report_id,)).fetchone()
+        if not report:
+            abort(404)
+        can_review_report = (
+            g.user["role"] == "admin"
+            or (g.user["role"] == "executive" and report["submitter_role"] == "intern")
+        )
+        if not can_review_report and report["user_id"] != g.user["id"]:
+            abort(403)
+        if request.method == "POST":
+            if not can_review_report:
+                abort(403)
+            status = request.form.get("review_status", "Pending")
+            if status not in {"Pending", "Reviewed", "Needs Revision"}:
+                status = "Pending"
+            comment = request.form.get("supervisor_comment", "").strip()[:2000]
+            db.execute("UPDATE reports SET review_status=?, supervisor_comment=? WHERE id=?", (status, comment, report_id))
+            insert_notification(db, report["user_id"], "Daily report reviewed", f"Your report for {report['work_date']} was marked {status}.", url_for("report_detail", report_id=report_id))
+            insert_audit(db, "daily_report_reviewed", "report", report_id, {"status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
+            flash("Report review saved.", "success")
+            return redirect(url_for("report_detail", report_id=report_id))
+        report = db.execute("SELECT r.*, u.full_name, u.role AS submitter_role FROM reports r JOIN users u ON u.id=r.user_id WHERE r.id=?", (report_id,)).fetchone()
+    return render_template("report_detail.html", report=report, can_review_report=can_review_report)
+
+
+@app.get("/reports/<int:report_id>/attachment")
+@login_required
+def report_attachment(report_id: int):
+    with db_session() as db:
+        report = db.execute("SELECT r.*, u.role AS submitter_role FROM reports r JOIN users u ON u.id=r.user_id WHERE r.id=?", (report_id,)).fetchone()
+    if not report:
+        abort(404)
+    can_review_report = (
+        g.user["role"] == "admin"
+        or (g.user["role"] == "executive" and report["submitter_role"] == "intern")
+    )
+    if not can_review_report and report["user_id"] != g.user["id"]:
+        abort(403)
+    if not report["stored_name"]:
+        abort(404)
+    try:
+        if DATABASE_URL:
+            content = storage_download(report["stored_name"])
+            return send_file(BytesIO(content), as_attachment=True, download_name=report["upload_name"] or "attachment")
+        return send_from_directory(UPLOAD_DIR, report["stored_name"], as_attachment=True, download_name=report["upload_name"])
+    except FileNotFoundError:
+        abort(404)
+
+
+@app.route("/admin/attendance")
+@admin_required
+def admin_attendance():
+    month = request.args.get("month", today_text()[:7])
+    first, following = next_month_start(month)
+    with db_session() as db:
+        records = db.execute("SELECT a.*, u.full_name, u.role AS staff_role, u.id AS staff_id FROM attendance a JOIN users u ON u.id=a.user_id WHERE a.work_date >= ? AND a.work_date < ? ORDER BY u.full_name, a.work_date", (first, following)).fetchall()
+        active_interns = db.execute("SELECT COUNT(*) AS n FROM users WHERE role IN ('intern','executive') AND active=1").fetchone()["n"]
+        interns = db.execute("SELECT id, full_name, role FROM users WHERE role IN ('intern','executive') ORDER BY full_name").fetchall()
+    summary_map = {intern["id"]: {"full_name": intern["full_name"], "role": intern["role"], "days": 0, "hours": 0.0, "missing_checkout": 0} for intern in interns}
+    for record in records:
+        item = summary_map.setdefault(record["staff_id"], {"full_name": record["full_name"], "role": record["staff_role"], "days": 0, "hours": 0.0, "missing_checkout": 0})
+        item["days"] += 1
+        item["hours"] += duration_hours(record["check_in"], record["check_out"])
+        if not record["check_out"]:
+            item["missing_checkout"] += 1
+    summary = sorted(summary_map.values(), key=lambda row: row["full_name"].lower())
+    return render_template("admin_attendance.html", records=records, selected_month=month, active_staff=active_interns, summary=summary)
+
+
+@app.route("/my-attendance")
+@intern_required
+def my_attendance():
+    with db_session() as db:
+        records = db.execute("SELECT * FROM attendance WHERE user_id=? ORDER BY work_date DESC LIMIT 60", (g.user["id"],)).fetchall()
+    return render_template("my_attendance.html", records=records)
+
+
+@app.route("/tasks")
+@login_required
+def tasks_page():
+    with db_session() as db:
+        if g.user["role"] == "admin":
+            tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date, t.created_at DESC").fetchall()
+        elif g.user["role"] == "executive":
+            tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.assignee_id=? OR (t.created_by=? AND u.role='intern') ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date, t.created_at DESC", (g.user["id"], g.user["id"])).fetchall()
+        else:
+            tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.assignee_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date", (g.user["id"],)).fetchall()
+    can_assign_tasks = g.user["role"] in {"admin", "executive"}
+    return render_template("tasks.html", tasks=tasks, can_assign_tasks=can_assign_tasks)
+
+
+@app.route("/tasks/new", methods=["GET", "POST"])
+@admin_or_executive_required
+def new_task():
+    selected_startup_id = request.values.get("startup_id", "").strip()
+    with db_session() as db:
+        if g.user["role"] == "executive":
+            # Executives assign work to Interns only; Admins retain the broader staff assignment option.
+            interns = db.execute("SELECT id, full_name, role FROM users WHERE role='intern' AND active=1 ORDER BY full_name").fetchall()
+        else:
+            interns = db.execute("SELECT id, full_name, role FROM users WHERE role IN ('intern','executive') AND active=1 ORDER BY full_name").fetchall()
+        startups = db.execute("SELECT id, name FROM startups WHERE status='Active' ORDER BY name").fetchall()
+        if selected_startup_id and not any(str(item["id"]) == selected_startup_id for item in startups):
+            selected_startup_id = ""
+        if request.method == "POST":
+            title = request.form.get("title", "").strip()
+            description = request.form.get("description", "").strip()
+            assignee_id = request.form.get("assignee_id", "")
+            due_date = request.form.get("due_date", "").strip()
+            priority = request.form.get("priority", "Normal")
+            startup_raw = request.form.get("startup_id", "").strip()
+            startup_id = None
+            if startup_raw:
+                try:
+                    startup_id = int(startup_raw)
+                except ValueError:
+                    startup_id = -1
+                if startup_id is not None and not db.execute("SELECT id FROM startups WHERE id=? AND status='Active'", (startup_id,)).fetchone():
+                    startup_id = -1
+            if priority not in {"Low", "Normal", "High"}:
+                priority = "Normal"
+            try:
+                assignee_id = int(assignee_id)
+                if g.user["role"] == "executive":
+                    valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role='intern' AND active=1", (assignee_id,)).fetchone()
+                else:
+                    valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role IN ('intern','executive') AND active=1", (assignee_id,)).fetchone()
+            except (TypeError, ValueError):
+                valid_assignee = None
+            if not title or not valid_assignee or startup_id == -1:
+                flash("Enter a task title, choose an eligible active team member, and select a valid startup if applicable.", "error")
+            else:
+                db.execute("INSERT INTO tasks (title, description, assignee_id, due_date, priority, status, created_by, created_at, updated_at, startup_id) VALUES (?, ?, ?, ?, ?, 'Not Started', ?, ?, ?, ?)",
+                           (title, description, assignee_id, due_date, priority, g.user["id"], now_text(), now_text(), startup_id))
+                task_id = db.execute("SELECT id FROM tasks WHERE created_by=? AND title=? ORDER BY id DESC LIMIT 1", (g.user["id"], title)).fetchone()["id"]
+                insert_notification(db, assignee_id, "New task assigned", f"{g.user['full_name']} assigned you: {title}", url_for("task_detail", task_id=task_id))
+                insert_audit(db, "task_assigned", "task", task_id, {"assignee_id": assignee_id, "title": title}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Task assigned.", "success")
+                return redirect(url_for("tasks_page"))
+    return render_template("task_form.html", interns=interns, startups=startups, selected_startup_id=selected_startup_id, assigning_role=g.user["role"])
+
+
+@app.route("/tasks/<int:task_id>", methods=["GET", "POST"])
+@login_required
+def task_detail(task_id: int):
+    with db_session() as db:
+        task = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.id=?", (task_id,)).fetchone()
+        if not task:
+            abort(404)
+        can_manage_task = (
+            g.user["role"] == "admin"
+            or (g.user["role"] == "executive" and task["created_by"] == g.user["id"] and task["assignee_role"] == "intern")
+        )
+        if not can_manage_task and task["assignee_id"] != g.user["id"]:
+            abort(403)
+        if request.method == "POST":
+            if not can_manage_task and task["status"] == "Completed":
+                flash("This task is already completed. Ask your supervisor if it needs to be reopened.", "error")
+                return redirect(url_for("task_detail", task_id=task_id))
+            status = request.form.get("status", task["status"])
+            if can_manage_task:
+                if status not in {"Not Started", "In Progress", "Submitted", "Needs Revision", "Completed"}:
+                    status = task["status"]
+            elif status not in {"In Progress", "Submitted"}:
+                status = task["status"]
+            db.execute("UPDATE tasks SET status=?, updated_at=? WHERE id=?", (status, now_text(), task_id))
+            insert_audit(db, "task_status_updated", "task", task_id, {"status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
+            flash("Task status updated.", "success")
+            return redirect(url_for("task_detail", task_id=task_id))
+        task = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.id=?", (task_id,)).fetchone()
+    return render_template("task_detail.html", task=task, can_manage_task=can_manage_task)
+
+
+@app.route("/inventory")
+@inventory_access_required
+def inventory_page():
+    """Managers see stock and all requests; other roles see only their own requests/loans."""
+    manager_view = g.user["role"] in {"admin", "executive"}
+    with db_session() as db:
+        if manager_view:
+            items = db.execute(
+                "SELECT i.*, (i.total_quantity - i.available_quantity) AS assigned_quantity "
+                "FROM inventory_items i WHERE i.active=1 ORDER BY i.name"
+            ).fetchall()
+            requests = db.execute(
+                "SELECT r.*, i.name AS item_name, i.category AS item_category, i.available_quantity, "
+                "u.full_name AS requester_name, u.role AS requester_role "
+                "FROM inventory_requests r JOIN inventory_items i ON i.id=r.item_id "
+                "JOIN users u ON u.id=r.requester_id "
+                "ORDER BY CASE WHEN r.status='Pending' THEN 0 ELSE 1 END, r.created_at DESC"
+            ).fetchall()
+            assignments = db.execute(
+                "SELECT a.*, i.name AS item_name, i.category AS item_category, "
+                "u.full_name AS user_name, u.role AS user_role "
+                "FROM inventory_assignments a JOIN inventory_items i ON i.id=a.item_id "
+                "JOIN users u ON u.id=a.user_id WHERE a.returned_quantity < a.quantity "
+                "ORDER BY a.assigned_at DESC"
+            ).fetchall()
+            assignable_users = db.execute(
+                "SELECT id, full_name, role FROM users WHERE active=1 ORDER BY full_name"
+            ).fetchall()
+            stats = {
+                "item_types": len(items),
+                "total_quantity": sum(int(row["total_quantity"]) for row in items),
+                "available_quantity": sum(int(row["available_quantity"]) for row in items),
+                "pending_requests": sum(1 for row in requests if row["status"] == "Pending"),
+            }
+            return render_template(
+                "inventory.html", manager_view=True, items=items, requests=requests,
+                assignments=assignments, assignable_users=assignable_users, stats=stats,
+                request_items=[], own_requests=[], own_assignments=[]
+            )
+
+        request_items = db.execute(
+            "SELECT id, name, category, available_quantity FROM inventory_items WHERE active=1 ORDER BY name"
+        ).fetchall()
+        own_requests = db.execute(
+            "SELECT r.*, i.name AS item_name, i.category AS item_category "
+            "FROM inventory_requests r JOIN inventory_items i ON i.id=r.item_id "
+            "WHERE r.requester_id=? ORDER BY r.created_at DESC", (g.user["id"],)
+        ).fetchall()
+        own_assignments = db.execute(
+            "SELECT a.*, i.name AS item_name, i.category AS item_category "
+            "FROM inventory_assignments a JOIN inventory_items i ON i.id=a.item_id "
+            "WHERE a.user_id=? ORDER BY a.assigned_at DESC", (g.user["id"],)
+        ).fetchall()
+    return render_template(
+        "inventory.html", manager_view=False, items=[], requests=[], assignments=[],
+        assignable_users=[], stats={}, request_items=request_items,
+        own_requests=own_requests, own_assignments=own_assignments
+    )
+
+
+@app.post("/inventory/items/save")
+@inventory_manager_required
+def inventory_save_item():
+    item_id_raw = request.form.get("item_id", "").strip()
+    try:
+        item_id = int(item_id_raw) if item_id_raw else None
+    except ValueError:
+        flash("The selected inventory item is invalid.", "error")
+        return redirect(url_for("inventory_page"))
+    name = request.form.get("name", "").strip()
+    category = request.form.get("category", "").strip()
+    try:
+        total_quantity = int(request.form.get("total_quantity", ""))
+    except (TypeError, ValueError):
+        total_quantity = -1
+    if not name or len(name) > 100 or len(category) > 60 or total_quantity < 1 or total_quantity > 100000:
+        flash("Enter an item name and a valid total quantity (1–100000).", "error")
+        return redirect(url_for("inventory_page"))
+    try:
+        with db_session() as db:
+            if item_id is not None:
+                existing = db.execute("SELECT * FROM inventory_items WHERE id=? AND active=1", (item_id,)).fetchone()
+                if not existing:
+                    abort(404)
+                assigned_quantity = int(existing["total_quantity"]) - int(existing["available_quantity"])
+                if total_quantity < assigned_quantity:
+                    raise ValueError(f"Total quantity cannot be lower than the {assigned_quantity} item(s) currently assigned.")
+                available_quantity = total_quantity - assigned_quantity
+                db.execute(
+                    "UPDATE inventory_items SET name=?, category=?, total_quantity=?, available_quantity=?, updated_at=? WHERE id=?",
+                    (name, category, total_quantity, available_quantity, now_text(), existing["id"]),
+                )
+                insert_audit(db, "inventory_item_updated", "inventory_item", existing["id"], {"name": name, "total_quantity": total_quantity}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Inventory item updated.", "success")
+            else:
+                cursor = db.execute(
+                    "INSERT INTO inventory_items (name, category, total_quantity, available_quantity, active, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?) RETURNING id",
+                    (name, category, total_quantity, total_quantity, now_text(), now_text()),
+                )
+                item_id = cursor.fetchone()["id"]
+                insert_audit(db, "inventory_item_created", "inventory_item", item_id, {"name": name, "total_quantity": total_quantity}, actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Inventory item added.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("inventory_page"))
+
+
+@app.post("/inventory/items/<int:item_id>/archive")
+@inventory_manager_required
+def inventory_archive_item(item_id: int):
+    with db_session() as db:
+        item = db.execute("SELECT id FROM inventory_items WHERE id=? AND active=1", (item_id,)).fetchone()
+        if not item:
+            abort(404)
+        db.execute("UPDATE inventory_items SET active=0, updated_at=? WHERE id=?", (now_text(), item_id))
+        insert_audit(db, "inventory_item_archived", "inventory_item", item_id, {}, actor_id=g.user["id"], actor_role=g.user["role"])
+    flash("Item removed from the active inventory list. Existing assignments remain available for returns.", "success")
+    return redirect(url_for("inventory_page"))
+
+
+@app.post("/inventory/requests/new")
+@inventory_access_required
+def inventory_request_item():
+    try:
+        item_id = int(request.form.get("item_id", ""))
+        quantity = int(request.form.get("quantity", "1"))
+    except (TypeError, ValueError):
+        flash("Choose an item and enter a valid quantity.", "error")
+        return redirect(url_for("inventory_page"))
+    reason = request.form.get("reason", "").strip()
+    if quantity < 1 or quantity > 1000 or len(reason) > 500:
+        flash("Enter a quantity between 1 and 1000 and keep the reason under 500 characters.", "error")
+        return redirect(url_for("inventory_page"))
+    created_request = False
+    with db_session() as db:
+        item = db.execute("SELECT id FROM inventory_items WHERE id=? AND active=1", (item_id,)).fetchone()
+        if not item:
+            flash("That item is not available for requests. Refresh and choose another item.", "error")
+        else:
+            cursor = db.execute(
+                "INSERT INTO inventory_requests (item_id, requester_id, quantity, reason, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'Pending', ?, ?) RETURNING id",
+                (item_id, g.user["id"], quantity, reason, now_text(), now_text()),
+            )
+            request_id = cursor.fetchone()["id"]
+            insert_audit(db, "inventory_request_created", "inventory_request", request_id, {"item_id": item_id, "quantity": quantity}, actor_id=g.user["id"], actor_role=g.user["role"])
+            created_request = True
+            flash("Your item request has been submitted to the Admin/Executive team.", "success")
+    if created_request:
+        notify_roles({"admin", "executive"}, "New inventory request", f"{g.user['full_name']} requested {quantity} item(s).", url_for("inventory_page"))
+    return redirect(url_for("inventory_page"))
+
+
+@app.post("/inventory/requests/<int:request_id>/issue")
+@inventory_manager_required
+def inventory_issue_request(request_id: int):
+    try:
+        with db_session() as db:
+            request_row = db.execute(
+                "SELECT r.*, i.name AS item_name, i.available_quantity, i.active AS item_active, u.active AS requester_active "
+                "FROM inventory_requests r JOIN inventory_items i ON i.id=r.item_id "
+                "JOIN users u ON u.id=r.requester_id WHERE r.id=?",
+                (request_id,),
+            ).fetchone()
+            if not request_row:
+                abort(404)
+            if request_row["status"] != "Pending":
+                raise ValueError("This request has already been processed.")
+            if not request_row["item_active"]:
+                raise ValueError("This item is archived. Restore it to active inventory before issuing.")
+            if not request_row["requester_active"]:
+                raise ValueError("The requester's account is inactive. Reactivate the account before issuing an item.")
+            if int(request_row["available_quantity"]) < int(request_row["quantity"]):
+                raise ValueError("There is not enough available stock to fulfil this request.")
+            changed = db.execute(
+                "UPDATE inventory_requests SET status='Issued', reviewed_by=?, updated_at=? WHERE id=? AND status='Pending'",
+                (g.user["id"], now_text(), request_id),
+            )
+            if changed.rowcount != 1:
+                raise ValueError("This request was already processed by another administrator.")
+            stock_update = db.execute(
+                "UPDATE inventory_items SET available_quantity=available_quantity-?, updated_at=? "
+                "WHERE id=? AND active=1 AND available_quantity>=?",
+                (request_row["quantity"], now_text(), request_row["item_id"], request_row["quantity"]),
+            )
+            if stock_update.rowcount != 1:
+                raise ValueError("Stock changed while issuing. Refresh the page and try again.")
+            db.execute(
+                "INSERT INTO inventory_assignments (item_id, user_id, request_id, quantity, returned_quantity, assigned_by, assigned_at, notes) VALUES (?, ?, ?, ?, 0, ?, ?, '')",
+                (request_row["item_id"], request_row["requester_id"], request_id, request_row["quantity"], g.user["id"], now_text()),
+            )
+        notify_user(request_row["requester_id"], "Inventory request issued", f"Your request for {request_row['item_name']} has been issued.", url_for("inventory_page"))
+        write_audit("inventory_request_issued", "inventory_request", request_id, {}, actor_id=g.user["id"], actor_role=g.user["role"])
+        flash(f"{request_row['item_name']} issued to the requester.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("inventory_page"))
+
+
+@app.post("/inventory/requests/<int:request_id>/reject")
+@inventory_manager_required
+def inventory_reject_request(request_id: int):
+    note = request.form.get("admin_note", "").strip()[:500]
+    requester_id = None
+    with db_session() as db:
+        existing = db.execute("SELECT requester_id FROM inventory_requests WHERE id=? AND status='Pending'", (request_id,)).fetchone()
+        changed = db.execute(
+            "UPDATE inventory_requests SET status='Rejected', reviewed_by=?, admin_note=?, updated_at=? WHERE id=? AND status='Pending'",
+            (g.user["id"], note, now_text(), request_id),
+        )
+        if changed.rowcount != 1:
+            flash("This request was already processed or no longer exists.", "error")
+        else:
+            requester_id = existing["requester_id"] if existing else None
+            insert_audit(db, "inventory_request_rejected", "inventory_request", request_id, {}, actor_id=g.user["id"], actor_role=g.user["role"])
+            flash("Item request rejected.", "success")
+    if requester_id:
+        notify_user(requester_id, "Inventory request rejected", note or "Your inventory request was not approved.", url_for("inventory_page"))
+    return redirect(url_for("inventory_page"))
+
+
+@app.post("/inventory/assign")
+@inventory_manager_required
+def inventory_assign_item():
+    try:
+        item_id = int(request.form.get("item_id", ""))
+        user_id = int(request.form.get("user_id", ""))
+        quantity = int(request.form.get("quantity", "1"))
+    except (TypeError, ValueError):
+        flash("Choose an item, a user and a valid quantity.", "error")
+        return redirect(url_for("inventory_page"))
+    notes = request.form.get("notes", "").strip()[:500]
+    if quantity < 1 or quantity > 1000:
+        flash("Enter a quantity between 1 and 1000.", "error")
+        return redirect(url_for("inventory_page"))
+    try:
+        with db_session() as db:
+            item = db.execute("SELECT * FROM inventory_items WHERE id=? AND active=1", (item_id,)).fetchone()
+            user = db.execute("SELECT id FROM users WHERE id=? AND active=1", (user_id,)).fetchone()
+            if not item or not user:
+                raise ValueError("Choose an active inventory item and active user.")
+            if int(item["available_quantity"]) < quantity:
+                raise ValueError("There is not enough available stock for this assignment.")
+            changed = db.execute(
+                "UPDATE inventory_items SET available_quantity=available_quantity-?, updated_at=? WHERE id=? AND active=1 AND available_quantity>=?",
+                (quantity, now_text(), item_id, quantity),
+            )
+            if changed.rowcount != 1:
+                raise ValueError("Stock changed while assigning. Refresh and try again.")
+            cursor = db.execute(
+                "INSERT INTO inventory_assignments (item_id, user_id, quantity, returned_quantity, assigned_by, assigned_at, notes) VALUES (?, ?, ?, 0, ?, ?, ?) RETURNING id",
+                (item_id, user_id, quantity, g.user["id"], now_text(), notes),
+            )
+            assignment_id = cursor.fetchone()["id"]
+            insert_audit(db, "inventory_item_assigned", "inventory_assignment", assignment_id, {"item_id": item_id, "user_id": user_id, "quantity": quantity}, actor_id=g.user["id"], actor_role=g.user["role"])
+            assigned_user = db.execute("SELECT full_name FROM users WHERE id=?", (user_id,)).fetchone()
+            assigned_item = item["name"]
+        notify_user(user_id, "Inventory item assigned", f"{quantity} × {assigned_item} has been assigned to you.", url_for("inventory_page"))
+        flash("Inventory item assigned successfully.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("inventory_page"))
+
+
+@app.post("/inventory/assignments/<int:assignment_id>/return")
+@inventory_manager_required
+def inventory_return_assignment(assignment_id: int):
+    try:
+        quantity_to_return = int(request.form.get("return_quantity", ""))
+    except (TypeError, ValueError):
+        flash("Enter how many items are being returned.", "error")
+        return redirect(url_for("inventory_page"))
+    if quantity_to_return < 1:
+        flash("Return quantity must be at least one.", "error")
+        return redirect(url_for("inventory_page"))
+    try:
+        with db_session() as db:
+            assignment = db.execute("SELECT a.*, i.name AS item_name FROM inventory_assignments a JOIN inventory_items i ON i.id=a.item_id WHERE a.id=?", (assignment_id,)).fetchone()
+            if not assignment:
+                abort(404)
+            outstanding = int(assignment["quantity"]) - int(assignment["returned_quantity"])
+            if quantity_to_return > outstanding:
+                raise ValueError(f"Only {outstanding} item(s) are still outstanding on this assignment.")
+            new_returned = int(assignment["returned_quantity"]) + quantity_to_return
+            returned_at = now_text() if new_returned == int(assignment["quantity"]) else None
+            changed = db.execute(
+                "UPDATE inventory_assignments SET returned_quantity=?, returned_at=? WHERE id=? AND returned_quantity=?",
+                (new_returned, returned_at, assignment_id, assignment["returned_quantity"]),
+            )
+            if changed.rowcount != 1:
+                raise ValueError("This assignment changed while processing the return. Refresh and try again.")
+            db.execute(
+                "UPDATE inventory_items SET available_quantity=available_quantity+?, updated_at=? WHERE id=?",
+                (quantity_to_return, now_text(), assignment["item_id"]),
+            )
+            insert_audit(db, "inventory_item_returned", "inventory_assignment", assignment_id, {"item_id": assignment["item_id"], "quantity_returned": quantity_to_return}, actor_id=g.user["id"], actor_role=g.user["role"])
+            owner_id = assignment["user_id"]
+            item_name = assignment["item_name"]
+        notify_user(owner_id, "Inventory item returned", f"{quantity_to_return} × {item_name} was recorded as returned.", url_for("inventory_page"))
+        flash("Returned quantity recorded and stock updated.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("inventory_page"))
+
+
+@app.route("/admin/exports")
+@admin_required
+def exports_page():
+    return render_template("exports.html")
+
+
+def csv_response(filename: str, headers: list[str], rows: list[tuple]) -> Response:
+    stream = StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(headers)
+    writer.writerows(rows)
+    output = "\ufeff" + stream.getvalue()
+    return Response(output, mimetype="text/csv; charset=utf-8", headers={"Content-Disposition": f"attachment; filename={filename}"})
+
+
+@app.get("/admin/exports/attendance.csv")
+@admin_required
+def export_attendance():
+    with db_session() as db:
+        rows = db.execute("SELECT u.full_name, u.username, u.role, a.work_date, a.check_in, a.check_out, a.location_verified, a.distance_m, a.accuracy_m, a.verification_method FROM attendance a JOIN users u ON u.id=a.user_id ORDER BY a.work_date DESC, u.full_name").fetchall()
+    data = [(r["full_name"], r["role"].title(), r["username"], r["work_date"], r["check_in"], r["check_out"] or "", round(duration_hours(r["check_in"], r["check_out"]), 2), "Yes" if r["location_verified"] else "No / legacy", r["distance_m"] if r["distance_m"] is not None else "", r["accuracy_m"] if r["accuracy_m"] is not None else "", r["verification_method"] or "Legacy record") for r in rows]
+    return csv_response("officeflow-attendance.csv", ["Staff member", "Role", "Username", "Date", "Check in", "Check out", "Hours", "Office location verified", "Distance from office (m)", "GPS accuracy (m)", "Verification method"], data)
+
+
+@app.get("/admin/exports/reports.csv")
+@admin_required
+def export_reports():
+    with db_session() as db:
+        rows = db.execute("SELECT r.work_date, u.full_name, u.role, r.work_done, r.blockers, r.next_plan, r.review_status, r.supervisor_comment, r.submitted_at FROM reports r JOIN users u ON u.id=r.user_id ORDER BY r.work_date DESC").fetchall()
+    data = [(r["work_date"], r["full_name"], r["role"].title(), r["work_done"], r["blockers"], r["next_plan"], r["review_status"], r["supervisor_comment"], r["submitted_at"]) for r in rows]
+    return csv_response("officeflow-work-reports.csv", ["Date", "Staff member", "Role", "Work completed", "Blockers", "Next plan", "Review status", "Supervisor comment", "Submitted at"], data)
+
+
+@app.get("/admin/exports/tasks.csv")
+@admin_required
+def export_tasks():
+    with db_session() as db:
+        rows = db.execute("SELECT t.title, t.description, u.full_name, t.due_date, t.priority, t.status, t.created_at, t.updated_at, t.meeting_id, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id ORDER BY t.created_at DESC").fetchall()
+    data = [(r["title"], r["description"], r["full_name"], r["due_date"], r["priority"], r["status"], r["meeting_id"] or "", r["startup_name"] or "", r["created_at"], r["updated_at"]) for r in rows]
+    return csv_response("officeflow-tasks.csv", ["Task", "Description", "Assigned to", "Due date", "Priority", "Status", "Meeting ID", "Startup", "Created", "Last updated"], data)
+
+
+@app.get("/admin/exports/meetings.csv")
+@admin_required
+def export_meetings():
+    meeting_type = request.args.get("type", "all").lower()
+    if meeting_type not in {"all", "internal", "startup"}:
+        meeting_type = "all"
+    where = ""
+    params = ()
+    if meeting_type == "internal":
+        where = " WHERE is_startup=FALSE"
+    elif meeting_type == "startup":
+        where = " WHERE is_startup=TRUE"
+    with db_session() as db:
+        rows = db.execute(
+            "SELECT * FROM meetings" + where + " ORDER BY meeting_date DESC, start_time DESC", params,
+        ).fetchall()
+        attendee_labels = {}
+        for row in rows:
+            people = meeting_people(db, row["id"])
+            labels = [person["full_name"] or person["email"] for person in people]
+            legacy = row["attendees"] or ""
+            if legacy:
+                labels.append(f"Legacy: {legacy}")
+            attendee_labels[row["id"]] = ", ".join(labels) if labels else legacy
+    has_startup = meeting_type == "startup" or any(bool(row["is_startup"]) for row in rows)
+    headers = ["Type", "Meeting", "Date", "Start", "End", "Duration", "Location", "Attendees", "Agenda", "Minutes", "Status"]
+    data = []
+    for row in rows:
+        data_row = ["STARTUP" if row["is_startup"] else "INTERNAL", row["title"], row["meeting_date"], row["start_time"],
+                    row["end_time"], meeting_duration_label(row), row["location"], attendee_labels[row["id"]], row["agenda"], row["notes"], row["status"]]
+        if has_startup:
+            data_row.extend([row["investor"] if row["is_startup"] else "", row["pitch_deck_link"] if row["is_startup"] else "",
+                             "Yes" if row["is_startup"] and row["nda_required"] else "No" if row["is_startup"] else ""])
+        data.append(tuple(data_row))
+    if has_startup:
+        headers.extend(["Investor", "Pitch deck link", "NDA required"])
+    filename = f"officeflow-meetings-{meeting_type}.csv"
+    return csv_response(filename, headers, data)
+
+
+@app.get("/admin/exports/startups.csv")
+@admin_required
+def export_startups():
+    with db_session() as db:
+        rows = db.execute(
+            "SELECT s.*, (SELECT COUNT(*) FROM startup_milestones sm WHERE sm.startup_id=s.id) AS milestones, "
+            "(SELECT COUNT(*) FROM startup_milestones sm WHERE sm.startup_id=s.id AND sm.status='Completed') AS completed, "
+            "(SELECT COUNT(*) FROM meetings m WHERE m.startup_id=s.id) AS meetings, mentor.full_name AS mentor_name "
+            "FROM startups s LEFT JOIN users mentor ON mentor.id=s.mentor_id ORDER BY s.name"
+        ).fetchall()
+    data = [(r["name"], r["sector"], r["stage"], r["founder_name"], r["founder_email"], r["mentor_name"] or "", r["status"], r["milestones"], r["completed"], r["meetings"], r["summary"], r["created_at"]) for r in rows]
+    return csv_response("officeflow-startups.csv", ["Startup", "Sector", "Stage", "Founder", "Founder email", "Assigned mentor", "Status", "Milestones", "Completed milestones", "Meetings", "Summary", "Created"], data)
+
+
+BACKUP_TABLES = ["users", "inventory_items", "startups", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
+
+
+def row_dict(row) -> dict:
+    return dict(row)
+
+
+def backup_bytes() -> bytes:
+    data = {"format": "officeflow-backup-v1", "created_at": now_text(), "tables": {}}
+    with db_session() as db:
+        for table in BACKUP_TABLES:
+            data["tables"][table] = [row_dict(row) for row in db.execute(f"SELECT * FROM {table}").fetchall()]
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("backup.json", json.dumps(data, ensure_ascii=False, indent=2))
+        for report in data["tables"]["reports"]:
+            if not report.get("stored_name"):
+                continue
+            content = storage_download(report["stored_name"])
+            ext = Path(report.get("upload_name") or "attachment.bin").suffix or ".bin"
+            archive.writestr(f"files/report-{report['id']}{ext}", content)
+        for attachment in data["tables"]["meeting_attachments"]:
+            if not attachment.get("stored_name"):
+                continue
+            content = storage_download(attachment["stored_name"])
+            ext = Path(attachment.get("upload_name") or "attachment.bin").suffix or ".bin"
+            archive.writestr(f"files/meeting-{attachment['id']}{ext}", content)
+        for user in data["tables"]["users"]:
+            if not user.get("profile_photo"):
+                continue
+            content = storage_download(user["profile_photo"])
+            ext = Path(user["profile_photo"]).suffix or ".img"
+            archive.writestr(f"files/profile-{user['id']}{ext}", content)
+        for document in data["tables"]["shared_documents"]:
+            if not document.get("stored_name"):
+                continue
+            content = storage_download(document["stored_name"])
+            ext = Path(document.get("upload_name") or "attachment.bin").suffix or ".bin"
+            archive.writestr(f"files/document-{document['id']}{ext}", content)
+    return buffer.getvalue()
+
+
+@app.get("/admin/backup")
+@admin_required
+def backup_page():
+    with db_session() as db:
+        recent_backups = db.execute("SELECT * FROM backup_runs ORDER BY created_at DESC LIMIT 12").fetchall()
+    return render_template("backup.html", recent_backups=recent_backups)
+
+
+@app.get("/admin/backup/stored/<int:backup_id>")
+@admin_required
+def backup_stored_download(backup_id: int):
+    """Download an automatic or pre-restore snapshot stored by OfficeFlow."""
+    with db_session() as db:
+        row = db.execute(
+            "SELECT file_name, backup_type, status FROM backup_runs WHERE id=?", (backup_id,)
+        ).fetchone()
+    if not row or row["status"] != "Completed":
+        abort(404)
+    filename = Path(row["file_name"] or "").name
+    if not filename.startswith(("officeflow-daily-", "officeflow-pre-restore-")) or not filename.endswith(".zip"):
+        abort(404)
+    try:
+        if DATABASE_URL:
+            content = storage_download(f"backups/{filename}")
+        else:
+            stored_path = INSTANCE_DIR / "backups" / filename
+            if not stored_path.is_file():
+                abort(404)
+            content = stored_path.read_bytes()
+    except FileNotFoundError:
+        abort(404)
+    except Exception:
+        app.logger.exception("Stored backup download failed for %s", filename)
+        abort(404)
+    write_audit("stored_backup_downloaded", "backup", filename, {"backup_type": row["backup_type"]}, actor_id=g.user["id"], actor_role=g.user["role"])
+    response = send_file(BytesIO(content), as_attachment=True, download_name=filename, mimetype="application/zip")
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.get("/admin/backup/download")
+@admin_required
+def backup_download():
+    try:
+        content = backup_bytes()
+    except Exception as exc:
+        flash(f"Backup could not be completed: {exc}", "error")
+        return redirect(url_for("backup_page"))
+    filename = f"officeflow-backup-{now_dt().strftime('%Y%m%d-%H%M%S')}.zip"
+    with db_session() as db:
+        db.execute("INSERT INTO backup_runs (backup_date, backup_type, status, file_name, size_bytes, message, created_at) VALUES (?, ?, 'Completed', ?, ?, 'Downloaded by Admin', ?)",
+                   (today_text(), f"manual-{now_dt().strftime('%H%M%S')}", filename, len(content), now_text()))
+    write_audit("manual_backup_downloaded", "backup", filename, {"size_bytes": len(content)}, actor_id=g.user["id"], actor_role=g.user["role"])
+    return send_file(BytesIO(content), as_attachment=True, download_name=filename, mimetype="application/zip")
+
+
+@app.post("/admin/backup/restore")
+@admin_required
+def backup_restore():
+    if request.form.get("confirm_restore") != "yes":
+        flash("Please confirm that you want to replace the current records.", "error")
+        return redirect(url_for("backup_page"))
+    uploaded = request.files.get("backup_file")
+    if not uploaded or not uploaded.filename:
+        flash("Choose an OfficeFlow backup ZIP first.", "error")
+        return redirect(url_for("backup_page"))
+    raw = uploaded.read()
+    if len(raw) > MAX_BACKUP_BYTES:
+        flash("Backup file is too large. Maximum size is 100 MB.", "error")
+        return redirect(url_for("backup_page"))
+    try:
+        with zipfile.ZipFile(BytesIO(raw), "r") as archive:
+            if sum(info.file_size for info in archive.infolist()) > MAX_BACKUP_BYTES:
+                raise ValueError("The uncompressed backup exceeds the 100 MB limit.")
+            names = set(archive.namelist())
+            if "backup.json" not in names:
+                raise ValueError("This ZIP does not contain an OfficeFlow backup.")
+            backup = json.loads(archive.read("backup.json").decode("utf-8"))
+            if backup.get("format") != "officeflow-backup-v1":
+                raise ValueError("This backup format is not supported by this version.")
+            tables = backup.get("tables", {})
+            required_tables = ["users", "meetings", "attendance", "reports", "tasks"]
+            if any(table not in tables or not isinstance(tables[table], list) for table in required_tables):
+                raise ValueError("The backup is missing required data tables.")
+            for table in BACKUP_TABLES:
+                tables.setdefault(table, [])
+            for row in tables.get("notification_email_outbox", []):
+                row.setdefault("link", "")
+
+            # Snapshot the current portal before replacing it with the uploaded backup.
+            # If snapshot creation/storage fails, the restore is stopped before any records are deleted.
+            pre_restore_content = backup_bytes()
+            pre_restore_stamp = now_dt().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+            pre_restore_name = f"officeflow-pre-restore-{pre_restore_stamp}.zip"
+            if DATABASE_URL:
+                if not supabase_configured():
+                    raise RuntimeError("Supabase Storage is not configured for the pre-restore safety snapshot.")
+                storage_upload(f"backups/{pre_restore_name}", pre_restore_content, "application/zip")
+            else:
+                pre_restore_dir = INSTANCE_DIR / "backups"
+                pre_restore_dir.mkdir(parents=True, exist_ok=True)
+                (pre_restore_dir / pre_restore_name).write_bytes(pre_restore_content)
+            with db_session() as safety_db:
+                safety_db.execute(
+                    "INSERT INTO backup_runs (backup_date, backup_type, status, file_name, size_bytes, message, created_at) "
+                    "VALUES (?, ?, 'Completed', ?, ?, 'Automatic safety snapshot before restore', ?)",
+                    (today_text(), f"pre-restore-{pre_restore_stamp[-6:]}", pre_restore_name, len(pre_restore_content), now_text()),
+                )
+                insert_audit(safety_db, "pre_restore_backup_created", "backup", pre_restore_name,
+                             {"size_bytes": len(pre_restore_content)}, actor_id=g.user["id"], actor_role=g.user["role"])
+
+            for row in tables["meetings"]:
+                row.setdefault("is_startup", False)
+                row["is_startup"] = bool(row["is_startup"])
+                row.setdefault("investor", "")
+                row.setdefault("pitch_deck_link", "")
+                row.setdefault("nda_required", False)
+                row["nda_required"] = bool(row["nda_required"])
+            for row in tables["meetings"]:
+                row.setdefault("startup_id", None)
+            for row in tables["tasks"]:
+                row.setdefault("meeting_id", None)
+                row.setdefault("startup_id", None)
+            for row in tables["users"]:
+                row.setdefault("startup_id", None)
+                row.setdefault("email", "")
+                row.setdefault("phone", "")
+                row.setdefault("address", "")
+                row.setdefault("designation", "")
+                row.setdefault("joining_date", (row.get("created_at") or "")[:10])
+                row.setdefault("profile_photo", "")
+                row.setdefault("totp_secret", "")
+                row.setdefault("totp_enabled", 0)
+                row.setdefault("session_version", 1)
+            for row in tables["attendance"]:
+                row.setdefault("location_verified", 0)
+                row.setdefault("distance_m", None)
+                row.setdefault("accuracy_m", None)
+                row.setdefault("verification_method", "Legacy record")
+            file_contents = {}
+            for name in names:
+                if name.startswith("files/") and not name.endswith("/"):
+                    file_contents[name] = archive.read(name)
+    except (zipfile.BadZipFile, json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError) as exc:
+        flash(f"Could not read backup: {exc}", "error")
+        return redirect(url_for("backup_page"))
+
+    # Restore attachments first. A failed database restore may leave harmless orphaned files in storage.
+    try:
+        reports = tables["reports"]
+        for report in reports:
+            if not report.get("stored_name"):
+                continue
+            ext = Path(report.get("upload_name") or "attachment.bin").suffix or ".bin"
+            archive_path = f"files/report-{report['id']}{ext}"
+            content = file_contents.get(archive_path)
+            if content is None:
+                report["stored_name"] = ""
+                continue
+            if DATABASE_URL:
+                key = f"reports/restore-{uuid.uuid4().hex}{ext}"
+                storage_upload(key, content, "application/octet-stream")
+                report["stored_name"] = key
+            else:
+                local_name = f"restore-{uuid.uuid4().hex}{ext}"
+                (UPLOAD_DIR / local_name).write_bytes(content)
+                report["stored_name"] = local_name
+        for attachment in tables["meeting_attachments"]:
+            if not attachment.get("stored_name"):
+                continue
+            ext = Path(attachment.get("upload_name") or "attachment.bin").suffix or ".bin"
+            archive_path = f"files/meeting-{attachment['id']}{ext}"
+            content = file_contents.get(archive_path)
+            if content is None:
+                attachment["stored_name"] = ""
+                continue
+            if DATABASE_URL:
+                key = f"meetings/restore-{uuid.uuid4().hex}{ext}"
+                storage_upload(key, content, "application/octet-stream")
+                attachment["stored_name"] = key
+            else:
+                local_name = f"restore-meeting-{uuid.uuid4().hex}{ext}"
+                (UPLOAD_DIR / local_name).write_bytes(content)
+                attachment["stored_name"] = local_name
+
+        for document in tables["shared_documents"]:
+            if not document.get("stored_name"):
+                continue
+            ext = Path(document.get("upload_name") or "attachment.bin").suffix or ".bin"
+            archive_path = f"files/document-{document['id']}{ext}"
+            content = file_contents.get(archive_path)
+            if content is None:
+                document["stored_name"] = ""
+                continue
+            filename = f"document-restore-{uuid.uuid4().hex}{ext}"
+            if DATABASE_URL:
+                key = f"documents/{filename}"
+                storage_upload(key, content, "application/octet-stream")
+                document["stored_name"] = key
+            else:
+                (UPLOAD_DIR / filename).write_bytes(content)
+                document["stored_name"] = filename
+
+        for user in tables["users"]:
+            if not user.get("profile_photo"):
+                continue
+            ext = Path(user["profile_photo"]).suffix or ".img"
+            archive_path = f"files/profile-{user['id']}{ext}"
+            content = file_contents.get(archive_path)
+            if content is None:
+                user["profile_photo"] = ""
+                continue
+            filename = f"profile-restore-{user['id']}-{uuid.uuid4().hex}{ext}"
+            if DATABASE_URL:
+                key = f"profiles/{filename}"
+                content_type = PROFILE_PHOTO_TYPES.get(ext.lower(), ("application/octet-stream", None))[0]
+                storage_upload(key, content, content_type)
+                user["profile_photo"] = key
+            else:
+                (UPLOAD_DIR / filename).write_bytes(content)
+                user["profile_photo"] = filename
+
+        with db_session() as db:
+            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
+                db.execute(f"DELETE FROM {table}")
+            field_order = {
+                "users": ["id", "username", "full_name", "password_hash", "role", "active", "created_at", "startup_id", "email", "phone", "address", "designation", "joining_date", "profile_photo", "totp_secret", "totp_enabled", "session_version"],
+                "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "active", "created_at", "updated_at"],
+                "inventory_requests": ["id", "item_id", "requester_id", "quantity", "reason", "status", "reviewed_by", "admin_note", "created_at", "updated_at"],
+                "inventory_assignments": ["id", "item_id", "user_id", "request_id", "quantity", "returned_quantity", "assigned_by", "assigned_at", "returned_at", "notes"],
+                "startups": ["id", "name", "sector", "stage", "founder_name", "founder_email", "status", "summary", "created_by", "created_at", "mentor_id"],
+                "meetings": ["id", "title", "meeting_date", "start_time", "end_time", "location", "attendees", "agenda", "notes", "status", "created_by", "created_at", "is_startup", "investor", "pitch_deck_link", "nda_required", "startup_id"],
+                "attendance": ["id", "user_id", "work_date", "check_in", "check_out", "location_verified", "distance_m", "accuracy_m", "verification_method"],
+                "office_settings": ["id", "office_name", "latitude", "longitude", "radius_m", "max_accuracy_m", "updated_at"],
+                "reports": ["id", "user_id", "work_date", "work_done", "blockers", "next_plan", "upload_name", "stored_name", "submitted_at", "review_status", "supervisor_comment"],
+                "tasks": ["id", "title", "description", "assignee_id", "due_date", "priority", "status", "created_by", "created_at", "updated_at", "meeting_id", "startup_id"],
+                "meeting_attendees": ["id", "meeting_id", "user_id", "email", "role"],
+                "meeting_attendance": ["id", "meeting_id", "user_id", "check_in", "check_out"],
+                "meeting_attachments": ["id", "meeting_id", "upload_name", "stored_name", "created_at"],
+                "startup_milestones": ["id", "startup_id", "title", "description", "due_date", "status", "evidence_url", "created_at", "updated_at"],
+                "startup_requirements": ["id", "startup_id", "submitted_by", "category", "title", "description", "priority", "status", "admin_response", "created_at", "updated_at"],
+                "startup_meeting_requests": ["id", "startup_id", "requested_by", "topic", "preferred_date", "preferred_time", "message", "status", "admin_response", "scheduled_meeting_id", "created_at", "updated_at"],
+                "audit_logs": ["id", "actor_user_id", "actor_role", "action", "entity_type", "entity_id", "details", "ip_address", "created_at"],
+                "user_notifications": ["id", "user_id", "title", "message", "link", "is_read", "created_at"],
+                "notification_email_outbox": ["id", "notification_id", "user_id", "link", "to_address", "subject", "body", "status", "attempts", "next_attempt_at", "last_error", "created_at", "updated_at", "sent_at"],
+                "support_tickets": ["id", "title", "description", "category", "priority", "status", "created_by", "assigned_to", "created_at", "updated_at"],
+                "support_ticket_comments": ["id", "ticket_id", "user_id", "comment", "created_at"],
+                "support_ticket_events": ["id", "ticket_id", "actor_user_id", "event_type", "old_status", "new_status", "old_assigned_to", "new_assigned_to", "note", "created_at"],
+                "knowledge_articles": ["id", "title", "slug", "category", "body", "updated_at", "created_by"],
+                "shared_documents": ["id", "title", "upload_name", "stored_name", "access_scope", "uploaded_by", "created_at"],
+                "analytics_events": ["id", "user_id", "role", "event_type", "route_name", "search_term", "result_count", "created_at"],
+            }
+            for table in BACKUP_TABLES:
+                fields = field_order[table]
+                placeholders = ",".join(["?"] * len(fields))
+                sql = f"INSERT INTO {table} ({','.join(fields)}) VALUES ({placeholders})"
+                for row in tables[table]:
+                    values = [row.get(field) for field in fields]
+                    if table == "users" and row.get("startup_id"):
+                        values[fields.index("startup_id")] = None
+                    db.execute(sql, tuple(values))
+            for founder in tables["users"]:
+                if founder.get("startup_id"):
+                    db.execute("UPDATE users SET startup_id=? WHERE id=?", (founder["startup_id"], founder["id"]))
+            db.execute("""
+                INSERT INTO support_ticket_events
+                    (ticket_id, actor_user_id, event_type, old_status, new_status, old_assigned_to, new_assigned_to, note, created_at)
+                SELECT t.id, t.created_by, 'created', '', t.status, NULL, t.assigned_to, 'Request submitted (restored backup)', t.created_at
+                FROM support_tickets t
+                WHERE NOT EXISTS (SELECT 1 FROM support_ticket_events e WHERE e.ticket_id=t.id)
+            """)
+            if not tables["office_settings"]:
+                db.execute("INSERT INTO office_settings (id, office_name, updated_at) VALUES (1, 'Main Office', ?) ON CONFLICT (id) DO NOTHING", (now_text(),))
+            # Revoke existing browser sessions after a full restore.
+            db.execute("UPDATE users SET session_version=session_version+1")
+            insert_audit(db, "backup_restored", "backup", "uploaded",
+                         {"tables_restored": len(BACKUP_TABLES)}, actor_id=g.user["id"], actor_role=g.user["role"])
+            if DATABASE_URL:
+                for table in BACKUP_TABLES:
+                    # office_settings uses a fixed id=1, not a serial/identity sequence.
+                    if table == "office_settings":
+                        continue
+                    db.execute(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM {table}")
+        flash("Backup restored. Existing portal records have been replaced by the backup.", "success")
+    except Exception as exc:
+        flash(f"Restore failed: {exc}", "error")
+    return redirect(url_for("backup_page"))
+
+
+def prune_daily_backups(keep: int = 30) -> int:
+    """Retain the newest completed daily backups in both the database and file storage.
+
+    Manual downloads are not managed here. A failed storage deletion leaves its
+    backup_runs row intact so an administrator can investigate and retry later.
+    """
+    keep = max(7, min(int(keep), 365))
+    with db_session() as db:
+        completed = db.execute(
+            "SELECT id, file_name FROM backup_runs WHERE backup_type='daily' AND status='Completed' "
+            "ORDER BY backup_date DESC, created_at DESC, id DESC"
+        ).fetchall()
+    removed = 0
+    for backup in completed[keep:]:
+        filename = Path(backup["file_name"] or "").name
+        if not filename or not filename.startswith("officeflow-daily-") or not filename.endswith(".zip"):
+            app.logger.warning("Skipped pruning backup row %s with an unexpected filename.", backup["id"])
+            continue
+        try:
+            if DATABASE_URL:
+                storage_delete(f"backups/{filename}")
+            else:
+                (INSTANCE_DIR / "backups" / filename).unlink(missing_ok=True)
+            with db_session() as db:
+                db.execute("DELETE FROM backup_runs WHERE id=? AND backup_type='daily' AND status='Completed'", (backup["id"],))
+            removed += 1
+        except Exception:
+            app.logger.exception("Could not prune old daily backup %s", filename)
+    return removed
+
+
+def run_daily_backup_if_needed() -> None:
+    """Create one automatic backup on the first authenticated Admin request each day.
+
+    This is activity-triggered, not a guaranteed background scheduler; a sleeping
+    Render Free instance cannot run jobs while asleep. For guaranteed daily runs,
+    schedule run_scheduled_backup.py using an external scheduler or Render Cron.
+    """
+    if not getattr(g, "user", None) or g.user["role"] != "admin":
+        return
+    today = today_text()
+    try:
+        with db_session() as db:
+            row = db.execute("SELECT status, created_at FROM backup_runs WHERE backup_date=? AND backup_type='daily'", (today,)).fetchone()
+            if row and row["status"] == "Completed":
+                return
+            if row and row["status"] == "Started":
+                try:
+                    started_at = datetime.strptime(row["created_at"], "%Y-%m-%d %H:%M:%S")
+                    if (now_dt() - started_at).total_seconds() < 3600:
+                        return
+                except ValueError:
+                    return
+            db.execute("INSERT INTO backup_runs (backup_date, backup_type, status, file_name, size_bytes, message, created_at) VALUES (?, 'daily', 'Started', '', 0, '', ?) ON CONFLICT (backup_date, backup_type) DO UPDATE SET status='Started', message='', created_at=excluded.created_at",
+                       (today, now_text()))
+        content = backup_bytes()
+        filename = f"officeflow-daily-{today}.zip"
+        if DATABASE_URL:
+            if not supabase_configured():
+                raise RuntimeError("Supabase Storage is not configured for automatic backups.")
+            storage_upload(f"backups/{filename}", content, "application/zip")
+        else:
+            backup_dir = INSTANCE_DIR / "backups"
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            (backup_dir / filename).write_bytes(content)
+        with db_session() as db:
+            db.execute("UPDATE backup_runs SET status='Completed', file_name=?, size_bytes=?, message='Created automatically on first Admin activity today' WHERE backup_date=? AND backup_type='daily'",
+                       (filename, len(content), today))
+        prune_daily_backups(keep=30)
+        write_audit("daily_backup_completed", "backup", filename, {"size_bytes": len(content)}, actor_id=g.user["id"], actor_role=g.user["role"])
+    except Exception as exc:
+        app.logger.exception("Automatic daily backup failed")
+        with db_session() as db:
+            db.execute("UPDATE backup_runs SET status='Failed', message=? WHERE backup_date=? AND backup_type='daily'",
+                       (str(exc)[:500], today))
+
+
+def cleanup_expired_operational_data() -> None:
+    """Apply configurable retention to telemetry/security tokens, not business records."""
+    analytics_days = max(30, int(os.environ.get("ANALYTICS_RETENTION_DAYS", "180")))
+    audit_days = max(90, int(os.environ.get("AUDIT_RETENTION_DAYS", "365")))
+    analytics_cutoff = (now_dt() - timedelta(days=analytics_days)).strftime("%Y-%m-%d %H:%M:%S")
+    audit_cutoff = (now_dt() - timedelta(days=audit_days)).strftime("%Y-%m-%d %H:%M:%S")
+    with db_session() as db:
+        db.execute("DELETE FROM analytics_events WHERE created_at<?", (analytics_cutoff,))
+        db.execute("DELETE FROM audit_logs WHERE created_at<?", (audit_cutoff,))
+        db.execute("DELETE FROM login_limits WHERE window_started<?", (time.time() - 172800,))
+        db.execute("DELETE FROM password_reset_tokens WHERE expires_at<? OR used_at IS NOT NULL", (time.time() - 2592000,))
+
+
+@app.before_request
+def daily_backup_and_retention():
+    # Keep housekeeping out of static and anonymous traffic.
+    if request.endpoint == "static" or not getattr(g, "user", None):
+        return
+    if g.user["role"] == "admin":
+        run_daily_backup_if_needed()
+        # Retention is performed only with the daily backup check, avoiding a write on every page view.
+        with db_session() as db:
+            cleanup_key = f"retention-cleanup:{today_text()}"
+            done = db.execute("SELECT bucket_key FROM login_limits WHERE bucket_key=?", (cleanup_key,)).fetchone()
+        if not done:
+            cleanup_expired_operational_data()
+            with db_session() as db:
+                db.execute("INSERT INTO login_limits (bucket_key, window_started, attempts, blocked_until) VALUES (?, ?, 1, 0) ON CONFLICT (bucket_key) DO NOTHING",
+                           (cleanup_key, time.time()))
+
+
+@app.errorhandler(400)
+def bad_request(error):
+    return render_template("error.html", code=400, message=getattr(error, "description", "The request could not be processed.")), 400
+
+
+@app.errorhandler(403)
+def forbidden(_error):
+    return render_template("error.html", code=403, message="You do not have permission to view this page."), 403
+
+
+@app.errorhandler(404)
+def not_found(_error):
+    return render_template("error.html", code=404, message="The page or record you requested could not be found."), 404
+
+
+@app.errorhandler(413)
+def file_too_large(_error):
+    flash("The file is too large. Work attachments are limited to 10 MB; backup ZIP files are limited to 100 MB.", "error")
+    return redirect(request.referrer or url_for("index"))
+
+
+@app.get("/health")
+def health():
+    try:
+        with db_session() as db:
+            db.execute("SELECT 1").fetchone()
+        return {"status": "ok", "database": "supabase-postgres" if DATABASE_URL else "local-sqlite", "storage": "supabase" if supabase_configured() else "local"}
+    except Exception:
+        return {"status": "error"}, 503
+
+
+if __name__ == "__main__":
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(host=host, port=port, debug=False)

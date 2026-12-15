@@ -1,0 +1,92 @@
+{% extends 'base.html' %}
+{% block title %}Inventory · OfficeFlow{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">OFFICE RESOURCES</div>
+    <h1>{% if manager_view %}Inventory Management{% else %}Request an Item{% endif %}</h1>
+    <p class="muted">{% if manager_view %}Manage the office item list, issue approved items and record returns.{% else %}Request the office items you need and track your requests and issued items.{% endif %}</p>
+  </div>
+</div>
+
+{% if manager_view %}
+<div class="stat-grid inventory-stat-grid">
+  <div class="stat-card"><span class="stat-label">Active item types</span><strong>{{ stats.item_types }}</strong><span class="stat-foot">Items in the inventory list</span></div>
+  <div class="stat-card"><span class="stat-label">Total quantity</span><strong>{{ stats.total_quantity }}</strong><span class="stat-foot">Units recorded</span></div>
+  <div class="stat-card"><span class="stat-label">Available</span><strong>{{ stats.available_quantity }}</strong><span class="stat-foot">Ready to issue</span></div>
+  <div class="stat-card"><span class="stat-label">Pending requests</span><strong>{{ stats.pending_requests }}</strong><span class="stat-foot">Awaiting Admin / Executive action</span></div>
+</div>
+
+<div class="inventory-manager-grid">
+  <section class="panel inventory-form-panel">
+    <div class="panel-heading"><div><div class="eyebrow">STOCK LIST</div><h2>Add an item</h2><p class="muted">Create a simple item record and set the quantity available.</p></div></div>
+    <form class="form-stack" method="post" action="{{ url_for('inventory_save_item') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Item name<input name="name" maxlength="100" placeholder="e.g. Wireless mouse" required></label>
+      <label>Category<input name="category" maxlength="60" placeholder="e.g. IT equipment"></label>
+      <label>Total quantity<input name="total_quantity" type="number" min="1" max="100000" value="1" required></label>
+      <button class="btn btn-primary" type="submit">＋ Add to inventory</button>
+    </form>
+  </section>
+
+  <section class="panel inventory-form-panel">
+    <div class="panel-heading"><div><div class="eyebrow">ISSUE DIRECTLY</div><h2>Assign an item</h2><p class="muted">Only Admins and Executives can issue items to a user.</p></div></div>
+    <form class="form-stack" method="post" action="{{ url_for('inventory_assign_item') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Item<select name="item_id" required><option value="">Choose an item</option>{% for item in items %}<option value="{{ item.id }}" {% if item.available_quantity < 1 %}disabled{% endif %}>{{ item.name }} · {{ item.available_quantity }} available</option>{% endfor %}</select></label>
+      <label>Assign to<select name="user_id" required><option value="">Choose a user</option>{% for person in assignable_users %}<option value="{{ person.id }}">{{ person.full_name }} ({{ person.role|title }})</option>{% endfor %}</select></label>
+      <label>Quantity<input name="quantity" type="number" min="1" max="1000" value="1" required></label>
+      <label>Note (optional)<input name="notes" maxlength="500" placeholder="e.g. Desk setup"></label>
+      <button class="btn btn-success" type="submit">＋ Assign item</button>
+    </form>
+  </section>
+</div>
+
+<section class="panel table-panel inventory-section">
+  <div class="panel-heading inventory-section-heading"><div><div class="eyebrow">MASTER LIST</div><h2>All inventory items</h2><p class="muted">Only Admins and Executives can add, edit or archive items.</p></div></div>
+  {% if items %}<div class="table-wrap"><table class="inventory-table"><thead><tr><th>Item</th><th>Category</th><th>Total</th><th>Available</th><th>Assigned</th><th>Actions</th></tr></thead><tbody>
+    {% for item in items %}<tr>
+      <td><b>{{ item.name }}</b><small>Item #{{ item.id }}</small></td><td>{{ item.category or '—' }}</td><td>{{ item.total_quantity }}</td><td><span class="inventory-available">{{ item.available_quantity }}</span></td><td>{{ item.assigned_quantity }}</td>
+      <td><details class="inventory-edit"><summary class="btn btn-outline btn-small">Edit</summary><form method="post" action="{{ url_for('inventory_save_item') }}" class="inventory-row-edit"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="item_id" value="{{ item.id }}"><label>Name<input name="name" value="{{ item.name }}" maxlength="100" required></label><label>Category<input name="category" value="{{ item.category }}" maxlength="60"></label><label>Total quantity<input name="total_quantity" type="number" min="1" max="100000" value="{{ item.total_quantity }}" required></label><button class="btn btn-primary btn-small" type="submit">Save changes</button></form><form method="post" action="{{ url_for('inventory_archive_item', item_id=item.id) }}" onsubmit="return confirm('Remove this item from the active inventory list? Existing assignments will remain for returns.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-quiet btn-small" type="submit">Archive item</button></form></details></td>
+    </tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state">No items have been added yet. Add the first office item above.</div>{% endif %}
+</section>
+
+<section class="panel table-panel inventory-section">
+  <div class="panel-heading"><div><div class="eyebrow">ITEM REQUESTS</div><h2>Requests from users</h2><p class="muted">Issue an item to fulfil a request, or reject it with an optional note.</p></div></div>
+  {% if requests %}<div class="table-wrap"><table><thead><tr><th>Requested by</th><th>Item</th><th>Quantity</th><th>Reason</th><th>Status</th><th>Action</th></tr></thead><tbody>
+    {% for req in requests %}<tr><td><b>{{ req.requester_name }}</b><small>{{ req.requester_role|title }}</small></td><td>{{ req.item_name }}<small>{{ req.item_category or '—' }}</small></td><td>{{ req.quantity }}</td><td>{{ req.reason or '—' }}</td><td><span class="status status-{{ req.status|lower }}">{{ req.status }}</span>{% if req.admin_note %}<small>{{ req.admin_note }}</small>{% endif %}</td><td>{% if req.status == 'Pending' %}<div class="inventory-action-stack"><form method="post" action="{{ url_for('inventory_issue_request', request_id=req.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-success btn-small" type="submit" {% if req.available_quantity < req.quantity %}disabled title="Not enough stock"{% endif %}>Issue</button></form><form method="post" action="{{ url_for('inventory_reject_request', request_id=req.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="admin_note" value="Request not approved"><button class="btn btn-quiet btn-small" type="submit">Reject</button></form></div>{% else %}—{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state">No item requests yet.</div>{% endif %}
+</section>
+
+<section class="panel table-panel inventory-section">
+  <div class="panel-heading"><div><div class="eyebrow">CURRENT LOANS</div><h2>Items currently assigned</h2><p class="muted">Record returns here to put the quantity back into available stock.</p></div></div>
+  {% if assignments %}<div class="table-wrap"><table><thead><tr><th>Assigned to</th><th>Item</th><th>Issued</th><th>Still out</th><th>Issued on</th><th>Return</th></tr></thead><tbody>
+    {% for assignment in assignments %}{% set outstanding = assignment.quantity - assignment.returned_quantity %}<tr><td><b>{{ assignment.user_name }}</b><small>{{ assignment.user_role|title }}</small></td><td>{{ assignment.item_name }}<small>{{ assignment.item_category or '—' }}</small></td><td>{{ assignment.quantity }}</td><td><b>{{ outstanding }}</b></td><td>{{ assignment.assigned_at }}</td><td><form method="post" action="{{ url_for('inventory_return_assignment', assignment_id=assignment.id) }}" class="inventory-return-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input aria-label="Quantity to return" type="number" name="return_quantity" min="1" max="{{ outstanding }}" value="{{ outstanding }}" required><button class="btn btn-outline btn-small" type="submit">Return</button></form></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state">No items are currently assigned.</div>{% endif %}
+</section>
+
+{% else %}
+<div class="inventory-request-layout">
+  <section class="panel inventory-form-panel">
+    <div class="eyebrow">ITEM REQUEST</div><h2>What do you need?</h2><p class="muted">Submit a request. An Admin or Executive will review it and issue the item if stock is available.</p>
+    {% if request_items %}
+    <form class="form-stack top-space" method="post" action="{{ url_for('inventory_request_item') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Select item<select name="item_id" required><option value="">Choose an item</option>{% for item in request_items %}<option value="{{ item.id }}">{{ item.name }}{% if item.category %} · {{ item.category }}{% endif %}{% if item.available_quantity < 1 %} · Currently out of stock{% else %} · {{ item.available_quantity }} available{% endif %}</option>{% endfor %}</select></label>
+      <label>Quantity<input type="number" name="quantity" value="1" min="1" max="1000" required></label>
+      <label>Why do you need it? (optional)<textarea name="reason" rows="3" maxlength="500" placeholder="Briefly tell us what you need it for."></textarea></label>
+      <button class="btn btn-primary" type="submit">Submit item request</button>
+    </form>
+    {% else %}<div class="empty-state">There are no active inventory items to request yet. Please contact the office team.</div>{% endif %}
+  </section>
+  <section class="panel inventory-help-panel"><div class="inventory-help-icon">▣</div><h2>How it works</h2><ol><li>Choose an item and quantity.</li><li>Submit your request.</li><li>An Admin or Executive reviews it.</li><li>If issued, the item appears under “Items assigned to me”.</li><li>Return the item to the office team when finished.</li></ol><p class="help-text">You can view your own requests and issued items here. You cannot change stock or issue items.</p></section>
+</div>
+<section class="panel table-panel inventory-section"><div class="panel-heading"><div><div class="eyebrow">YOUR REQUESTS</div><h2>My item requests</h2></div></div>
+  {% if own_requests %}<div class="table-wrap"><table><thead><tr><th>Item</th><th>Quantity</th><th>Reason</th><th>Status</th><th>Submitted</th><th>Response</th></tr></thead><tbody>{% for req in own_requests %}<tr><td><b>{{ req.item_name }}</b><small>{{ req.item_category or '—' }}</small></td><td>{{ req.quantity }}</td><td>{{ req.reason or '—' }}</td><td><span class="status status-{{ req.status|lower }}">{{ req.status }}</span></td><td>{{ req.created_at }}</td><td>{{ req.admin_note or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="empty-state">You have not requested any items yet.</div>{% endif %}
+</section>
+<section class="panel table-panel inventory-section"><div class="panel-heading"><div><div class="eyebrow">ISSUED TO YOU</div><h2>Items assigned to me</h2></div></div>
+  {% if own_assignments %}<div class="table-wrap"><table><thead><tr><th>Item</th><th>Issued</th><th>Returned</th><th>Still with you</th><th>Issued on</th></tr></thead><tbody>{% for assignment in own_assignments %}<tr><td><b>{{ assignment.item_name }}</b><small>{{ assignment.item_category or '—' }}</small></td><td>{{ assignment.quantity }}</td><td>{{ assignment.returned_quantity }}</td><td><b>{{ assignment.quantity - assignment.returned_quantity }}</b></td><td>{{ assignment.assigned_at }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="empty-state">No items have been assigned to you yet.</div>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

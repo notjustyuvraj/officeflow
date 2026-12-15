@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}Teammates · OfficeFlow{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">PEOPLE DIRECTORY</div><h1>Teammates</h1><p class="muted">Find contact details for Admins, Executives and Interns.</p></div><span class="type-label">{{ teammates|length }} member(s)</span></div>
+<form method="get" class="panel teammate-search"><label for="teammate-search">Search teammates</label><div><input id="teammate-search" name="q" value="{{ search }}" placeholder="Search name, email or phone"><button class="btn btn-primary" type="submit">Search</button>{% if search %}<a class="btn btn-outline" href="{{ url_for('teammates_page') }}">Clear</a>{% endif %}</div></form>
+{% if teammates %}<div class="teammate-grid">{% for person in teammates %}<article class="teammate-card">
+  {% if person.profile_photo %}<img class="teammate-photo" src="{{ url_for('profile_photo', user_id=person.id) }}" alt="{{ person.full_name }} profile photo">{% else %}<div class="teammate-photo teammate-photo-placeholder">{{ (person.full_name or 'U')[:1]|upper }}</div>{% endif %}
+  <div class="teammate-info"><h2>{{ person.full_name }}</h2>
+    {% if person.email %}<a href="mailto:{{ person.email }}"><span aria-hidden="true">✉</span> {{ person.email }}</a>{% else %}<span class="muted">Email not added</span>{% endif %}
+    {% if person.phone %}<a href="tel:{{ person.phone }}"><span aria-hidden="true">☎</span> {{ person.phone }}</a>{% else %}<span class="muted">Phone not added</span>{% endif %}
+  </div>
+</article>{% endfor %}</div>{% else %}<div class="panel empty-state">No teammates match your search.</div>{% endif %}
+{% endblock %}

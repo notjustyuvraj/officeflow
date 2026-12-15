@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% block title %}My Profile · OfficeFlow{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">MY ACCOUNT</div><h1>My Profile</h1><p class="muted">Keep your contact and professional details up to date.</p></div></div>
+<div class="profile-page-grid">
+  <section class="panel profile-photo-panel">
+    <div class="profile-photo-large-wrap">
+      {% if profile.profile_photo %}<img class="profile-photo-large" id="profile-photo-preview" src="{{ url_for('profile_photo', user_id=profile.id) }}" alt="Your profile photo">{% else %}<div class="profile-photo-large profile-photo-placeholder" id="profile-photo-placeholder">{{ (profile.full_name or 'U')[:1]|upper }}</div>{% endif %}
+    </div>
+    <h2>{{ profile.full_name }}</h2><span class="type-label">{{ profile.designation or profile.role|title }}</span>
+    <p class="muted">{{ profile.role|title }} account · Joined {{ joining_date or 'Date not available' }}</p>
+    <p class="help-text">Use a clear JPG, PNG or WEBP image. Maximum size: 2 MB.</p>
+    {% if profile.profile_photo %}<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove_photo"><button class="btn btn-outline btn-small" type="submit" onclick="return confirm('Remove your profile photo?')">Remove photo</button></form>{% endif %}
+  </section>
+  <section class="panel">
+    <div class="panel-heading"><div><h2>Personal information</h2><p class="muted">Your name and contact information.</p></div></div>
+    <form method="post" enctype="multipart/form-data" class="form-stack" id="profile-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="save_profile">
+      <label>Profile photo<input type="file" name="profile_photo" id="profile-photo-input" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"><span class="help-text">Uploading a new photo replaces the current one everywhere in OfficeFlow.</span></label>
+      <label>Full name<input name="full_name" maxlength="120" required value="{{ profile.full_name }}"></label>
+      <label>Email address<input type="email" name="email" maxlength="254" value="{{ profile.email }}" placeholder="name@example.com"></label>
+      <label>Phone number<input type="tel" name="phone" maxlength="30" value="{{ profile.phone }}" placeholder="+91 98765 43210"></label>
+      <label>Address<textarea name="address" rows="2" maxlength="250" placeholder="Your address">{{ profile.address }}</textarea></label>
+      <label>Designation<input name="designation" maxlength="100" value="{{ profile.designation }}" placeholder="e.g. Software Intern, Operations Executive"></label>
+      <label>Joining date<input value="{{ joining_date }}" readonly aria-readonly="true"><span class="help-text">Joining date is read-only and comes from your OfficeFlow account record.</span></label>
+      <button class="btn btn-primary" type="submit">Save profile</button>
+    </form>
+    <div class="profile-tools-row">
+      <a class="btn btn-outline btn-small" href="{{ url_for('my_activity') }}">View my recent activity</a>
+      <a class="btn btn-outline btn-small" href="{{ url_for('my_data_export') }}">Download my data</a>
+    </div>
+    <p class="help-text">Need a correction or deletion review? Submit a Support request under “Privacy / account data”.</p>
+  </section>
+</div>
+<script>
+(() => {
+  const input = document.getElementById('profile-photo-input');
+  const preview = document.getElementById('profile-photo-preview');
+  const placeholder = document.getElementById('profile-photo-placeholder');
+  if (!input) return;
+  input.addEventListener('change', () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { alert('Choose an image of 2 MB or smaller.'); input.value = ''; return; }
+    if (!['image/jpeg','image/png','image/webp'].includes(file.type)) { alert('Choose a JPG, PNG or WEBP image.'); input.value = ''; return; }
+    const url = URL.createObjectURL(file);
+    if (preview) { preview.src = url; }
+    else if (placeholder) { const image = document.createElement('img'); image.id = 'profile-photo-preview'; image.className = 'profile-photo-large'; image.alt = 'Profile photo preview'; image.src = url; placeholder.replaceWith(image); }
+  });
+})();
+</script>
+{% endblock %}

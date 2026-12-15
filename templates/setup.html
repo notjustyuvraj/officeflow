@@ -1,0 +1,14 @@
+{% extends 'base.html' %}{% block title %}Create admin · OfficeFlow{% endblock %}
+{% block content %}
+<div class="auth-shell"><div class="auth-card">
+  <div class="eyebrow">FIRST-TIME SETUP</div><h1>Create your admin account</h1>
+  <p class="muted">This account manages meetings, interns, executives, startups, mentors, attendance, and work reports.</p>
+  <form method="post" class="form-stack"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Full name<input name="full_name" required autocomplete="name" placeholder="Your name"></label>
+    <label>Username<input name="username" required autocomplete="username" placeholder="Choose a username"></label>
+    {% if require_setup_token %}<label>Initial setup key<input type="password" name="setup_token" required autocomplete="off"></label>{% endif %}
+    <label>Password<input type="password" name="password" required minlength="12" autocomplete="new-password" placeholder="At least 8 characters"></label>
+    <button class="btn btn-primary btn-wide" type="submit">Create admin account</button>
+  </form>
+</div></div>
+{% endblock %}

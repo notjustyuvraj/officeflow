@@ -1,0 +1,125 @@
+{% extends 'base.html' %}
+{% block title %}{{ dashboard_role }} panel · OfficeFlow{% endblock %}
+{% block content %}
+<div class="page-heading intern-hero"><div><div class="eyebrow">{{ dashboard_role|upper }} WORKSPACE</div><h1>{% if dashboard_role == 'Executive' %}Welcome{% else %}Hello{% endif %}, {{ g.user.full_name.split(' ')[0] }}</h1><p class="muted">Your workday, tasks, meetings and daily updates — together in one place.</p></div><div class="heading-actions"><a class="btn btn-primary" href="{{ url_for('new_report') }}">＋ Submit daily report</a><a class="btn btn-outline" href="{{ url_for('tasks_page') }}">View my tasks</a></div></div>
+<div class="stat-grid staff-overview-grid">
+  <div class="stat-card"><span class="stat-label">Today's attendance</span><strong>{{ 'Complete' if attendance and attendance.check_out else ('Checked in' if attendance else 'Not yet') }}</strong><span class="stat-foot">{% if attendance %}{{ attendance.check_in[11:16] }}{% if attendance.check_out %} · out {{ attendance.check_out[11:16] }}{% endif %}{% else %}Check in when you arrive{% endif %}</span></div>
+  <a class="stat-card stat-card-link" href="{{ url_for('tasks_page') }}"><span class="stat-label">Open tasks</span><strong>{{ tasks|length }}</strong><span class="stat-foot">Next assigned priorities →</span></a>
+  <a class="stat-card stat-card-link" href="{{ url_for('meetings_page') }}"><span class="stat-label">Upcoming meetings</span><strong>{{ meetings|length }}</strong><span class="stat-foot">Your calendar →</span></a>
+  <div class="stat-card"><span class="stat-label">Task completion</span><strong>{{ task_completion }}%</strong><span class="stat-foot">{{ task_completed }} of {{ task_total }} assigned tasks complete</span><div class="mini-progress"><span style="width:{{ task_completion }}%"></span></div></div>
+</div>
+<section class="panel attendance-panel attendance-panel-enhanced" aria-labelledby="attendance-title">
+  <div class="attendance-summary"><div class="attendance-heading-row"><span class="attendance-icon" aria-hidden="true">◷</span><div><div class="eyebrow">TODAY · {{ today }}</div><h2 id="attendance-title">Your attendance</h2></div></div>
+    {% if attendance %}<p class="muted">Checked in at <b>{{ attendance.check_in[11:16] }}</b>{% if attendance.check_out %} · Checked out at <b>{{ attendance.check_out[11:16] }}</b>{% else %} · You are currently checked in{% endif %}</p><p class="help-text">{% if attendance.location_verified %}Office location verified · approximately {{ '%.0f'|format(attendance.distance_m or 0) }} m from the office.{% else %}This is a previous attendance record created before office location verification.{% endif %}</p>
+    {% else %}<p class="muted">You have not checked in yet today. Check in when you arrive at the office.</p><p class="help-text">OfficeFlow checks your current location against the office boundary and verifies today's office code. Your exact coordinates are not stored.</p>{% endif %}
+    {% if office_configured %}<div class="office-map-links top-space"><span class="office-map-name">Office: {{ office_name }}</span><a class="text-link" href="{{ office_maps_url }}" target="_blank" rel="noopener noreferrer">View office on Google Maps ↗</a><a class="text-link" href="{{ office_directions_url }}" target="_blank" rel="noopener noreferrer">Get directions ↗</a></div>{% else %}<div class="office-map-links top-space"><span class="office-map-name">Office location not configured yet</span></div>{% endif %}
+  </div>
+  <div class="attendance-actions">
+    {% if not attendance %}<form id="office-checkin-form" method="post" action="{{ url_for('check_in') }}" class="office-checkin-form" data-office-configured="{{ 'true' if office_configured else 'false' }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="latitude" id="checkin-latitude"><input type="hidden" name="longitude" id="checkin-longitude"><input type="hidden" name="accuracy" id="checkin-accuracy"><input type="hidden" name="position_timestamp" id="checkin-timestamp"><label class="office-pin-label">Today's office code<input type="text" name="office_pin" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="6-digit code" autocomplete="one-time-code" {% if not office_configured %}disabled{% endif %}></label><button class="btn btn-success checkin-primary" id="office-checkin-button" type="button" {% if not office_configured %}disabled aria-disabled="true"{% endif %}>Check in at office</button><p class="help-text" id="office-location-status" role="status" aria-live="polite">{% if office_configured %}Tap Check in to request phone location access. Use the HTTPS OfficeFlow website on your phone.{% else %}Check-in is not ready yet. Your administrator must configure the office location and daily code in Admin → Office check-in.{% endif %}</p></form>
+    {% elif not attendance.check_out %}<div class="checkin-complete"><span class="status status-active">Checked in</span><form method="post" action="{{ url_for('check_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary" type="submit">Check out</button></form></div>
+    {% else %}<span class="status status-reviewed">Day completed</span>{% endif %}
+  </div>
+</section>
+<div class="staff-workspace-grid">
+  <section class="panel workspace-panel"><div class="panel-heading"><div><div class="eyebrow">QUICK ACTIONS</div><h2>Make your next move</h2><p class="muted">The most-used actions, one tap away.</p></div></div><div class="workspace-shortcuts"><a class="workspace-shortcut" href="{{ url_for('tasks_page') }}"><span class="workspace-shortcut-icon">✓</span><span><b>My tasks</b><small>Review deadlines and update progress</small></span><span class="arrow">›</span></a><a class="workspace-shortcut" href="{{ url_for('new_report') }}"><span class="workspace-shortcut-icon">▤</span><span><b>Daily report</b><small>Record work completed and blockers</small></span><span class="arrow">›</span></a><a class="workspace-shortcut" href="{{ url_for('meetings_page') }}"><span class="workspace-shortcut-icon">▦</span><span><b>Meetings</b><small>View schedule and join details</small></span><span class="arrow">›</span></a>{% if dashboard_role == 'Executive' %}<a class="workspace-shortcut" href="{{ url_for('new_task') }}"><span class="workspace-shortcut-icon">＋</span><span><b>Assign intern task</b><small>Create work and set a deadline</small></span><span class="arrow">›</span></a><a class="workspace-shortcut" href="{{ url_for('admin_reports') }}"><span class="workspace-shortcut-icon">▤</span><span><b>Review intern reports</b><small>Read submissions and give feedback</small></span><span class="arrow">›</span></a><a class="workspace-shortcut" href="{{ url_for('startups_page') }}"><span class="workspace-shortcut-icon">◈</span><span><b>Assign startup mentor</b><small>Open startup portfolio and assign a mentor</small></span><span class="arrow">›</span></a>{% endif %}</div></section>
+  <section class="panel office-location-panel"><div class="panel-heading"><div><div class="eyebrow">OFFICE LOCATION</div><h2>{{ office_name }}</h2><p class="muted">{% if office_configured %}Saved office pin and directions.{% else %}Waiting for Admin to configure the office pin.{% endif %}</p></div><span class="location-live-tag">● {% if office_configured %}Configured{% else %}Setup needed{% endif %}</span></div>{% if office_configured %}<iframe class="office-map-frame" title="Office location on Google Maps" src="{{ office_map_embed_url }}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe><div class="office-map-actions top-space"><a class="btn btn-outline btn-small" href="{{ office_maps_url }}" target="_blank" rel="noopener noreferrer">Open map</a><a class="btn btn-primary btn-small" href="{{ office_directions_url }}" target="_blank" rel="noopener noreferrer">Get directions</a></div>{% else %}<div class="map-placeholder"><span>⌖</span><b>Office pin not set</b><small>Ask Admin to save the office location in Office check-in settings.</small></div>{% endif %}</section>
+</div>
+<div class="two-column staff-lower-grid">
+  <section class="panel"><div class="panel-heading"><div><div class="eyebrow">PRIORITY BOARD</div><h2>My open tasks</h2><p class="muted">Your next assigned work items.</p></div><a class="text-link" href="{{ url_for('tasks_page') }}">Workboard →</a></div>
+    {% if tasks %}<div class="simple-list">{% for task in tasks %}<a class="list-row" href="{{ url_for('task_detail', task_id=task.id) }}"><div class="avatar">✓</div><div class="list-main"><b>{{ task.title }}</b><span>Due: {{ task.due_date or 'No deadline' }} · {{ task.priority }} priority</span></div><span class="status status-{{ task.status|lower|replace(' ', '-') }}">{{ task.status }}</span></a>{% endfor %}</div>{% else %}<div class="empty-state">No open tasks assigned. You're all caught up.</div>{% endif %}
+  </section>
+  <section class="panel"><div class="panel-heading"><div><div class="eyebrow">YOUR CALENDAR</div><h2>Upcoming meetings</h2><p class="muted">Calendar invites include a 30-minute reminder.</p></div><a class="text-link" href="{{ url_for('meetings_page') }}">Calendar →</a></div>
+    {% if meetings %}<div class="simple-list meeting-timeline">{% for meeting in meetings %}<a class="list-row" href="{{ url_for('meeting_detail', meeting_id=meeting.id) }}"><div class="date-chip"><b>{{ meeting.meeting_date[8:10] }}</b><span>{{ meeting.meeting_date[5:7] }}</span></div><div class="list-main"><b>{{ meeting.title }} {% if meeting.is_startup %}<span class="type-label startup-label">💼 Startup</span>{% else %}<span class="type-label">Internal</span>{% endif %}</b><span>{{ meeting.meeting_date }} · {{ meeting.start_time }}</span></div><span class="arrow">›</span></a>{% endfor %}</div>{% else %}<div class="empty-state">No upcoming meetings.</div>{% endif %}
+    <div class="divider"></div><div class="panel-heading"><h2>Recent reports</h2><a class="text-link" href="{{ url_for('new_report') }}">New report →</a></div>
+    {% if reports %}<div class="simple-list">{% for report in reports[:3] %}<a class="list-row" href="{{ url_for('report_detail', report_id=report.id) }}"><div class="date-chip"><b>{{ report.work_date[8:10] }}</b><span>{{ report.work_date[5:7] }}</span></div><div class="list-main"><b>{{ report.work_done[:48] }}{% if report.work_done|length > 48 %}…{% endif %}</b><span>{{ report.submitted_at[:16] }}</span></div><span class="status status-{{ report.review_status|lower|replace(' ', '-') }}">{{ report.review_status }}</span></a>{% endfor %}</div>{% else %}<div class="empty-state">No reports submitted yet.</div>{% endif %}
+  </section>
+</div>
+<script>
+(() => {
+  const button = document.getElementById('office-checkin-button');
+  const form = document.getElementById('office-checkin-form');
+  if (!button || !form) return;
+  const status = document.getElementById('office-location-status');
+  const pinInput = form.querySelector('[name="office_pin"]');
+  const officeConfigured = form.dataset.officeConfigured === 'true';
+  const secureMessage = 'Phone location needs HTTPS. Open the deployed OfficeFlow address that starts with https://. An address such as http://192.168.x.x:5000 cannot request GPS permission on a phone.';
+  const deniedMessage = 'Location permission is blocked for this site. Open OfficeFlow directly in Chrome or Safari (not inside WhatsApp/Instagram), change this site’s Location permission to Allow or Ask, reload and try again. Also enable Location Services and Precise Location for your browser.';
+
+  if (!officeConfigured) {
+    button.disabled = true;
+    status.textContent = 'Office check-in is not configured. Please ask your administrator to set the office location and daily code in Admin → Office check-in.';
+    return;
+  }
+  function showPermissionState(state) {
+    if (!window.isSecureContext) {
+      status.textContent = secureMessage;
+      status.classList.add('text-error');
+      button.disabled = true;
+      return;
+    }
+    if (!navigator.geolocation) {
+      status.textContent = 'This browser does not support location access. Open the HTTPS OfficeFlow page directly in the latest Chrome or Safari.';
+      button.disabled = true;
+      return;
+    }
+    button.disabled = false;
+    if (state === 'denied') {
+      status.textContent = deniedMessage;
+      status.classList.add('text-error');
+      button.disabled = true;
+    } else if (state === 'granted') {
+      status.textContent = 'Location permission is already allowed. Your browser normally will not show the popup again; tap Check in to get a fresh location.';
+      status.classList.remove('text-error');
+    } else {
+      status.textContent = 'Location permission is ready. Tap Check in at office; the browser should ask you to allow location if it has not asked before.';
+      status.classList.remove('text-error');
+    }
+  }
+
+  if (!window.isSecureContext) {
+    showPermissionState('prompt');
+  } else if (navigator.permissions && navigator.permissions.query) {
+    navigator.permissions.query({ name: 'geolocation' }).then((permission) => {
+      showPermissionState(permission.state);
+      if (permission.addEventListener) permission.addEventListener('change', () => showPermissionState(permission.state));
+    }).catch(() => showPermissionState('prompt'));
+  } else {
+    showPermissionState('prompt');
+  }
+
+  button.addEventListener('click', () => {
+    // Keep this call synchronous inside the user's tap for mobile browser permission prompts.
+    if (!window.isSecureContext) { status.textContent = secureMessage; status.classList.add('text-error'); return; }
+    if (!navigator.geolocation) { status.textContent = 'Location is unavailable in this browser. Open OfficeFlow directly in Chrome or Safari.'; return; }
+    button.disabled = true;
+    status.textContent = 'Requesting a fresh phone location. Choose Allow if the browser asks…';
+    navigator.geolocation.getCurrentPosition((position) => {
+      document.getElementById('checkin-latitude').value = position.coords.latitude;
+      document.getElementById('checkin-longitude').value = position.coords.longitude;
+      document.getElementById('checkin-accuracy').value = position.coords.accuracy;
+      document.getElementById('checkin-timestamp').value = position.timestamp;
+      if (!pinInput.value.trim() || !pinInput.checkValidity()) {
+        status.textContent = 'Location permission works. Enter today’s six-digit office code, then tap Check in again.';
+        pinInput.reportValidity();
+        button.disabled = false;
+        return;
+      }
+      status.textContent = `Location received (accuracy about ${Math.round(position.coords.accuracy)} m). Checking the office boundary…`;
+      if (form.requestSubmit) form.requestSubmit(); else form.submit();
+    }, (error) => {
+      if (error.code === 1) {
+        status.textContent = deniedMessage;
+        status.classList.add('text-error');
+      } else if (error.code === 2) {
+        status.textContent = 'The phone could not determine its location. Turn on Location Services/GPS and enable Precise Location for Chrome or Safari.';
+      } else if (error.code === 3) {
+        status.textContent = 'The location request timed out. Keep this page open, turn on GPS, and try again.';
+      } else {
+        status.textContent = 'Could not get phone location. Check browser and phone Location settings, then retry.';
+      }
+      button.disabled = false;
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 });
+  });
+})();
+</script>
+{% endblock %}

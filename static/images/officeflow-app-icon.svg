@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-labelledby="title">
+  <title id="title">OfficeFlow app icon</title>
+  <rect width="200" height="200" rx="36" fill="#102B55"/>
+  <g transform="translate(10 10) scale(.9)">
+    <path fill="#FFFFFF" d="M98 8 180 56 148 74 98 45 48 74 48 132 76 148 76 91 105 74 133 91 105 107 105 171 77 187 18 153 18 55Z"/>
+    <path fill="#D6AD50" d="M110 108 180 68 180 97 110 137Z"/>
+    <path fill="#FFFFFF" d="M110 145 180 105 180 134 110 174Z"/>
+  </g>
+</svg>

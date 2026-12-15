@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}Startup dashboard · OfficeFlow{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">FOUNDER PORTAL</div><h1>Welcome, {{ g.user.full_name.split(' ')[0] }}</h1><p class="muted">A private view of your startup's incubation progress.</p></div>
+  <span class="type-label startup-label">💼 {{ startup.name }}</span>
+</div>
+<section class="panel founder-journey-panel">
+  <div class="panel-heading"><div><div class="eyebrow">YOUR INCUBATION JOURNEY</div><h2>Progress from idea to growth</h2><p class="muted">Your current startup stage is highlighted below.</p></div><span class="type-label startup-label">{{ startup.stage or 'Stage not set' }}</span></div>
+  <div class="journey-track journey-track-founder">{% for stage in journey_stages %}<div class="journey-step {% if startup.stage == stage %}is-current{% endif %}"><span class="journey-stage-count">{{ loop.index }}</span><b>{{ stage }}</b></div>{% endfor %}</div>
+  <div class="founder-mentor-strip"><span class="workspace-shortcut-icon">✦</span><div><b>Your mentor</b><small>{% if mentor %}{{ mentor.full_name }} · Your assigned incubation contact{% else %}No mentor is assigned yet. Contact the incubation administrator for support.{% endif %}</small></div></div>
+</section>
+<div class="stat-grid">
+  <div class="stat-card"><span class="stat-label">Startup stage</span><strong class="founder-stat-text">{{ startup.stage or 'Not set' }}</strong><span class="stat-foot">Current stage</span></div>
+  <div class="stat-card"><span class="stat-label">Milestones completed</span><strong>{{ completed }}/{{ milestones|length }}</strong><span class="stat-foot">Progress milestones</span></div>
+  <div class="stat-card"><span class="stat-label">Upcoming meetings</span><strong>{{ meetings|length }}</strong><span class="stat-foot">Scheduled startup meetings</span></div>
+  <div class="stat-card"><span class="stat-label">Open tasks</span><strong>{{ tasks|selectattr('status', 'ne', 'Completed')|list|length }}</strong><span class="stat-foot">Assigned to office team</span></div>
+</div>
+<div class="two-column">
+  <section class="panel"><div class="panel-heading"><h2>Startup milestones</h2><span class="status">{{ completed }} completed</span></div><p class="muted">Update progress and add an evidence link for each milestone.</p>
+    {% for item in milestones %}<form class="founder-milestone" method="post" action="{{ url_for('founder_update_milestone', milestone_id=item.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="list-main"><b>{{ item.title }}</b><span>{{ item.due_date or 'No due date' }} · {{ item.description }}</span></div><select name="status" aria-label="Milestone status">{% for state in ['Not Started','In Progress','Blocked','Completed'] %}<option {% if item.status == state %}selected{% endif %}>{{ state }}</option>{% endfor %}</select><input type="url" name="evidence_url" aria-label="Evidence URL" placeholder="Evidence link (optional)" value="{{ item.evidence_url }}"><button class="btn btn-outline btn-small" type="submit">Save</button></form>{% else %}<div class="empty-state">Your incubation team has not added milestones yet.</div>{% endfor %}
+  </section>
+  <section class="panel"><div class="panel-heading"><h2>Upcoming startup meetings</h2><a class="text-link" href="{{ url_for('meetings_page') }}">All meetings</a></div>
+    {% for meeting in meetings %}<div class="list-row"><div class="date-chip"><b>{{ meeting.meeting_date[8:10] }}</b><span>{{ meeting.meeting_date[5:7] }}</span></div><div class="list-main"><b>{{ meeting.title }}</b><span>{{ meeting.meeting_date }} · {{ meeting.start_time }}–{{ meeting.end_time }}</span></div><a class="btn btn-outline btn-small" href="{{ url_for('meeting_detail', meeting_id=meeting.id) }}">Details</a></div>{% else %}<div class="empty-state">No upcoming startup meetings.</div>{% endfor %}
+    <div class="divider"></div><h2>Team tasks</h2>{% for task in tasks %}<div class="list-row"><div class="list-main"><b>{{ task.title }}</b><span>{{ task.assignee_name }} · Due {{ task.due_date or 'not set' }}</span></div><span class="status status-{{ task.status|lower|replace(' ', '-') }}">{{ task.status }}</span></div>{% else %}<div class="empty-state">No tasks linked to your startup yet.</div>{% endfor %}
+  </section>
+</div>
+<section class="panel top-space"><h2>Startup profile</h2><div class="detail-grid top-space"><div><span class="field-label">Sector</span><p>{{ startup.sector or 'Not specified' }}</p></div><div><span class="field-label">Founder</span><p>{{ startup.founder_name or g.user.full_name }}</p></div><div><span class="field-label">Stage</span><p>{{ startup.stage or 'Not specified' }}</p></div><div><span class="field-label">Status</span><p>{{ startup.status }}</p></div></div><div class="detail-section"><span class="field-label">Overview</span><p>{{ startup.summary or 'No overview has been added.' }}</p></div></section>
+<div class="two-column top-space">
+  <section class="panel">
+    <div class="panel-heading"><div><h2>Request support</h2><p class="muted">Tell the incubation team what your startup needs.</p></div></div>
+    <form method="post" action="{{ url_for('founder_submit_requirement') }}" class="form-stack top-space">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Requirement title<input name="title" maxlength="160" required placeholder="e.g. Need help validating our MVP"></label>
+      <div class="form-grid"><label>Category<select name="category">{% for item in ['General','Technical','Marketing','Funding','Legal','Mentorship','Infrastructure'] %}<option>{{ item }}</option>{% endfor %}</select></label><label>Priority<select name="priority"><option>Normal</option><option>High</option><option>Low</option></select></label></div>
+      <label>Describe what you need<textarea name="description" rows="3" required maxlength="4000" placeholder="Explain the support, resource or introduction you need."></textarea></label>
+      <button class="btn btn-primary" type="submit">Submit requirement</button>
+    </form>
+    <div class="divider"></div><h3>My requirements</h3>
+    {% for item in requirements %}<div class="request-row"><div class="list-main"><b>{{ item.title }}</b><span>{{ item.category }} · {{ item.priority }} priority · {{ item.created_at[:10] }}</span><p class="pre-line">{{ item.description }}</p>{% if item.admin_response %}<p class="help-text"><b>Incubation team:</b> {{ item.admin_response }}</p>{% endif %}</div><span class="status status-{{ item.status|lower|replace(' ', '-') }}">{{ item.status }}</span></div>{% else %}<div class="empty-state">No requirements submitted yet.</div>{% endfor %}
+  </section>
+  <section class="panel">
+    <div class="panel-heading"><div><h2>Request a meeting</h2><p class="muted">Ask the incubation team for a discussion.</p></div></div>
+    <form method="post" action="{{ url_for('founder_request_meeting') }}" class="form-stack top-space">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Meeting topic<input name="topic" maxlength="160" required placeholder="e.g. Product strategy review"></label>
+      <div class="form-grid"><label>Preferred date<input type="date" name="preferred_date" min="{{ today }}" required></label><label>Preferred time (optional)<input type="time" name="preferred_time"></label></div>
+      <label>Message<textarea name="message" rows="3" maxlength="2000" placeholder="What would you like to discuss?"></textarea></label>
+      <button class="btn btn-primary" type="submit">Send meeting request</button>
+    </form>
+    <div class="divider"></div><h3>My meeting requests</h3>
+    {% for item in meeting_requests %}<div class="request-row"><div class="list-main"><b>{{ item.topic }}</b><span>Preferred: {{ item.preferred_date }}{% if item.preferred_time %} · {{ item.preferred_time }}{% endif %}</span>{% if item.message %}<p class="pre-line">{{ item.message }}</p>{% endif %}{% if item.admin_response %}<p class="help-text"><b>Incubation team:</b> {{ item.admin_response }}</p>{% endif %}{% if item.scheduled_meeting_id %}<a class="text-link" href="{{ url_for('meeting_detail', meeting_id=item.scheduled_meeting_id) }}">Open scheduled meeting →</a>{% endif %}</div><span class="status status-{{ item.status|lower|replace(' ', '-') }}">{{ item.status }}</span></div>{% else %}<div class="empty-state">No meeting requests yet.</div>{% endfor %}
+  </section>
+</div>
+{% endblock %}

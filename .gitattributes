@@ -1,0 +1,14 @@
+# Normalize text files to LF in the repository.
+* text=auto eol=lf
+
+# Keep Windows command files compatible with cmd.exe.
+*.bat text eol=crlf
+
+# Binary assets must not be modified by Git's text normalization.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary

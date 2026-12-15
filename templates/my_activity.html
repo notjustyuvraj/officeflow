@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block title %}My Activity · OfficeFlow{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow">MY ACCOUNT</div><h1>My recent activity</h1><p class="muted">A private view of recent actions recorded for your account.</p></div><a class="btn btn-outline" href="{{ url_for('my_profile') }}">Back to profile</a></section>
+<section class="panel">
+  {% for event in events %}
+    <div class="list-row"><div><strong>{{ event.action|replace('_',' ')|title }}</strong><small>{{ event.entity_type|title }}{% if event.entity_id %} #{{ event.entity_id }}{% endif %} · {{ event.created_at }}</small></div></div>
+  {% else %}
+    <div class="empty-state">No account activity has been recorded yet.</div>
+  {% endfor %}
+</section>
+{% endblock %}

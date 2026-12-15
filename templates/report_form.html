@@ -1,0 +1,12 @@
+{% extends 'base.html' %}{% block title %}Daily work report · OfficeFlow{% endblock %}
+{% block content %}
+<div class="content-narrow"><div class="page-heading"><div><div class="eyebrow">DAILY UPDATE</div><h1>Submit work report</h1><p class="muted">Tell your supervisor what you worked on today.</p></div></div>
+<div class="panel"><form method="post" enctype="multipart/form-data" class="form-stack"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<label>Work date<input type="date" name="work_date" required value="{{ work_date }}"></label>
+<label>Work completed <span class="required">*</span><textarea name="work_done" rows="6" required placeholder="What did you work on? What did you complete?"></textarea></label>
+<label>Blockers or support needed<textarea name="blockers" rows="3" placeholder="Mention any problems or help you need. You can leave this blank."></textarea></label>
+<label>Plan for next working day<textarea name="next_plan" rows="3" placeholder="What will you work on next?"></textarea></label>
+<label>Attach a file <span class="muted inline-note">Optional · max 10 MB</span><input type="file" name="attachment" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip"><span class="help-text">Allowed: PDF, Office documents, text/CSV, common images, and ZIP.</span></label>
+<div><button class="btn btn-primary" type="submit">Submit report</button> <a class="btn btn-quiet" href="{% if g.user.role == 'executive' %}{{ url_for('executive_dashboard') }}{% else %}{{ url_for('intern_dashboard') }}{% endif %}">Cancel</a></div>
+</form></div></div>
+{% endblock %}

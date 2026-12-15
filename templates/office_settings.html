@@ -1,0 +1,150 @@
+{% extends 'base.html' %}
+{% block title %}Office check-in settings · OfficeFlow{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">ATTENDANCE SECURITY</div>
+    <h1>Office check-in settings</h1>
+    <p class="muted">Set the office boundary, verify its pin in Google Maps, and share the location with your team.</p>
+  </div>
+</div>
+<div class="two-column">
+  <section class="panel">
+    <h2>Office location</h2>
+    <p class="muted top-space">Stand at the actual office before using your device location. The device that you use here supplies the coordinates; ChatGPT cannot read or set your phone's GPS location for you.</p>
+    <form method="post" class="form-stack top-space">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Office name<input name="office_name" maxlength="100" value="{{ settings.office_name if settings else 'Main Office' }}" required></label>
+      <div class="form-grid">
+        <label>Latitude<input id="office-latitude" type="number" name="latitude" min="-90" max="90" step="any" value="{{ settings.latitude if configured else '' }}" required></label>
+        <label>Longitude<input id="office-longitude" type="number" name="longitude" min="-180" max="180" step="any" value="{{ settings.longitude if configured else '' }}" required></label>
+      </div>
+      <button class="btn btn-outline" id="use-current-location" type="button">◎ Use this device's current location</button>
+      <p id="office-location-status" class="help-text" role="status" aria-live="polite">This captures the location of the device using this page. Verify the pin before saving.</p>
+      <div class="form-grid">
+        <label>Allowed radius (metres)<input type="number" name="radius_m" min="50" max="1000" value="{{ settings.radius_m if settings else 150 }}" required></label>
+        <label>Maximum GPS error (metres)<input type="number" name="max_accuracy_m" min="10" max="200" value="{{ settings.max_accuracy_m if settings else 100 }}" required></label>
+      </div>
+      <p class="help-text">Suggested starting point: 150 m radius and 100 m maximum GPS error. Adjust after testing at the office on several phones.</p>
+      <button class="btn btn-primary" type="submit">Save office location</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <div class="eyebrow">GOOGLE MAPS</div>
+    <h2>Verify the office pin</h2>
+    <p class="muted">Use the map link to confirm that the saved coordinates point to the correct office building.</p>
+    <div class="office-map-preview top-space" aria-live="polite">
+      <div class="office-map-icon" aria-hidden="true">⌖</div>
+      <div class="office-map-copy">
+        <strong id="office-map-name">{{ settings.office_name if settings else 'Main Office' }}</strong>
+        <span id="office-map-coordinates">
+          {% if configured %}{{ '%.7f'|format(settings.latitude) }}, {{ '%.7f'|format(settings.longitude) }}{% else %}No office coordinates saved yet{% endif %}
+        </span>
+      </div>
+    </div>
+    <div class="office-map-actions top-space">
+      <a id="office-google-maps-link" class="btn btn-success" href="{{ google_maps_url if configured else '#' }}" target="_blank" rel="noopener noreferrer" {% if not configured %}hidden{% endif %}>Open pin in Google Maps ↗</a>
+      <a id="office-google-directions-link" class="btn btn-outline" href="{{ google_directions_url if configured else '#' }}" target="_blank" rel="noopener noreferrer" {% if not configured %}hidden{% endif %}>Get directions ↗</a>
+    </div>
+    <p id="office-map-help" class="help-text top-space">{% if configured %}These links use the saved office coordinates. If you change the coordinates, save the form to update the office location for everyone.{% else %}Click “Use this device's current location” or enter coordinates manually. The Google Maps links will appear as soon as valid coordinates are available.{% endif %}</p>
+    <div class="divider"></div>
+    <div class="eyebrow">DAILY OFFICE CODE</div>
+    <h2>Today's check-in code</h2>
+    <div class="office-pin-display">{{ today_pin }}</div>
+    <p class="muted">Show this code on an office display or share it with interns physically at the office. It changes automatically each day.</p>
+    <div class="flash flash-warning top-space">Do not post this code in public groups. The code adds a second check but does not by itself prove physical presence.</div>
+    <div class="divider"></div>
+    <h2>Current configuration</h2>
+    <p class="muted">{% if configured %}{{ settings.office_name }} · {{ settings.radius_m }} m radius · GPS accuracy up to {{ settings.max_accuracy_m }} m{% else %}Not configured. Intern check-in is disabled until an admin saves the office location.{% endif %}</p>
+  </section>
+</div>
+<script>
+(() => {
+  const button = document.getElementById('use-current-location');
+  const status = document.getElementById('office-location-status');
+  const latitudeInput = document.getElementById('office-latitude');
+  const longitudeInput = document.getElementById('office-longitude');
+  const mapLink = document.getElementById('office-google-maps-link');
+  const directionsLink = document.getElementById('office-google-directions-link');
+  const coordinatesLabel = document.getElementById('office-map-coordinates');
+  if (!button || !status || !latitudeInput || !longitudeInput) return;
+
+  const secureMessage = 'Phone location requires HTTPS. Open the deployed OfficeFlow address beginning with https://. The local Wi-Fi address http://192.168.x.x:5000 cannot request GPS permission on mobile browsers.';
+  const deniedMessage = 'Location is blocked for this site. Open OfficeFlow directly in Chrome or Safari, then change the site Location permission to Allow or Ask. Also enable Location Services and Precise Location for your browser in phone settings.';
+
+  function updateGoogleMapsLinks() {
+    const lat = Number(latitudeInput.value);
+    const lng = Number(longitudeInput.value);
+    if (!latitudeInput.value || !longitudeInput.value || !Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      if (mapLink) mapLink.hidden = true;
+      if (directionsLink) directionsLink.hidden = true;
+      if (coordinatesLabel) coordinatesLabel.textContent = 'No valid office coordinates yet';
+      return;
+    }
+    const query = encodeURIComponent(`${lat.toFixed(7)},${lng.toFixed(7)}`);
+    if (mapLink) { mapLink.href = `https://www.google.com/maps/search/?api=1&query=${query}`; mapLink.hidden = false; }
+    if (directionsLink) { directionsLink.href = `https://www.google.com/maps/dir/?api=1&destination=${query}`; directionsLink.hidden = false; }
+    if (coordinatesLabel) coordinatesLabel.textContent = `${lat.toFixed(7)}, ${lng.toFixed(7)} · Save to apply this pin`;
+  }
+  latitudeInput.addEventListener('input', updateGoogleMapsLinks);
+  longitudeInput.addEventListener('input', updateGoogleMapsLinks);
+
+  function showPermissionState(state) {
+    if (!window.isSecureContext) {
+      status.textContent = secureMessage;
+      status.classList.add('text-error');
+      button.disabled = true;
+    } else if (!navigator.geolocation) {
+      status.textContent = 'This browser does not provide location access. Open this HTTPS page in the latest Chrome or Safari.';
+      status.classList.add('text-error');
+      button.disabled = true;
+    } else {
+      button.disabled = false;
+      status.classList.remove('text-error');
+      if (state === 'denied') {
+        status.textContent = deniedMessage;
+        status.classList.add('text-error');
+      } else if (state === 'granted') {
+        status.textContent = 'Location access is already allowed. Tap the button to read this device location; no new popup is expected.';
+      } else {
+        status.textContent = 'Tap the button to request location. The browser should ask for permission if you have not already chosen Allow or Block.';
+      }
+    }
+  }
+
+  if (window.isSecureContext && navigator.permissions && navigator.permissions.query) {
+    navigator.permissions.query({ name: 'geolocation' }).then((permission) => {
+      showPermissionState(permission.state);
+      if (permission.addEventListener) permission.addEventListener('change', () => showPermissionState(permission.state));
+    }).catch(() => showPermissionState('prompt'));
+  } else {
+    showPermissionState('prompt');
+  }
+
+  button.addEventListener('click', () => {
+    // Geolocation is requested directly from this click to preserve the browser's user-gesture requirement.
+    if (!window.isSecureContext) { status.textContent = secureMessage; status.classList.add('text-error'); return; }
+    if (!navigator.geolocation) { status.textContent = 'Location is unavailable. Open OfficeFlow in Chrome or Safari.'; return; }
+    button.disabled = true;
+    status.textContent = 'Requesting device location. Choose Allow if the browser asks…';
+    navigator.geolocation.getCurrentPosition((position) => {
+      latitudeInput.value = position.coords.latitude.toFixed(7);
+      longitudeInput.value = position.coords.longitude.toFixed(7);
+      updateGoogleMapsLinks();
+      status.textContent = `Coordinates filled (accuracy about ${Math.round(position.coords.accuracy)} m). Open the Google Maps pin and confirm it is your office before saving.`;
+      button.disabled = false;
+    }, (error) => {
+      if (error.code === 1) status.textContent = deniedMessage;
+      else if (error.code === 2) status.textContent = 'The phone could not determine location. Turn on Location Services/GPS and Precise Location for Chrome or Safari.';
+      else if (error.code === 3) status.textContent = 'The location request timed out. Try again in an open area with GPS enabled.';
+      else status.textContent = 'Could not get location. Check browser/device Location settings or enter coordinates manually.';
+      button.disabled = false;
+      status.classList.add('text-error');
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 });
+  });
+
+  updateGoogleMapsLinks();
+})();
+</script>
+{% endblock %}

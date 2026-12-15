@@ -1,0 +1,13 @@
+{% extends 'base.html' %}{% block title %}Backup and restore · OfficeFlow{% endblock %}
+{% block content %}
+<div class="content-narrow">
+  <div class="page-heading"><div><div class="eyebrow">DATA SAFETY</div><h1>Backup and restore</h1><p class="muted">Download a copy of office records, startup records and available attachments.</p></div></div>
+  <div class="panel"><h2>Download a backup</h2><p class="muted">Creates a ZIP of accounts, attendance, meetings, tasks, startups, inventory, requests, audit records, notifications, help content, shared documents and available uploaded files.</p><a class="btn btn-primary top-space" href="{{ url_for('backup_download') }}">Download backup ZIP</a></div>
+  <div class="panel"><h2>Recent stored backups</h2><p class="muted">Automatic daily and pre-restore safety snapshots are stored here. Download a copy periodically and keep it somewhere private, separate from your hosting account.</p>
+    {% if recent_backups %}<div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Status</th><th>Size</th><th>Details</th><th></th></tr></thead><tbody>
+      {% for backup in recent_backups %}<tr><td>{{ backup.backup_date }}</td><td>{{ backup.backup_type }}</td><td><span class="status-pill">{{ backup.status }}</span></td><td>{{ '%.1f'|format((backup.size_bytes or 0) / 1048576) }} MB</td><td>{{ backup.message }}</td><td>{% if backup.status == 'Completed' and backup.file_name and (backup.file_name.startswith('officeflow-daily-') or backup.file_name.startswith('officeflow-pre-restore-')) %}<a class="btn btn-small btn-outline" href="{{ url_for('backup_stored_download', backup_id=backup.id) }}">Download</a>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>{% else %}<p class="muted">No stored backups are recorded yet. Use Download backup ZIP to create your first manual copy.</p>{% endif %}
+  </div>
+  <div class="panel"><h2>Restore from a backup</h2><p class="muted">Restoring replaces the current portal records. OfficeFlow automatically creates a separate pre-restore snapshot first; do not skip your own off-site backup.</p><form method="post" action="{{ url_for('backup_restore') }}" enctype="multipart/form-data" class="form-stack top-space"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>Backup ZIP<input type="file" name="backup_file" accept=".zip" required></label><label class="confirm-label"><input type="checkbox" name="confirm_restore" value="yes" required> I understand that restore replaces the current portal records.</label><button class="btn btn-outline" type="submit">Restore backup</button></form></div>
+</div>
+{% endblock %}

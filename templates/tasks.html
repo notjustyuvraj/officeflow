@@ -1,0 +1,117 @@
+{% extends 'base.html' %}{% block title %}Tasks · OfficeFlow{% endblock %}
+{% block content %}
+<div class="page-heading tasks-hero"><div><div class="eyebrow">TASK TRACKER · TEAM EXECUTION</div><h1>{% if g.user.role in ['admin','executive'] %}Team workboard{% else %}My tasks{% endif %}</h1><p class="muted">Move work forward, keep deadlines visible and track every deliverable.</p></div><div class="heading-actions">{% if can_assign_tasks %}<a class="btn btn-primary" href="{{ url_for('new_task') }}">＋ Assign task</a>{% endif %}{% if g.user.role == 'admin' %}<a class="btn btn-outline" href="{{ url_for('exports_page') }}">Reports &amp; exports</a>{% elif g.user.role == 'executive' %}<a class="btn btn-outline" href="{{ url_for('admin_reports') }}">Review intern reports</a>{% else %}<a class="btn btn-outline" href="{{ url_for('my_attendance') }}">My attendance</a>{% endif %}</div></div>
+<div class="task-toolbar panel">
+  <div class="task-search-wrap"><label class="sr-only" for="task-search">Search tasks</label><input id="task-search" type="search" placeholder="Search task, startup or owner…"><span class="task-result-count" id="task-result-count">{{ tasks|length }} tasks</span></div>
+  <div class="task-filters" role="group" aria-label="Filter tasks">
+    <button class="filter-chip active" type="button" data-task-filter="all">All</button>
+    <button class="filter-chip" type="button" data-task-filter="open">Open</button>
+    <button class="filter-chip" type="button" data-task-filter="submitted">Submitted</button>
+    <button class="filter-chip" type="button" data-task-filter="completed">Completed</button>
+    <label class="sr-only" for="task-priority-filter">Filter by priority</label><select id="task-priority-filter" class="filter-select"><option value="all">All priorities</option><option value="high">High priority</option><option value="normal">Normal priority</option><option value="low">Low priority</option></select>
+  </div>
+</div>
+{% set board_statuses = ['Not Started', 'In Progress', 'Submitted', 'Needs Revision', 'Completed'] %}
+<section class="task-board" id="task-board" data-manager="{{ 'true' if g.user.role in ['admin','executive'] else 'false' }}">
+  {% for status in board_statuses %}
+  <div class="task-column" data-drop-status="{{ status }}">
+    <div class="task-column-head"><div><span class="task-column-dot task-dot-{{ status|lower|replace(' ', '-') }}"></span><h2>{{ status }}</h2></div><span class="task-column-count" data-column-count="{{ status }}">{{ tasks|selectattr('status', 'equalto', status)|list|length }}</span></div>
+    <div class="task-column-body" data-column-body="{{ status }}">
+      {% for task in tasks if task.status == status %}
+      {% set can_manage_task = g.user.role == 'admin' or (g.user.role == 'executive' and task.created_by == g.user.id and task.assignee_role == 'intern') %}
+      <article class="task-card" draggable="{% if not can_manage_task and task.status == 'Completed' %}false{% else %}true{% endif %}" data-task-card data-can-manage="{{ 'true' if can_manage_task else 'false' }}" data-status="{{ task.status }}" data-priority="{{ task.priority|lower }}" data-search="{{ (task.title ~ ' ' ~ (task.description or '') ~ ' ' ~ (task.assignee_name or '') ~ ' ' ~ (task.startup_name or ''))|lower|e }}" data-update-url="{{ url_for('task_detail', task_id=task.id) }}">
+        <div class="task-card-top"><span class="task-priority priority-{{ task.priority|lower }}">{{ task.priority }} priority</span>{% if task.startup_name %}<span class="task-project-tag">{{ task.startup_name }}</span>{% endif %}</div>
+        <a class="task-card-title" href="{{ url_for('task_detail', task_id=task.id) }}">{{ task.title }}</a>
+        {% if task.description %}<p>{{ task.description[:105] }}{% if task.description|length > 105 %}…{% endif %}</p>{% endif %}
+        <div class="task-card-meta">{% if g.user.role in ['admin','executive'] %}<span>Assigned: {{ task.assignee_name }}</span>{% endif %}<span>Due {{ task.due_date or 'No deadline' }}</span></div>
+        <div class="task-card-actions"><a class="text-link" href="{{ url_for('task_detail', task_id=task.id) }}">Open details ↗</a>
+          {% if can_manage_task %}
+          <form method="post" action="{{ url_for('task_detail', task_id=task.id) }}" class="task-quick-status"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="sr-only" for="task-status-{{ task.id }}">Update task status</label><select id="task-status-{{ task.id }}" name="status">{% for option in board_statuses %}<option value="{{ option }}" {% if task.status == option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select><button type="submit" aria-label="Save task status">Save</button></form>
+          {% elif task.status != 'Completed' %}
+          <form method="post" action="{{ url_for('task_detail', task_id=task.id) }}" class="task-quick-status"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="sr-only" for="task-status-{{ task.id }}">Update task status</label><select id="task-status-{{ task.id }}" name="status"><option value="In Progress" {% if task.status == 'In Progress' %}selected{% endif %}>In Progress</option><option value="Submitted" {% if task.status == 'Submitted' %}selected{% endif %}>Submitted</option></select><button type="submit" aria-label="Save task status">Save</button></form>
+          {% endif %}
+        </div>
+      </article>
+      {% endfor %}
+      <div class="task-column-empty" {% if tasks|selectattr('status', 'equalto', status)|list|length %}hidden{% endif %}>Drop a task here{% if g.user.role != 'admin' %} when its status changes{% endif %}.</div>
+    </div>
+  </div>
+  {% endfor %}
+</section>
+{% if not tasks %}<div class="panel empty-state task-empty-state">No tasks yet. {% if can_assign_tasks %}Assign the first task to get your team moving.{% else %}Your supervisor has not assigned a task yet.{% endif %}</div>{% endif %}
+<p class="board-hint">Tip: On desktop, drag a task card to another status column. You can also use the status selector on each card. Changes are saved through the existing task permission checks.</p>
+<script>
+(() => {
+  const board = document.getElementById('task-board');
+  if (!board) return;
+  const cards = Array.from(board.querySelectorAll('[data-task-card]'));
+  const search = document.getElementById('task-search');
+  const priority = document.getElementById('task-priority-filter');
+  const resultCount = document.getElementById('task-result-count');
+  const filters = Array.from(document.querySelectorAll('[data-task-filter]'));
+  let activeFilter = 'all';
+  const isManager = card => card.dataset.canManage === 'true';
+  function applyFilters() {
+    const query = (search.value || '').trim().toLowerCase();
+    const priorityValue = priority.value;
+    let visible = 0;
+    cards.forEach(card => {
+      const status = card.dataset.status;
+      const filterMatch = activeFilter === 'all' || (activeFilter === 'open' && !['Completed','Submitted'].includes(status)) || (activeFilter === status.toLowerCase().replace(' ', '-')) || (activeFilter === 'completed' && status === 'Completed');
+      const searchMatch = !query || card.dataset.search.includes(query);
+      const priorityMatch = priorityValue === 'all' || card.dataset.priority === priorityValue;
+      const show = filterMatch && searchMatch && priorityMatch;
+      card.hidden = !show;
+      if (show) visible++;
+    });
+    resultCount.textContent = `${visible} of ${cards.length} tasks`;
+  }
+  filters.forEach(button => button.addEventListener('click', () => {
+    activeFilter = button.dataset.taskFilter;
+    filters.forEach(item => item.classList.toggle('active', item === button));
+    applyFilters();
+  }));
+  search.addEventListener('input', applyFilters);
+  priority.addEventListener('change', applyFilters);
+
+  let dragged = null;
+  cards.forEach(card => {
+    if (!isManager(card) && card.dataset.status === 'Completed') card.draggable = false;
+    card.addEventListener('dragstart', event => {
+      dragged = card;
+      card.classList.add('is-dragging');
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', card.dataset.updateUrl);
+    });
+    card.addEventListener('dragend', () => { card.classList.remove('is-dragging'); dragged = null; });
+  });
+  board.querySelectorAll('[data-drop-status]').forEach(column => {
+    column.addEventListener('dragover', event => {
+      if (!dragged) return;
+      const nextStatus = column.dataset.dropStatus;
+      if (!isManager(dragged) && !['In Progress', 'Submitted'].includes(nextStatus)) return;
+      event.preventDefault();
+      column.classList.add('is-drag-over');
+    });
+    column.addEventListener('dragleave', () => column.classList.remove('is-drag-over'));
+    column.addEventListener('drop', event => {
+      if (!dragged) return;
+      event.preventDefault();
+      column.classList.remove('is-drag-over');
+      const nextStatus = column.dataset.dropStatus;
+      if (nextStatus === dragged.dataset.status || (!isManager(dragged) && !['In Progress', 'Submitted'].includes(nextStatus))) return;
+      const form = document.createElement('form');
+      form.method = 'post';
+      form.action = dragged.dataset.updateUrl;
+      const token = document.querySelector('input[name="csrf_token"]')?.value || '';
+      [["csrf_token", token], ["status", nextStatus]].forEach(([name, value]) => {
+        const input = document.createElement('input'); input.type = 'hidden'; input.name = name; input.value = value; form.appendChild(input);
+      });
+      document.body.appendChild(form);
+      form.submit();
+    });
+  });
+  applyFilters();
+})();
+</script>
+{% endblock %}
