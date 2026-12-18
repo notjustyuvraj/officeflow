@@ -92,11 +92,13 @@ class InteractiveUITests(unittest.TestCase):
         self.assertIn("def google_maps_embed_url", route)
         self.assertIn("task_total=task_total", route)
 
-    def test_design_uses_existing_local_office_image_and_palette(self):
+    def test_design_uses_nfed_background_and_requested_palette(self):
         css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
-        self.assertIn("--navy:#102B55", css)
-        self.assertIn("--gold:#D6AD50", css)
-        self.assertIn("officeflow-innovation-hub.webp", css)
+        self.assertIn("--navy:#2D3755", css)
+        self.assertIn("--brand-highlight:#BC347E", css)
+        self.assertIn("--brand-black:#111111", css)
+        self.assertNotIn("--gold", css)
+        self.assertIn("nfed-coworking-space.webp", css)
         self.assertIn("task-board", css)
         self.assertIn("meeting-calendar-grid", css)
         self.assertIn("@media(max-width:700px)", css)

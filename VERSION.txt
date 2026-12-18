@@ -1,2 +1,1 @@
-OfficeFlow 2.12.4
-Release focus: GitHub repository hygiene, clean environment template, Windows setup validation, documentation and CI checks.
+2.12.8

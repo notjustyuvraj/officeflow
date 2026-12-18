@@ -86,7 +86,9 @@ class ProfileRouteAndTemplateTests(unittest.TestCase):
             pos = APP_TEXT.index(f"def {function_name}(")
             decorators = APP_TEXT[max(0, pos - 180):pos]
             self.assertIn("@login_required", decorators)
-        self.assertIn("SELECT id, username, full_name, role, active, startup_id, email, phone, address, designation, joining_date, profile_photo, session_version, totp_secret, totp_enabled FROM users WHERE id = ?", APP_TEXT)
+        self.assertIn("SELECT id, username, full_name, role, active, startup_id, email, phone, address, designation, joining_date, profile_photo, session_version, totp_secret, totp_enabled, ", APP_TEXT)
+        self.assertIn("AS unread_notification_count", APP_TEXT)
+        self.assertIn("FROM users WHERE id = ?", APP_TEXT)
 
     def test_teammates_directory_is_limited_to_admin_executive_intern(self):
         pos = APP_TEXT.index("def teammates_page(")

@@ -17,7 +17,7 @@ if not exist .venv\Scripts\python.exe (
 call .venv\Scripts\activate.bat
 if errorlevel 1 goto error
 
-python -c "import flask, dotenv, psycopg, supabase, cryptography" >nul 2>&1
+python -c "import flask, dotenv, psycopg, psycopg_pool, supabase, cryptography" >nul 2>&1
 if errorlevel 1 (
     echo Installing OfficeFlow packages. Internet is required for first setup...
     python -m pip install --upgrade pip

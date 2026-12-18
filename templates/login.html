@@ -1,18 +1,18 @@
-{% extends 'base.html' %}{% block title %}Sign in · OfficeFlow{% endblock %}
+{% extends 'base.html' %}{% block title %}Sign in · Navrachna Foundation{% endblock %}
 {% block content %}
 <section class="login-hero">
   <div class="login-story">
-    <img class="login-brand" src="{{ url_for('static', filename='images/officeflow-logo-reverse.svg', v='2.12.3') }}" alt="OfficeFlow — Work, Innovate, Grow">
-    <h1>Ideas grow when the right people move together.</h1>
-    <p>One connected workspace for office operations, intern and executive activity, startup progress and meaningful meetings.</p>
+    <img class="login-brand" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.8') }}" alt="I.T.S Engineering College NFED Navrachna Foundation logo">
+    <h1>Where Ideas, Take Flight.</h1>
+    <p>A connected workspace for startup incubation, mentorship, meetings, tasks and foundation operations.</p>
     <div class="login-story-points">
-      <span>Office operations</span>
       <span>Startup incubation</span>
-      <span>Mentor collaboration</span>
+      <span>Mentorship &amp; guidance</span>
+      <span>Innovation ecosystem</span>
     </div>
   </div>
   <div class="auth-card">
-    <div class="eyebrow">WELCOME BACK</div><h1>Sign in to OfficeFlow</h1>
+    <div class="eyebrow">WELCOME BACK</div><h1>Sign in to the Foundation Portal</h1>
     <p class="muted">Use the username and password created by your administrator.</p>
     <p class="help-text">Intern, executive, founder and mentor accounts are created by an administrator. Use the login details shared with you.</p>
     <form method="post" class="form-stack"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

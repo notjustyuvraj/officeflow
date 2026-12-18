@@ -5,42 +5,37 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BrandIdentityTests(unittest.TestCase):
-    def test_primary_and_reverse_wordmarks_exist(self):
-        images = ROOT / "static" / "images"
-        self.assertTrue((images / "officeflow-logo-primary.svg").is_file())
-        self.assertTrue((images / "officeflow-logo-reverse.svg").is_file())
-
-    def test_symbol_app_icon_and_favicon_exist(self):
+    def test_nfed_logo_assets_exist(self):
         images = ROOT / "static" / "images"
         for filename in (
-            "officeflow-symbol.svg",
-            "officeflow-symbol-reverse.svg",
-            "officeflow-app-icon.svg",
-            "officeflow-app-icon.png",
-            "favicon.svg",
-            "favicon.png",
+            "nfed-official-logo.webp",
+            "nfed-app-icon.png",
+            "nfed-favicon.png",
         ):
             with self.subTest(filename=filename):
                 self.assertTrue((images / filename).is_file())
 
-    def test_base_uses_reverse_logo_and_favicon(self):
+    def test_base_uses_user_supplied_nfed_logo(self):
         base = (ROOT / "templates" / "base.html").read_text(encoding="utf-8")
-        self.assertIn("officeflow-logo-reverse.svg", base)
-        self.assertIn("images/favicon.svg", base)
-        self.assertIn("officeflow-symbol-reverse.svg", base)
-        self.assertIn("officeflow-app-icon.png", base)
-        self.assertIn("v='2.12.3'", base)
+        self.assertIn("nfed-official-logo.webp", base)
+        self.assertIn("nfed-favicon.png", base)
+        self.assertIn("nfed-app-icon.png", base)
+        self.assertIn("Navrachna Foundation", base)
 
-    def test_login_hero_uses_brand_wordmark(self):
+    def test_login_uses_user_supplied_nfed_logo(self):
         login = (ROOT / "templates" / "login.html").read_text(encoding="utf-8")
-        self.assertIn("officeflow-logo-reverse.svg", login)
+        self.assertIn("nfed-official-logo.webp", login)
+        self.assertIn("Where Ideas, Take Flight.", login)
         self.assertIn("login-brand", login)
 
-    def test_brand_palette_is_defined_in_stylesheet(self):
+    def test_requested_palette_is_defined_and_gold_is_removed(self):
         css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
-        self.assertIn("--navy:#102B55", css)
-        self.assertIn("--gold:#D6AD50", css)
-        self.assertIn(".brand-logo", css)
+        self.assertIn("--navy:#2D3755", css)
+        self.assertIn("--blue:#BC347E", css)
+        self.assertIn("--brand-black:#111111", css)
+        self.assertNotIn("--gold", css)
+        self.assertNotIn("#D6AD50", css)
+        self.assertNotIn("#E8C878", css)
 
 
 if __name__ == "__main__":

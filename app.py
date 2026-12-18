@@ -25,6 +25,7 @@ from functools import lru_cache, wraps
 from io import BytesIO, StringIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from threading import Lock
 from urllib.parse import quote, urlparse
 
 from flask import (
@@ -55,6 +56,34 @@ if DATABASE_URL and "sslmode=" not in DATABASE_URL:
     DATABASE_URL += ("&" if "?" in DATABASE_URL else "?") + "sslmode=require"
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+
+# Reuse a small pool of PostgreSQL connections instead of establishing a new
+# TLS connection for every small query. This is especially important when the
+# app and database are deployed in different regions.
+_POSTGRES_POOL = None
+_POSTGRES_POOL_LOCK = Lock()
+
+
+def _get_postgres_pool():
+    global _POSTGRES_POOL
+    if _POSTGRES_POOL is None:
+        with _POSTGRES_POOL_LOCK:
+            if _POSTGRES_POOL is None:
+                try:
+                    from psycopg.rows import dict_row
+                    from psycopg_pool import ConnectionPool
+                except ImportError:
+                    return None
+                max_size = max(2, min(8, int(os.environ.get("DB_POOL_MAX_SIZE", "4"))))
+                _POSTGRES_POOL = ConnectionPool(
+                    conninfo=DATABASE_URL,
+                    min_size=1,
+                    max_size=max_size,
+                    timeout=float(os.environ.get("DB_POOL_TIMEOUT_SECONDS", "10")),
+                    kwargs={"row_factory": dict_row, "connect_timeout": 10},
+                    open=True,
+                )
+    return _POSTGRES_POOL
 
 
 def timezone() -> ZoneInfo:
@@ -129,6 +158,7 @@ app.config.update(
     SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER") or DATABASE_URL or env_flag("FORCE_HTTPS")),
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
     SESSION_REFRESH_EACH_REQUEST=True,
+    SEND_FILE_MAX_AGE_DEFAULT=604800,
 )
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
@@ -570,9 +600,10 @@ def ensure_inventory_schema(db) -> None:
 
 
 class PostgresConnection:
-    """Small adapter so the existing, readable qmark SQL also works with PostgreSQL."""
-    def __init__(self, raw):
+    """Small adapter for qmark SQL and pooled PostgreSQL connections."""
+    def __init__(self, raw, pool=None):
         self.raw = raw
+        self.pool = pool
 
     @staticmethod
     def _sql(statement: str) -> str:
@@ -600,7 +631,10 @@ class PostgresConnection:
         self.raw.rollback()
 
     def close(self):
-        self.raw.close()
+        if self.pool is not None:
+            self.pool.putconn(self.raw)
+        else:
+            self.raw.close()
 
 
 def connect_db():
@@ -610,6 +644,10 @@ def connect_db():
             from psycopg.rows import dict_row
         except ImportError as exc:
             raise RuntimeError("PostgreSQL mode needs psycopg. Install requirements.txt again.") from exc
+        pool = _get_postgres_pool()
+        if pool is not None:
+            return PostgresConnection(pool.getconn(), pool=pool)
+        # Fallback for local environments that have psycopg but not psycopg-pool.
         return PostgresConnection(psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10))
     connection = sqlite3.connect(DB_PATH, timeout=20)
     connection.row_factory = sqlite3.Row
@@ -1218,6 +1256,21 @@ def ensure_extended_schema(db) -> None:
         )
 
 
+def ensure_performance_indexes(db) -> None:
+    """Create additive indexes used by the busiest dashboard and list queries."""
+    statements = (
+        "CREATE INDEX IF NOT EXISTS idx_analytics_event_type_created ON analytics_events(event_type, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_attendance_work_date ON attendance(work_date, check_in)",
+        "CREATE INDEX IF NOT EXISTS idx_reports_work_date ON reports(work_date)",
+        "CREATE INDEX IF NOT EXISTS idx_reports_submitted_at ON reports(submitted_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_tasks_status_due_date ON tasks(status, due_date)",
+        "CREATE INDEX IF NOT EXISTS idx_meetings_status_date ON meetings(status, meeting_date, start_time)",
+        "CREATE INDEX IF NOT EXISTS idx_startups_status ON startups(status)",
+        "CREATE INDEX IF NOT EXISTS idx_startup_milestones_due_status ON startup_milestones(due_date, status)",
+    )
+    for statement in statements:
+        db.execute(statement)
+
 
 def _base32_secret(length: int = 20) -> str:
     return base64.b32encode(secrets.token_bytes(length)).decode("ascii").rstrip("=")
@@ -1469,6 +1522,7 @@ def init_db() -> None:
         ensure_startup_collaboration_schema(db)
         ensure_inventory_schema(db)
         ensure_extended_schema(db)
+        ensure_performance_indexes(db)
     if not DATABASE_URL:
         # SQLite cannot alter a role CHECK constraint in place; this rebuild preserves IDs and links.
         ensure_sqlite_founder_schema(DB_PATH)
@@ -1805,12 +1859,19 @@ def csrf_protect():
 
 @app.before_request
 def load_user() -> None:
+    # Static assets and health probes are public and do not need a user lookup.
+    # Without this guard, every logo/CSS/image request opened a new DB session.
+    if request.endpoint == "static" or request.path == "/health":
+        g.user = None
+        return
     user_id = session.get("user_id")
     g.user = None
     if user_id:
         with db_session() as db:
             g.user = db.execute(
-                "SELECT id, username, full_name, role, active, startup_id, email, phone, address, designation, joining_date, profile_photo, session_version, totp_secret, totp_enabled FROM users WHERE id = ?",
+                "SELECT id, username, full_name, role, active, startup_id, email, phone, address, designation, joining_date, profile_photo, session_version, totp_secret, totp_enabled, "
+                "(SELECT COUNT(*) FROM user_notifications n WHERE n.user_id=users.id AND n.is_read=0) AS unread_notification_count "
+                "FROM users WHERE id = ?",
                 (user_id,),
             ).fetchone()
         if g.user is None or not g.user["active"] or session.get("session_version", -1) != g.user["session_version"]:
@@ -1820,6 +1881,8 @@ def load_user() -> None:
 
 @app.before_request
 def record_page_view():
+    if not env_flag("ENABLE_PAGE_VIEW_ANALYTICS", False):
+        return
     if request.method != "GET" or not getattr(g, "user", None) or request.endpoint in {"static", "health", "profile_photo", "report_attachment", "meeting_attachment_download", "document_download"}:
         return
     route_name = request.url_rule.rule if request.url_rule else request.path[:160]
@@ -1954,17 +2017,12 @@ def duration_hours(check_in: str, check_out: str | None) -> float:
 
 @app.context_processor
 def inject_globals():
-    unread_notifications = 0
-    if getattr(g, "user", None):
-        try:
-            with db_session() as db:
-                unread_notifications = db.execute(
-                    "SELECT COUNT(*) AS n FROM user_notifications WHERE user_id=? AND is_read=0",
-                    (g.user["id"],),
-                ).fetchone()["n"]
-        except Exception:
-            app.logger.exception("Could not load notification count")
-    return {"today": today_text(), "setup_needed": setup_needed(), "cloud_mode": bool(DATABASE_URL),
+    user = getattr(g, "user", None)
+    # Authenticated users prove that the initial Admin setup has already happened.
+    # The unread count is fetched in load_user's existing SELECT, not a second DB call.
+    unread_notifications = user["unread_notification_count"] if user else 0
+    needs_setup = False if user else setup_needed()
+    return {"today": today_text(), "setup_needed": needs_setup, "cloud_mode": bool(DATABASE_URL),
             "unread_notification_count": unread_notifications}
 
 
@@ -2940,25 +2998,44 @@ def analytics_dashboard():
 def admin_dashboard():
     today = today_text()
     with db_session() as db:
-        interns = db.execute("SELECT COUNT(*) AS n FROM users WHERE role='intern' AND active=1").fetchone()["n"]
-        executives = db.execute("SELECT COUNT(*) AS n FROM users WHERE role='executive' AND active=1").fetchone()["n"]
-        present = db.execute("SELECT COUNT(*) AS n FROM attendance WHERE work_date=? AND check_in IS NOT NULL", (today,)).fetchone()["n"]
-        reports = db.execute("SELECT COUNT(*) AS n FROM reports WHERE work_date=?", (today,)).fetchone()["n"]
-        open_tasks = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE status NOT IN ('Completed')").fetchone()["n"]
-        total_tasks = db.execute("SELECT COUNT(*) AS n FROM tasks").fetchone()["n"]
+        # Scalar subqueries fetch all KPI counts in one database round trip.
+        metrics = db.execute(
+            "SELECT "
+            "(SELECT COUNT(*) FROM users WHERE role='intern' AND active=1) AS interns, "
+            "(SELECT COUNT(*) FROM users WHERE role='executive' AND active=1) AS executives, "
+            "(SELECT COUNT(*) FROM attendance WHERE work_date=? AND check_in IS NOT NULL) AS present, "
+            "(SELECT COUNT(*) FROM reports WHERE work_date=?) AS reports, "
+            "(SELECT COUNT(*) FROM tasks WHERE status NOT IN ('Completed')) AS open_tasks, "
+            "(SELECT COUNT(*) FROM tasks) AS total_tasks, "
+            "(SELECT COUNT(*) FROM startups WHERE status='Active') AS active_startups, "
+            "(SELECT COUNT(*) FROM startup_milestones WHERE due_date<>'' AND due_date<? AND status<>'Completed') AS overdue_milestones, "
+            "(SELECT COUNT(*) FROM startup_requirements WHERE status IN ('New','In Review')) AS pending_startup_requirements, "
+            "(SELECT COUNT(*) FROM startup_meeting_requests WHERE status='Pending') AS pending_meeting_requests, "
+            "(SELECT COUNT(*) FROM users WHERE role='mentor' AND active=1) AS active_mentors, "
+            "(SELECT COUNT(*) FROM startups WHERE status='Active' AND mentor_id IS NOT NULL) AS mentored_startups, "
+            "(SELECT COUNT(*) FROM startups WHERE status='Active' AND mentor_id IS NULL) AS unassigned_startups",
+            (today, today, today),
+        ).fetchone()
+        interns = metrics["interns"]
+        executives = metrics["executives"]
+        present = metrics["present"]
+        reports = metrics["reports"]
+        open_tasks = metrics["open_tasks"]
+        total_tasks = metrics["total_tasks"]
+        active_startups = metrics["active_startups"]
+        overdue_milestones = metrics["overdue_milestones"]
+        pending_startup_requirements = metrics["pending_startup_requirements"]
+        pending_meeting_requests = metrics["pending_meeting_requests"]
+        active_mentors = metrics["active_mentors"]
+        mentored_startups = metrics["mentored_startups"]
+        unassigned_startups = metrics["unassigned_startups"]
+
         task_status_rows = db.execute("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
         task_status_counts = {row["status"]: row["n"] for row in task_status_rows}
         completed_tasks = task_status_counts.get("Completed", 0)
         total_staff = interns + executives
         attendance_rate = round((present / total_staff) * 100) if total_staff else 0
         report_rate = round((reports / total_staff) * 100) if total_staff else 0
-        active_startups = db.execute("SELECT COUNT(*) AS n FROM startups WHERE status='Active'").fetchone()["n"]
-        overdue_milestones = db.execute("SELECT COUNT(*) AS n FROM startup_milestones WHERE due_date<>'' AND due_date<? AND status<>'Completed'", (today,)).fetchone()["n"]
-        pending_startup_requirements = db.execute("SELECT COUNT(*) AS n FROM startup_requirements WHERE status IN ('New','In Review')").fetchone()["n"]
-        pending_meeting_requests = db.execute("SELECT COUNT(*) AS n FROM startup_meeting_requests WHERE status='Pending'").fetchone()["n"]
-        active_mentors = db.execute("SELECT COUNT(*) AS n FROM users WHERE role='mentor' AND active=1").fetchone()["n"]
-        mentored_startups = db.execute("SELECT COUNT(*) AS n FROM startups WHERE status='Active' AND mentor_id IS NOT NULL").fetchone()["n"]
-        unassigned_startups = db.execute("SELECT COUNT(*) AS n FROM startups WHERE status='Active' AND mentor_id IS NULL").fetchone()["n"]
         stage_rows = db.execute(
             "SELECT COALESCE(NULLIF(TRIM(stage), ''), 'Not set') AS stage, COUNT(*) AS n "
             "FROM startups WHERE status<>'Archived' GROUP BY COALESCE(NULLIF(TRIM(stage), ''), 'Not set')"
@@ -5056,22 +5133,33 @@ def cleanup_expired_operational_data() -> None:
         db.execute("DELETE FROM password_reset_tokens WHERE expires_at<? OR used_at IS NOT NULL", (time.time() - 2592000,))
 
 
+_ADMIN_HOUSEKEEPING_DAY = None
+_ADMIN_HOUSEKEEPING_LOCK = Lock()
+
+
 @app.before_request
 def daily_backup_and_retention():
-    # Keep housekeeping out of static and anonymous traffic.
-    if request.endpoint == "static" or not getattr(g, "user", None):
+    # Keep housekeeping out of static and anonymous traffic. Cache the once-daily
+    # check in-process so normal Admin navigation does not query the DB repeatedly.
+    global _ADMIN_HOUSEKEEPING_DAY
+    if request.endpoint == "static" or not getattr(g, "user", None) or g.user["role"] != "admin":
         return
-    if g.user["role"] == "admin":
+    current_day = today_text()
+    if _ADMIN_HOUSEKEEPING_DAY == current_day:
+        return
+    with _ADMIN_HOUSEKEEPING_LOCK:
+        if _ADMIN_HOUSEKEEPING_DAY == current_day:
+            return
         run_daily_backup_if_needed()
-        # Retention is performed only with the daily backup check, avoiding a write on every page view.
+        cleanup_key = f"retention-cleanup:{current_day}"
         with db_session() as db:
-            cleanup_key = f"retention-cleanup:{today_text()}"
             done = db.execute("SELECT bucket_key FROM login_limits WHERE bucket_key=?", (cleanup_key,)).fetchone()
         if not done:
             cleanup_expired_operational_data()
             with db_session() as db:
                 db.execute("INSERT INTO login_limits (bucket_key, window_started, attempts, blocked_until) VALUES (?, ?, 1, 0) ON CONFLICT (bucket_key) DO NOTHING",
                            (cleanup_key, time.time()))
+        _ADMIN_HOUSEKEEPING_DAY = current_day
 
 
 @app.errorhandler(400)

@@ -28,7 +28,7 @@ class RepositoryHygieneTests(unittest.TestCase):
     def test_run_script_checks_python_version_and_all_direct_runtime_imports(self):
         content = (ROOT / "run.bat").read_text(encoding="utf-8")
         self.assertIn("(3, 10)", content)
-        for module in ("flask", "dotenv", "psycopg", "supabase", "cryptography"):
+        for module in ("flask", "dotenv", "psycopg", "psycopg_pool", "supabase", "cryptography"):
             with self.subTest(module=module):
                 self.assertIn(module, content)
 

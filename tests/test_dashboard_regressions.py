@@ -52,12 +52,15 @@ class DashboardRegressionTests(unittest.TestCase):
         for value in ("startup_stage_counts", "journey_stages", "sector_rows", "mentored_startups"):
             self.assertIn(value, route)
 
-    def test_visuals_use_local_office_background_and_blue_gold_palette(self):
+    def test_visuals_use_local_nfed_background_and_requested_palette(self):
         css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
-        self.assertIn("officeflow-innovation-hub.webp", css)
-        self.assertIn("--navy:#102B55", css)
-        self.assertIn("--gold:#D6AD50", css)
-        self.assertTrue((ROOT / "static" / "images" / "officeflow-innovation-hub.webp").exists())
+        self.assertIn("nfed-coworking-space.webp", css)
+        self.assertIn("--navy:#2D3755", css)
+        self.assertIn("--brand-highlight:#BC347E", css)
+        self.assertIn("--brand-black:#111111", css)
+        self.assertNotIn("--gold", css)
+        self.assertNotIn("#D6AD50", css)
+        self.assertTrue((ROOT / "static" / "images" / "nfed-coworking-space.webp").exists())
 
 
 if __name__ == "__main__":
