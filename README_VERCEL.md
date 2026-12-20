@@ -1,0 +1,90 @@
+# NFED OfficeFlow 2.12.12 — Vercel deployment package
+
+This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter.
+
+## Important safety properties
+
+- No `.env`, `.git`, `.venv`, SQLite database, instance folder, uploads folder, or backup archives are included.
+- The existing Supabase PostgreSQL database and `officeflow-uploads` Storage bucket remain the system of record.
+- `SECRET_KEY` must be copied from the currently working Render service. OfficeFlow derives its TOTP encryption key from `SECRET_KEY`; generating a different key can make stored TOTP secrets unreadable.
+- Vercel's filesystem is read-only except for temporary `/tmp` storage. The application uses `/tmp` only for scratch paths; persistent files remain in Supabase Storage.
+- Vercel deployment is a parallel deployment. Keep Render running until all Vercel workflows have been tested.
+
+## Vercel configuration
+
+- Flask app entrypoint: root `app.py` (Vercel automatically detects Flask from `requirements.txt`).
+- Python version: 3.12.
+- Function region: `lhr1` (London), matching the current Supabase `eu-west-2` Session Pooler region. Vercel recommends placing functions close to their data source.
+- Static assets are copied to `public/static` for Vercel CDN delivery. Original `static/` remains for Flask template URL compatibility.
+- Database schema initialization is skipped at runtime only when `OFFICEFLOW_SKIP_DB_INIT=true`; run the one-time schema/index initialization against the existing database first.
+- Daily backup/email/retention work is moved out of Admin page requests to a secured daily Vercel Cron endpoint at `/api/cron/daily-operations`.
+
+## Environment variables
+
+Set these in Vercel Project → Settings → Environment Variables. Use Production and Preview scopes deliberately.
+
+Required:
+
+- `DATABASE_URL` — current Supabase Session Pooler URL, port 5432, database `postgres`.
+- `SECRET_KEY` — exact value from the currently working Render service; do not generate a new value.
+- `SUPABASE_URL` — project URL, without `/rest/v1/`.
+- `SUPABASE_SERVICE_ROLE_KEY` — current server-side Supabase secret key (`sb_secret_...`); never prefix with `NEXT_PUBLIC_` or expose to browser code.
+- `SUPABASE_BUCKET=officeflow-uploads`
+- `APP_TIMEZONE=Asia/Kolkata`
+- `FORCE_HTTPS=true`
+- `OFFICEFLOW_SKIP_DB_INIT=true` (only after the one-time schema initialization below has completed).
+- `CRON_SECRET` — a new random secret, at least 32 characters; Vercel Cron sends it as `Authorization: Bearer <CRON_SECRET>`.
+
+Recommended scratch directories (optional; these are also the Vercel defaults in this package):
+
+- `OFFICEFLOW_INSTANCE_DIR=/tmp/officeflow-instance`
+- `OFFICEFLOW_UPLOAD_DIR=/tmp/officeflow-uploads`
+
+Optional email settings (only if SMTP is already configured): `SMTP_HOST`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_USE_TLS=true`.
+
+Do not set `RENDER` in Vercel. Vercel supplies its own `VERCEL` environment variable.
+
+## One-time database schema/index initialization
+
+Before enabling `OFFICEFLOW_SKIP_DB_INIT=true`, apply the latest application schema once from a trusted local copy with your existing `.env` configured to the current Supabase project. From the project root run:
+
+```powershell
+py -3 -c "import app; print('OfficeFlow schema/index initialization completed')"
+```
+
+This imports the app and executes the idempotent `init_db()` routine, including the performance indexes. It modifies schema/index metadata but is intended to preserve existing rows. Do this only after a fresh backup. Do not run the command from a Vercel runtime.
+
+After it succeeds, set `OFFICEFLOW_SKIP_DB_INIT=true` in Vercel so each serverless cold start does not repeat DDL.
+
+## Deploy as a parallel preview first
+
+1. Keep the existing Render service running.
+2. Push this source to a new Git branch such as `vercel-preview`; do not push to the Render production branch yet.
+3. In Vercel, import the existing Git repository and set the Root Directory to the repository root.
+4. Leave the build command and output directory blank; Vercel detects the Flask app from `requirements.txt` and `app.py`.
+5. Add the environment variables for the Preview environment.
+6. Deploy a Preview and check `/health`, login, role dashboards, attendance, meetings, reports, startup workflows, downloads, Storage uploads, and backups.
+7. Only after successful acceptance testing should you choose the Vercel production branch/domain. Keep Render available for rollback.
+
+## Known Vercel limitations to account for
+
+- Function request/response bodies have a default 4.5 MB limit. This app currently permits 10 MB attachments and 100 MB backup restore/download workflows. On Hobby, these large operations will not work through Flask Functions as currently implemented. Pro can opt into a 20 MiB public beta for eligible Python Functions with Fluid Compute, 4 GB Performance memory, and `VERCEL_SUPPORT_LARGE_REQUEST_BODY=1`; that still does not cover 100 MB backup restore. Implement direct-to-Supabase uploads / chunked restore or retain these heavy admin operations on Render before making Vercel primary.
+- Functions are request-driven. Do not rely on in-process background threads or local filesystem persistence.
+- Vercel Hobby is limited to personal or non-commercial use. Confirm the Foundation's use fits the terms; otherwise select Pro.
+
+## Commands
+
+```powershell
+npm install -g vercel
+vercel login
+vercel link
+vercel dev
+```
+
+For a preview deployment (not production):
+
+```powershell
+vercel deploy
+```
+
+Do not run `vercel deploy --prod` until Preview acceptance tests pass and you are ready to cut over.

@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% block title %}Meetings · OfficeFlow{% endblock %}
 {% block content %}
-<div class="page-heading"><div><div class="eyebrow">MEETING RECORDS · TEAM CALENDAR</div><h1>All Meetings</h1><p class="muted">Internal team meetings and confidential startup pitches in one place.</p></div>{% if g.user.role == 'admin' %}<a class="btn btn-primary" href="{{ url_for('new_meeting') }}">＋ Schedule meeting</a>{% endif %}</div>
+<div class="page-heading"><div><div class="eyebrow">MEETING RECORDS · TEAM CALENDAR</div><h1>All Meetings</h1><p class="muted">Internal team meetings and confidential startup pitches in one place.</p></div>{% if g.user.role in ['admin','executive'] %}<a class="btn btn-primary" href="{{ url_for('new_meeting') }}">＋ Schedule meeting</a>{% endif %}</div>
 <div class="meeting-toolbar">
   <nav class="meeting-tabs">
     {% for key, label in [('all','All'),('internal','Internal'),('startup','Startup')] %}<a class="meeting-tab {% if selected_type == key %}active{% endif %}" href="{{ url_for('meetings_page', type=key, q=search, sort=sort) }}">{{ label }}</a>{% endfor %}
@@ -12,7 +12,7 @@
   {% if meetings %}<div class="table-wrap"><table><thead><tr><th>Meeting</th><th>Type</th><th>Date & time</th><th>Location</th><th>Status</th><th></th></tr></thead><tbody>
   {% for meeting in meetings %}<tr data-meeting-item data-meeting-date="{{ meeting.meeting_date }}" data-meeting-title="{{ meeting.title|e }}" data-meeting-time="{{ meeting.start_time }}" data-meeting-type="{{ 'Startup' if meeting.is_startup else 'Internal' }}" data-meeting-url="{{ url_for('meeting_detail', meeting_id=meeting.id) }}">
     <td><b>{{ meeting.title }}</b><small>{{ meeting.agenda[:75] }}{% if meeting.agenda|length > 75 %}…{% endif %}</small></td>
-    <td>{% if meeting.is_startup %}<span class="type-label startup-label">💼 Startup</span>{% if meeting.nda_required and (g.user.role == 'admin' or meeting.created_by == g.user.id) %}<span class="nda-badge">NDA</span>{% endif %}{% else %}<span class="type-label">Internal</span>{% endif %}</td>
+    <td>{% if meeting.is_startup %}<span class="type-label startup-label">💼 Startup</span>{% if meeting.nda_required and (g.user.role in ['admin','executive'] or meeting.created_by == g.user.id) %}<span class="nda-badge">NDA</span>{% endif %}{% else %}<span class="type-label">Internal</span>{% endif %}</td>
     <td>{{ meeting.meeting_date }}<small>{{ meeting.start_time }}–{{ meeting.end_time }}</small></td><td>{{ meeting.location or '—' }}</td><td><span class="status status-{{ meeting.status|lower }}">{{ meeting.status }}</span></td><td><a class="text-link" href="{{ url_for('meeting_detail', meeting_id=meeting.id) }}">Open</a></td>
   </tr>{% endfor %}</tbody></table></div>
   {% else %}<div class="empty-state">No meetings match this filter.</div>{% endif %}
@@ -23,7 +23,7 @@
   <div class="meeting-calendar-grid" id="meeting-calendar-grid" aria-live="polite"></div>
   <div class="calendar-legend"><span><i class="legend-dot legend-internal"></i>Internal</span><span><i class="legend-dot legend-startup"></i>Startup</span></div>
 </section>
-{% if g.user.role == 'admin' %}<p class="muted"><a class="text-link" href="{{ url_for('export_meetings') }}">Download meeting CSV</a> · Investor and NDA details are included only in administrator exports containing startup meetings.</p>{% endif %}
+{% if g.user.role in ['admin','executive'] %}<p class="muted"><a class="text-link" href="{{ url_for('export_meetings') }}">Download meeting CSV</a> · Investor and NDA details are included only in administrator exports containing startup meetings.</p>{% endif %}
 <script>
 (() => {
   const list = document.getElementById('meeting-list-view');

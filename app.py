@@ -41,8 +41,13 @@ from officeflow_security import daily_office_pin, ensure_sqlite_founder_schema, 
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent
-INSTANCE_DIR = Path(os.environ.get("OFFICEFLOW_INSTANCE_DIR", str(BASE_DIR / "instance"))).expanduser().resolve()
-UPLOAD_DIR = Path(os.environ.get("OFFICEFLOW_UPLOAD_DIR", str(BASE_DIR / "uploads"))).expanduser().resolve()
+# Vercel Functions have a read-only deployment filesystem; /tmp is the writable
+# scratch area. Persistent uploads and backups continue to use Supabase Storage.
+IS_VERCEL = bool(os.environ.get("VERCEL"))
+_DEFAULT_INSTANCE_DIR = "/tmp/officeflow-instance" if IS_VERCEL else str(BASE_DIR / "instance")
+_DEFAULT_UPLOAD_DIR = "/tmp/officeflow-uploads" if IS_VERCEL else str(BASE_DIR / "uploads")
+INSTANCE_DIR = Path(os.environ.get("OFFICEFLOW_INSTANCE_DIR", _DEFAULT_INSTANCE_DIR)).expanduser().resolve()
+UPLOAD_DIR = Path(os.environ.get("OFFICEFLOW_UPLOAD_DIR", _DEFAULT_UPLOAD_DIR)).expanduser().resolve()
 DB_PATH = INSTANCE_DIR / "officeflow.db"
 INSTANCE_DIR.mkdir(exist_ok=True)
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -1530,8 +1535,13 @@ def init_db() -> None:
             ensure_user_profile_schema(db)
 
 
-# Initialise tables on startup. Existing SQLite databases are backed up before schema changes.
-init_db()
+# Initialise schema on traditional long-running hosts. On Vercel, run the
+# schema/index upgrade once before deployment, then set OFFICEFLOW_SKIP_DB_INIT=true
+# so each serverless instance does not repeat DDL during cold start.
+if os.environ.get("OFFICEFLOW_SKIP_DB_INIT", "").strip().lower() not in {"1", "true", "yes", "on"}:
+    init_db()
+elif not DATABASE_URL:
+    raise RuntimeError("OFFICEFLOW_SKIP_DB_INIT requires a configured DATABASE_URL.")
 
 
 def supabase_configured() -> bool:
@@ -1683,19 +1693,19 @@ def can_view_meeting(db, meeting, user) -> bool:
         return bool(meeting["is_startup"] and meeting["startup_id"] == user["startup_id"])
     if not meeting["is_startup"]:
         return user["role"] in {"admin", "intern", "executive", "mentor"}
-    if user["role"] == "admin" or meeting["created_by"] == user["id"]:
+    if user["role"] in {"admin", "executive"} or meeting["created_by"] == user["id"]:
         return True
     return is_meeting_attendee(db, meeting["id"], user["id"])
 
 
 def can_view_sensitive_meeting(meeting, user) -> bool:
-    return user["role"] == "admin" or meeting["created_by"] == user["id"]
+    return user["role"] in {"admin", "executive"} or meeting["created_by"] == user["id"]
 
 
 def can_manage_meeting(meeting, user) -> bool:
     if meeting["is_startup"]:
-        return user["role"] == "admin" or meeting["created_by"] == user["id"]
-    return user["role"] == "admin"
+        return user["role"] in {"admin", "executive"} or meeting["created_by"] == user["id"]
+    return user["role"] in {"admin", "executive"} or meeting["created_by"] == user["id"]
 
 
 def add_internal_attendees(db, meeting_id: int, user_ids: list[str], organizer_id: int) -> None:
@@ -2981,7 +2991,7 @@ def audit_log_page():
 
 
 @app.get("/admin/analytics")
-@admin_required
+@admin_or_executive_required
 def analytics_dashboard():
     with db_session() as db:
         page_rows = db.execute("SELECT route_name, COUNT(*) AS hits FROM analytics_events WHERE event_type='page_view' AND created_at>=? GROUP BY route_name ORDER BY hits DESC LIMIT 15",
@@ -2994,7 +3004,7 @@ def analytics_dashboard():
 
 
 @app.route("/admin")
-@admin_required
+@admin_or_executive_required
 def admin_dashboard():
     today = today_text()
     with db_session() as db:
@@ -3184,7 +3194,7 @@ def startups_page():
 
 
 @app.route("/admin/startups/new", methods=["GET", "POST"])
-@admin_required
+@admin_or_executive_required
 def new_startup():
     if request.method == "POST":
         name = request.form.get("name", "").strip()
@@ -3301,7 +3311,7 @@ def startup_detail(startup_id: int):
 
 
 @app.post("/admin/startups/<int:startup_id>/milestones/<int:milestone_id>")
-@admin_required
+@admin_or_executive_required
 def update_startup_milestone(startup_id: int, milestone_id: int):
     status = request.form.get("status", "Not Started")
     if status not in {"Not Started", "In Progress", "Blocked", "Completed"}:
@@ -3316,7 +3326,7 @@ def update_startup_milestone(startup_id: int, milestone_id: int):
 
 
 @app.post("/admin/founders/<int:user_id>/toggle")
-@admin_required
+@admin_or_executive_required
 def toggle_founder(user_id: int):
     with db_session() as db:
         user = db.execute("SELECT * FROM users WHERE id=? AND role='founder'", (user_id,)).fetchone()
@@ -3331,7 +3341,7 @@ def toggle_founder(user_id: int):
 
 
 @app.route("/admin/mentors", methods=["GET", "POST"])
-@admin_required
+@admin_or_executive_required
 def mentors_page():
     if request.method == "POST":
         full_name = request.form.get("full_name", "").strip()[:120]
@@ -3363,7 +3373,7 @@ def mentors_page():
 
 
 @app.post("/admin/mentors/<int:user_id>/toggle")
-@admin_required
+@admin_or_executive_required
 def toggle_mentor(user_id: int):
     with db_session() as db:
         mentor = db.execute("SELECT id, active FROM users WHERE id=? AND role='mentor'", (user_id,)).fetchone()
@@ -3393,7 +3403,7 @@ def mentor_dashboard():
 
 
 @app.route("/admin/startup-requests", methods=["GET", "POST"])
-@admin_required
+@admin_or_executive_required
 def startup_requests_page():
     if request.method == "POST":
         action = request.form.get("action", "")
@@ -3577,7 +3587,7 @@ def meetings_page():
     if g.user["role"] == "founder":
         clauses.append("m.is_startup=TRUE AND m.startup_id=?")
         params.append(g.user["startup_id"])
-    elif g.user["role"] != "admin":
+    elif g.user["role"] not in {"admin", "executive"}:
         clauses.append("(m.is_startup=FALSE OR m.created_by=? OR EXISTS (SELECT 1 FROM meeting_attendees ma WHERE ma.meeting_id=m.id AND ma.user_id=?))")
         params.extend([g.user["id"], g.user["id"]])
     if meeting_type == "internal":
@@ -3585,7 +3595,7 @@ def meetings_page():
     elif meeting_type == "startup":
         clauses.append("m.is_startup=TRUE")
     if search:
-        if g.user["role"] == "admin":
+        if g.user["role"] in {"admin", "executive"}:
             clauses.append("(LOWER(m.title) LIKE ? OR LOWER(m.agenda) LIKE ? OR LOWER(COALESCE(m.investor,'')) LIKE ?)")
             params.extend([f"%{search.lower()}%"] * 3)
         else:
@@ -3598,7 +3608,7 @@ def meetings_page():
 
 
 @app.route("/meetings/new", methods=["GET", "POST"])
-@admin_required
+@admin_or_executive_required
 def new_meeting():
     data = None
     with db_session() as db:
@@ -4127,10 +4137,7 @@ def new_report():
 @admin_or_executive_required
 def admin_reports():
     with db_session() as db:
-        if g.user["role"] == "admin":
-            reports = db.execute("SELECT r.*, u.full_name, u.role FROM reports r JOIN users u ON u.id=r.user_id ORDER BY r.work_date DESC, r.submitted_at DESC").fetchall()
-        else:
-            reports = db.execute("SELECT r.*, u.full_name, u.role FROM reports r JOIN users u ON u.id=r.user_id WHERE u.role='intern' ORDER BY r.work_date DESC, r.submitted_at DESC").fetchall()
+        reports = db.execute("SELECT r.*, u.full_name, u.role FROM reports r JOIN users u ON u.id=r.user_id ORDER BY r.work_date DESC, r.submitted_at DESC").fetchall()
     return render_template("admin_reports.html", reports=reports)
 
 
@@ -4141,10 +4148,7 @@ def report_detail(report_id: int):
         report = db.execute("SELECT r.*, u.full_name, u.role AS submitter_role FROM reports r JOIN users u ON u.id=r.user_id WHERE r.id=?", (report_id,)).fetchone()
         if not report:
             abort(404)
-        can_review_report = (
-            g.user["role"] == "admin"
-            or (g.user["role"] == "executive" and report["submitter_role"] == "intern")
-        )
+        can_review_report = g.user["role"] == "admin" or (g.user["role"] == "executive" and report["user_id"] != g.user["id"])
         if not can_review_report and report["user_id"] != g.user["id"]:
             abort(403)
         if request.method == "POST":
@@ -4170,10 +4174,7 @@ def report_attachment(report_id: int):
         report = db.execute("SELECT r.*, u.role AS submitter_role FROM reports r JOIN users u ON u.id=r.user_id WHERE r.id=?", (report_id,)).fetchone()
     if not report:
         abort(404)
-    can_review_report = (
-        g.user["role"] == "admin"
-        or (g.user["role"] == "executive" and report["submitter_role"] == "intern")
-    )
+    can_review_report = g.user["role"] == "admin" or (g.user["role"] == "executive" and report["user_id"] != g.user["id"])
     if not can_review_report and report["user_id"] != g.user["id"]:
         abort(403)
     if not report["stored_name"]:
@@ -4188,7 +4189,7 @@ def report_attachment(report_id: int):
 
 
 @app.route("/admin/attendance")
-@admin_required
+@admin_or_executive_required
 def admin_attendance():
     month = request.args.get("month", today_text()[:7])
     first, following = next_month_start(month)
@@ -4219,10 +4220,8 @@ def my_attendance():
 @login_required
 def tasks_page():
     with db_session() as db:
-        if g.user["role"] == "admin":
+        if g.user["role"] in {"admin", "executive"}:
             tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date, t.created_at DESC").fetchall()
-        elif g.user["role"] == "executive":
-            tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.assignee_id=? OR (t.created_by=? AND u.role='intern') ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date, t.created_at DESC", (g.user["id"], g.user["id"])).fetchall()
         else:
             tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.assignee_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date", (g.user["id"],)).fetchall()
     can_assign_tasks = g.user["role"] in {"admin", "executive"}
@@ -4234,11 +4233,7 @@ def tasks_page():
 def new_task():
     selected_startup_id = request.values.get("startup_id", "").strip()
     with db_session() as db:
-        if g.user["role"] == "executive":
-            # Executives assign work to Interns only; Admins retain the broader staff assignment option.
-            interns = db.execute("SELECT id, full_name, role FROM users WHERE role='intern' AND active=1 ORDER BY full_name").fetchall()
-        else:
-            interns = db.execute("SELECT id, full_name, role FROM users WHERE role IN ('intern','executive') AND active=1 ORDER BY full_name").fetchall()
+        interns = db.execute("SELECT id, full_name, role FROM users WHERE role IN ('intern','executive') AND active=1 ORDER BY full_name").fetchall()
         startups = db.execute("SELECT id, name FROM startups WHERE status='Active' ORDER BY name").fetchall()
         if selected_startup_id and not any(str(item["id"]) == selected_startup_id for item in startups):
             selected_startup_id = ""
@@ -4261,10 +4256,7 @@ def new_task():
                 priority = "Normal"
             try:
                 assignee_id = int(assignee_id)
-                if g.user["role"] == "executive":
-                    valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role='intern' AND active=1", (assignee_id,)).fetchone()
-                else:
-                    valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role IN ('intern','executive') AND active=1", (assignee_id,)).fetchone()
+                valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role IN ('intern','executive') AND active=1", (assignee_id,)).fetchone()
             except (TypeError, ValueError):
                 valid_assignee = None
             if not title or not valid_assignee or startup_id == -1:
@@ -4287,10 +4279,7 @@ def task_detail(task_id: int):
         task = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.id=?", (task_id,)).fetchone()
         if not task:
             abort(404)
-        can_manage_task = (
-            g.user["role"] == "admin"
-            or (g.user["role"] == "executive" and task["created_by"] == g.user["id"] and task["assignee_role"] == "intern")
-        )
+        can_manage_task = g.user["role"] in {"admin", "executive"}
         if not can_manage_task and task["assignee_id"] != g.user["id"]:
             abort(403)
         if request.method == "POST":
@@ -5139,6 +5128,10 @@ _ADMIN_HOUSEKEEPING_LOCK = Lock()
 
 @app.before_request
 def daily_backup_and_retention():
+    # On Vercel, use the secured daily function schedule below instead of placing
+    # backups and retention cleanup on the first Admin page request of the day.
+    if IS_VERCEL:
+        return
     # Keep housekeeping out of static and anonymous traffic. Cache the once-daily
     # check in-process so normal Admin navigation does not query the DB repeatedly.
     global _ADMIN_HOUSEKEEPING_DAY
@@ -5160,6 +5153,36 @@ def daily_backup_and_retention():
                 db.execute("INSERT INTO login_limits (bucket_key, window_started, attempts, blocked_until) VALUES (?, ?, 1, 0) ON CONFLICT (bucket_key) DO NOTHING",
                            (cleanup_key, time.time()))
         _ADMIN_HOUSEKEEPING_DAY = current_day
+
+
+@app.get("/api/cron/daily-operations")
+def vercel_daily_operations():
+    """Secured daily backup, retention and queued-email task for Vercel Cron."""
+    expected = os.environ.get("CRON_SECRET", "").strip()
+    supplied = request.headers.get("Authorization", "")
+    if not expected or not hmac.compare_digest(supplied, f"Bearer {expected}"):
+        abort(401)
+
+    # Reuse the existing tested maintenance routines without tying them to a user login.
+    g.user = {"id": None, "role": "admin"}
+    emails_sent = dispatch_notification_emails()
+    run_daily_backup_if_needed()
+    today = today_text()
+    with db_session() as db:
+        backup_row = db.execute(
+            "SELECT status, file_name, size_bytes, message FROM backup_runs WHERE backup_date=? AND backup_type='daily'",
+            (today,),
+        ).fetchone()
+    if not backup_row or backup_row["status"] != "Completed":
+        app.logger.error("Vercel daily maintenance backup failed: %s", backup_row["message"] if backup_row else "No backup row")
+        return {"status": "error", "message": backup_row["message"] if backup_row else "Daily backup was not recorded."}, 500
+    cleanup_expired_operational_data()
+    return {
+        "status": "ok",
+        "backup": backup_row["file_name"],
+        "backup_bytes": backup_row["size_bytes"],
+        "emails_sent": emails_sent,
+    }
 
 
 @app.errorhandler(400)

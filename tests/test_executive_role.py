@@ -1,4 +1,4 @@
-"""Regression checks for the Executive role and its Intern-equivalent workspace."""
+"""Regression checks for Executive role and Admin operational parity."""
 import unittest
 from pathlib import Path
 from jinja2 import Environment, FileSystemLoader
@@ -43,10 +43,33 @@ class ExecutiveRoleRegressionTests(unittest.TestCase):
         base = (ROOT / "templates" / "base.html").read_text(encoding="utf-8")
         dashboard = (ROOT / "templates" / "admin_dashboard.html").read_text(encoding="utf-8")
         self.assertIn("executives_page", base)
-        self.assertIn("g.user.role in ['intern', 'executive']", base)
-        self.assertIn("Executive panel", base)
+        self.assertIn("g.user.role in ['admin', 'executive']", base)
+        self.assertIn("url_for('admin_dashboard')", base)
+        self.assertIn("g.user.role == 'admin'", base)
         self.assertIn("Active executives", dashboard)
         self.assertIn("{{ executives }}", dashboard)
+
+
+    def test_admin_and_executive_share_operations_but_admin_only_controls_remain(self):
+        shared_routes = (
+            'def admin_dashboard()', 'def analytics_dashboard()', 'def new_startup()',
+            'def update_startup_milestone(', 'def toggle_founder(', 'def mentors_page()',
+            'def toggle_mentor(', 'def startup_requests_page()', 'def new_meeting()',
+            'def admin_attendance()', 'def admin_reports()', 'def new_task()',
+        )
+        for name in shared_routes:
+            pos = APP.index(name)
+            self.assertIn('@admin_or_executive_required', APP[max(0, pos-160):pos], name)
+        admin_only_routes = (
+            'def interns_page()', 'def executives_page()', 'def office_settings_page()',
+            'def audit_log_page()', 'def backup_page()', 'def backup_restore()',
+            'def notification_delivery_page()', 'def exports_page()',
+        )
+        for name in admin_only_routes:
+            pos = APP.index(name)
+            self.assertIn('@admin_required', APP[max(0, pos-160):pos], name)
+        self.assertIn('can_manage_task = g.user["role"] in {"admin", "executive"}', APP)
+        self.assertIn('return user["role"] in {"admin", "executive"} or meeting["created_by"] == user["id"]', APP)
 
     def test_shared_dashboard_template_shows_role_specific_workspace_name(self):
         template = (ROOT / "templates" / "intern_dashboard.html").read_text(encoding="utf-8")

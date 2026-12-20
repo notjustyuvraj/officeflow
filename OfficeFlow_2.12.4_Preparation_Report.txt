@@ -1,0 +1,36 @@
+OFFICEFLOW 2.12.4 — GITHUB PREPARATION REPORT
+Date: 2026-12-15
+Source: OfficeFlow 2.12.3 Geometric Brand package
+
+CHANGES APPLIED
+- Expanded .gitignore to protect .env variants, secrets, local databases, instance data, uploads, backups, ZIP/archive files, logs, IDE files, Python caches and build output. .env.example remains trackable.
+- Cleared secret/connection values from .env.example while keeping safe defaults and setup notes.
+- Added .gitattributes and .editorconfig.
+- Added GitHub Actions CI for Python 3.12; installs requirements, compiles core Python modules and runs unittest discovery.
+- Added SECURITY.md, CONTRIBUTING.md, GITHUB_UPLOAD_CHECKLIST.md, docs/TESTING.md and docs/PRE_DEPLOYMENT_CHECKLIST.md.
+- Replaced the long version-mixed README with current setup, environment, testing, migration, deployment, backup and security guidance.
+- Moved the brand preview into docs/brand/ and removed outdated per-version test/release report clutter from the source root.
+- Updated run.bat to require Python 3.10+ and verify all direct runtime imports, including cryptography.
+- Updated run_scheduled_backup.bat to use the project's .venv and fail clearly if run.bat has not been used first.
+- Changed the local Flask development server default bind from 0.0.0.0 to 127.0.0.1 to avoid exposing the development server to the whole Wi-Fi network by default. Cloudflare Tunnel can still reach localhost:5000; Render's Gunicorn deployment is unaffected.
+- No database schema or user data changes.
+
+VERIFICATION
+- unittest discovery: 107 total, 106 passed, 1 skipped, 0 failures.
+- Skipped module: tests.test_meetings, which imports the Flask application and skips when runtime dependencies are unavailable.
+- Python AST syntax: 24 files parsed.
+- Jinja templates: 48 parsed.
+- CSS: 572 rules parsed, 0 parser errors.
+- SVG assets: 6 parsed.
+- YAML: render.yaml and .github/workflows/tests.yml parsed.
+- .gitignore checks: .env, .env.local, instance database, backups, uploads, .venv, .vscode, __pycache__, logs and ZIP archives ignored; .env.example not ignored.
+- Source scan: no .env, database, compiled bytecode, private-key file or obvious provider-credential marker included in the package.
+- ZIP integrity verified.
+
+LIMITATIONS
+- Flask and other missing runtime dependencies could not be installed here because package-index DNS/network access was unavailable. Therefore live Flask HTTP route tests were skipped in this environment.
+- No live Render, Supabase, SMTP, browser or physical-device testing was performed during this GitHub-preparation pass.
+- OfficeFlow is designed for one organization; it is not multi-tenant SaaS for unrelated organizations.
+
+NEXT STEP
+Extract the package, run `git init`, inspect `git status`, stage files, inspect `git diff --cached --name-only`, and only then commit/push to a PRIVATE GitHub repository. If any real secret was ever committed previously, rotate it; .gitignore cannot remove it from Git history.
