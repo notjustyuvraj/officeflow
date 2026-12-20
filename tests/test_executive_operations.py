@@ -16,20 +16,19 @@ class ExecutiveOperationsTests(unittest.TestCase):
         self.assertIn("def admin_or_executive_required(view):", APP)
         self.assertIn('g.user["role"] not in {"admin", "executive"}', APP)
 
-    def test_executives_can_assign_tasks_to_interns_only(self):
+    def test_executives_share_full_task_assignment_permissions(self):
         route = between(APP, 'def new_task():', '@app.route("/tasks/<int:task_id>"')
         self.assertIn("@admin_or_executive_required", APP[APP.index('def new_task():') - 150:APP.index('def new_task():')])
-        self.assertIn("WHERE role='intern' AND active=1", route)
-        self.assertIn("role IN ('intern','executive') AND active=1", route)  # Admin retains wider assignment.
-        self.assertIn("g.user[\"role\"] == \"executive\"", route)
+        self.assertIn("role IN ('intern','executive') AND active=1", route)
+        self.assertIn("valid_assignee = db.execute", route)
 
-    def test_executives_can_review_intern_reports_only(self):
+    def test_executives_can_review_all_reports_except_their_own(self):
         report_list = between(APP, 'def admin_reports():', '@app.route("/reports/<int:report_id>"')
         report_detail = between(APP, 'def report_detail(report_id: int):', '@app.get("/reports/<int:report_id>/attachment")')
         attachment = between(APP, 'def report_attachment(report_id: int):', '@app.route("/admin/attendance")')
-        self.assertIn("u.role='intern'", report_list)
-        self.assertIn('report["submitter_role"] == "intern"', report_detail)
-        self.assertIn('report["submitter_role"] == "intern"', attachment)
+        self.assertIn("SELECT r.*, u.full_name, u.role FROM reports", report_list)
+        self.assertIn('report["user_id"] != g.user["id"]', report_detail)
+        self.assertIn('report["user_id"] != g.user["id"]', attachment)
         self.assertIn("can_review_report", report_detail)
 
     def test_executives_can_assign_mentors_but_not_edit_startup_admin_data(self):
@@ -39,13 +38,13 @@ class ExecutiveOperationsTests(unittest.TestCase):
         self.assertIn('action == "assign_mentor"', startup_detail)
         self.assertIn('if g.user["role"] != "admin":', startup_detail)
         self.assertIn("role='mentor' AND active=1", startup_detail)
-        self.assertIn("@admin_required", APP[APP.index('def new_startup():') - 100:APP.index('def new_startup():')])
-        self.assertIn("@admin_required", APP[APP.index('def update_startup_milestone(') - 100:APP.index('def update_startup_milestone(')])
+        self.assertIn("@admin_or_executive_required", APP[APP.index('def new_startup():') - 150:APP.index('def new_startup():')])
+        self.assertIn("@admin_or_executive_required", APP[APP.index('def update_startup_milestone(') - 150:APP.index('def update_startup_milestone(')])
 
     def test_executive_navigation_exposes_reports_and_startups(self):
         base = (ROOT / "templates" / "base.html").read_text(encoding="utf-8")
-        self.assertIn("Review intern reports", base)
-        self.assertIn("Startups &amp; mentors", base)
+        self.assertIn("Reports", base)
+        self.assertIn("Startups", base)
         dashboard = (ROOT / "templates" / "intern_dashboard.html").read_text(encoding="utf-8")
         self.assertIn("Assign intern task", dashboard)
         self.assertIn("Review intern reports", dashboard)

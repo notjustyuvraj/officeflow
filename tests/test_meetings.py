@@ -66,9 +66,19 @@ class MeetingWorkflowTests(unittest.TestCase):
         self.executive = self.login_as(5)
 
     def login_as(self, user_id):
+        """Create a test client with the same versioned session used in production."""
         client = officeflow.app.test_client()
+        with officeflow.db_session() as db:
+            user = db.execute(
+                "SELECT session_version FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        if user is None:
+            raise AssertionError(f"Test user {user_id} does not exist")
+
         with client.session_transaction() as session:
             session["user_id"] = user_id
+            session["session_version"] = user["session_version"]
             session["_csrf_token"] = "test-csrf"
         return client
 

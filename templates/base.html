@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#2D3755">
-  <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/nfed-favicon.png', v='2.12.8') }}">
-  <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/nfed-app-icon.png', v='2.12.8') }}">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/nfed-favicon.png', v='2.12.12') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/nfed-app-icon.png', v='2.12.12') }}">
   <title>{% block title %}Navrachna Foundation Portal{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='2.12.8') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='2.12.12') }}">
 </head>
 <body>
   <header class="topbar">
@@ -18,7 +18,7 @@
     {% endif %}
 
     <a class="brand" href="{{ url_for('index') }}" aria-label="I.T.S Engineering College — Navrachna Foundation for Entrepreneurship Development.">
-      <img class="brand-logo" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.8') }}" alt="I.T.S Engineering College NFED Navrachna Foundation logo">
+      <img class="brand-logo" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.12') }}" alt="I.T.S Engineering College NFED Navrachna Foundation logo">
       <span class="brand-copy"><strong>NFED</strong><small>Navrachna Foundation</small></span>
     </a>
 
@@ -74,33 +74,37 @@
     </a>
 
     <nav class="nav-links" id="nav-links" aria-label="Workspace pages">
-      {% if g.user.role == 'admin' %}
-        <a href="{{ url_for('admin_dashboard') }}" data-nav-label="Dashboard"><span class="nav-item-icon" aria-hidden="true">⌂</span><span>Dashboard</span></a>
+      {% if g.user.role in ['admin', 'executive'] %}
+        <a href="{{ url_for('admin_dashboard') }}" data-nav-label="Dashboard"><span class="nav-item-icon" aria-hidden="true">⌂</span><span>Operations dashboard</span></a>
+        {% if g.user.role == 'executive' %}
+          <a href="{{ url_for('executive_dashboard') }}" data-nav-label="My executive workspace"><span class="nav-item-icon" aria-hidden="true">♙</span><span>My workspace</span></a>
+          <a href="{{ url_for('my_attendance') }}" data-nav-label="My attendance"><span class="nav-item-icon" aria-hidden="true">◷</span><span>My attendance</span></a>
+          <a href="{{ url_for('new_report') }}" data-nav-label="Submit daily report"><span class="nav-item-icon" aria-hidden="true">▤</span><span>Submit daily report</span></a>
+        {% endif %}
         <a href="{{ url_for('meetings_page') }}" data-nav-label="Meetings"><span class="nav-item-icon" aria-hidden="true">▦</span><span>Meetings</span></a>
         <a href="{{ url_for('teammates_page') }}" data-nav-label="Teammates"><span class="nav-item-icon" aria-hidden="true">♧</span><span>Teammates</span></a>
-        <a href="{{ url_for('interns_page') }}" data-nav-label="Interns"><span class="nav-item-icon" aria-hidden="true">♙</span><span>Interns</span></a>
-        <a href="{{ url_for('executives_page') }}" data-nav-label="Executives"><span class="nav-item-icon" aria-hidden="true">◉</span><span>Executives</span></a>
         <a href="{{ url_for('startups_page') }}" data-nav-label="Startups"><span class="nav-item-icon" aria-hidden="true">◈</span><span>Startups</span></a>
         <a href="{{ url_for('mentors_page') }}" data-nav-label="Mentors"><span class="nav-item-icon" aria-hidden="true">✦</span><span>Mentors</span></a>
         <a href="{{ url_for('inventory_page') }}" data-nav-label="Inventory"><span class="nav-item-icon" aria-hidden="true">▣</span><span>Inventory</span></a>
         <a href="{{ url_for('startup_requests_page') }}" data-nav-label="Startup requests"><span class="nav-item-icon" aria-hidden="true">↗</span><span>Requests</span></a>
         <a href="{{ url_for('admin_attendance') }}" data-nav-label="Attendance"><span class="nav-item-icon" aria-hidden="true">◷</span><span>Attendance</span></a>
-        <a href="{{ url_for('office_settings_page') }}" data-nav-label="Office check-in settings"><span class="nav-item-icon" aria-hidden="true">⌖</span><span>Office check-in</span></a>
         <a href="{{ url_for('admin_reports') }}" data-nav-label="Reports"><span class="nav-item-icon" aria-hidden="true">▤</span><span>Reports</span></a>
         <a href="{{ url_for('tasks_page') }}" data-nav-label="Tasks"><span class="nav-item-icon" aria-hidden="true">✓</span><span>Tasks</span></a>
-        <a href="{{ url_for('exports_page') }}" data-nav-label="Exports"><span class="nav-item-icon" aria-hidden="true">⇩</span><span>Exports</span></a>
-        <a href="{{ url_for('backup_page') }}" data-nav-label="Backup and restore"><span class="nav-item-icon" aria-hidden="true">▣</span><span>Backup</span></a>
-      {% elif g.user.role in ['intern', 'executive'] %}
-        <a href="{% if g.user.role == 'executive' %}{{ url_for('executive_dashboard') }}{% else %}{{ url_for('intern_dashboard') }}{% endif %}" data-nav-label="My dashboard"><span class="nav-item-icon" aria-hidden="true">⌂</span><span>{% if g.user.role == 'executive' %}Executive panel{% else %}My dashboard{% endif %}</span></a>
+        <a href="{{ url_for('analytics_dashboard') }}" data-nav-label="Operational analytics"><span class="nav-item-icon" aria-hidden="true">▥</span><span>Analytics</span></a>
+        {% if g.user.role == 'admin' %}
+          <a href="{{ url_for('interns_page') }}" data-nav-label="Intern accounts"><span class="nav-item-icon" aria-hidden="true">♙</span><span>Interns</span></a>
+          <a href="{{ url_for('executives_page') }}" data-nav-label="Executive accounts"><span class="nav-item-icon" aria-hidden="true">◉</span><span>Executives</span></a>
+          <a href="{{ url_for('office_settings_page') }}" data-nav-label="Office check-in settings"><span class="nav-item-icon" aria-hidden="true">⌖</span><span>Office check-in settings</span></a>
+          <a href="{{ url_for('exports_page') }}" data-nav-label="Full data exports"><span class="nav-item-icon" aria-hidden="true">⇩</span><span>Full exports</span></a>
+          <a href="{{ url_for('backup_page') }}" data-nav-label="Backup and restore"><span class="nav-item-icon" aria-hidden="true">▣</span><span>Backup &amp; restore</span></a>
+        {% endif %}
+      {% elif g.user.role == 'intern' %}
+        <a href="{{ url_for('intern_dashboard') }}" data-nav-label="My dashboard"><span class="nav-item-icon" aria-hidden="true">⌂</span><span>My dashboard</span></a>
         <a href="{{ url_for('meetings_page') }}" data-nav-label="Meetings"><span class="nav-item-icon" aria-hidden="true">▦</span><span>Meetings</span></a>
         <a href="{{ url_for('teammates_page') }}" data-nav-label="Teammates"><span class="nav-item-icon" aria-hidden="true">♧</span><span>Teammates</span></a>
         <a href="{{ url_for('my_attendance') }}" data-nav-label="Attendance"><span class="nav-item-icon" aria-hidden="true">◷</span><span>Attendance</span></a>
         <a href="{{ url_for('tasks_page') }}" data-nav-label="Tasks"><span class="nav-item-icon" aria-hidden="true">✓</span><span>Tasks</span></a>
-        {% if g.user.role == 'executive' %}
-          <a href="{{ url_for('admin_reports') }}" data-nav-label="Review intern reports"><span class="nav-item-icon" aria-hidden="true">▤</span><span>Review intern reports</span></a>
-          <a href="{{ url_for('startups_page') }}" data-nav-label="Startup portfolio and mentor assignments"><span class="nav-item-icon" aria-hidden="true">◈</span><span>Startups &amp; mentors</span></a>
-        {% endif %}
-        <a href="{{ url_for('inventory_page') }}" data-nav-label="{% if g.user.role == 'executive' %}Inventory management{% else %}Request items{% endif %}"><span class="nav-item-icon" aria-hidden="true">▣</span><span>{% if g.user.role == 'executive' %}Inventory{% else %}Request items{% endif %}</span></a>
+        <a href="{{ url_for('inventory_page') }}" data-nav-label="Request items"><span class="nav-item-icon" aria-hidden="true">▣</span><span>Request items</span></a>
       {% elif g.user.role == 'founder' %}
         <a href="{{ url_for('founder_dashboard') }}" data-nav-label="Startup dashboard"><span class="nav-item-icon" aria-hidden="true">⌂</span><span>Startup dashboard</span></a>
         <a href="{{ url_for('meetings_page') }}" data-nav-label="Meetings"><span class="nav-item-icon" aria-hidden="true">▦</span><span>Meetings</span></a>
@@ -114,7 +118,6 @@
       {% if g.user.role == 'admin' %}
         <a href="{{ url_for('audit_log_page') }}" data-nav-label="Audit log"><span class="nav-item-icon" aria-hidden="true">◷</span><span>Audit log</span></a>
         <a href="{{ url_for('notification_delivery_page') }}" data-nav-label="Email delivery status"><span class="nav-item-icon" aria-hidden="true">✉</span><span>Email delivery</span></a>
-        <a href="{{ url_for('analytics_dashboard') }}" data-nav-label="Usage analytics"><span class="nav-item-icon" aria-hidden="true">▥</span><span>Analytics</span></a>
       {% endif %}
       <a href="{{ url_for('privacy_policy') }}" data-nav-label="Privacy notice"><span class="nav-item-icon" aria-hidden="true">◉</span><span>Privacy</span></a>
       <p class="nav-no-results" id="nav-no-results" hidden>No pages match your search.</p>
@@ -122,7 +125,7 @@
     </nav>
 
     <div class="sidebar-footer">
-      <img class="sidebar-footer-logo" src="{{ url_for('static', filename='images/nfed-app-icon.png', v='2.12.8') }}" alt="">
+      <img class="sidebar-footer-logo" src="{{ url_for('static', filename='images/nfed-app-icon.png', v='2.12.12') }}" alt="">
       <span><strong>Navrachna Foundation</strong><small>Where Ideas, Take Flight.</small></span>
     </div>
   </aside>
@@ -135,7 +138,7 @@
     {% block content %}{% endblock %}
   </main>
   <footer class="footer">
-    <img class="footer-brand" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.8') }}" alt="Navrachna Foundation — Where Ideas, Take Flight.">
+    <img class="footer-brand" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.12') }}" alt="Navrachna Foundation — Where Ideas, Take Flight.">
   </footer>
   <script>
   (() => {
