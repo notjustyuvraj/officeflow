@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.12.12 — Complete startup profiles and shared founder login
+
+- Added optional extended startup information for Admins and Executives: registered company identity, brand, DPIIT, business/innovation model, funding, website, industry/sub-sector, Udyam, incorporation, tax identifiers and registered address.
+- Added structured founder and co-founder profiles with gender, contact, designation, ownership percentage and personal address fields. Two-founder equity must total 100%; a single-founder option is supported.
+- Added Founder-only profile completion gate. The linked Founder account must complete required company, ownership and supporting-document information before the Founder Portal unlocks. Incomplete or invalid profiles lose completion status.
+- Added one shared Founder login per startup. Both founders use the same username/password and linked account; audit events therefore identify the shared account, not which co-founder performed each action.
+- Added private startup document uploads/downloads and database backup/restore plus local-to-Supabase migration support for founder records and uploaded documents.
+- PAN, GST, TAN and Aadhaar values are encrypted at rest and are not re-displayed in form fields after saving. Preserve the existing `SECRET_KEY`; changing it makes these encrypted values unreadable.
+- Added Supabase migration `migrations/20261221_startup_profile_completion.sql`. Apply it once before deploying where `OFFICEFLOW_SKIP_DB_INIT=true`.
+
+
 ## 2.12.11 — Leave management
 
 - Added leave requests for Interns and Executives, with date validation, full-day/half-day options, reasons and optional supporting files.

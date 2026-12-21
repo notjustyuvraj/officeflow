@@ -914,6 +914,99 @@ def ensure_startup_collaboration_schema(db) -> None:
         db.executescript(SQLITE_COLLABORATION_TABLES)
 
 
+
+def ensure_startup_profile_schema(db) -> None:
+    """Add rich startup profile fields and two-founder/private-document records."""
+    definitions = {
+        "registered_name": "TEXT NOT NULL DEFAULT ''",
+        "brand_name": "TEXT NOT NULL DEFAULT ''",
+        "company_email": "TEXT NOT NULL DEFAULT ''",
+        "company_mobile": "TEXT NOT NULL DEFAULT ''",
+        "dpiit_recognition_number": "TEXT NOT NULL DEFAULT ''",
+        "business_concept": "TEXT NOT NULL DEFAULT ''",
+        "innovation_type": "TEXT NOT NULL DEFAULT ''",
+        "innovation_model": "TEXT NOT NULL DEFAULT ''",
+        "funding_grants": "TEXT NOT NULL DEFAULT ''",
+        "website_url": "TEXT NOT NULL DEFAULT ''",
+        "industry_group": "TEXT NOT NULL DEFAULT ''",
+        "sub_sector": "TEXT NOT NULL DEFAULT ''",
+        "udyog_aadhaar_number": "TEXT NOT NULL DEFAULT ''",
+        "nature_of_entity": "TEXT NOT NULL DEFAULT ''",
+        "ipr_applied": "TEXT NOT NULL DEFAULT ''",
+        "incorporation_number": "TEXT NOT NULL DEFAULT ''",
+        "incorporation_date": "TEXT NOT NULL DEFAULT ''",
+        "registered_address": "TEXT NOT NULL DEFAULT ''",
+        "registered_state": "TEXT NOT NULL DEFAULT ''",
+        "registered_city": "TEXT NOT NULL DEFAULT ''",
+        "registered_tehsil": "TEXT NOT NULL DEFAULT ''",
+        "pincode": "TEXT NOT NULL DEFAULT ''",
+        "entity_pan_encrypted": "TEXT NOT NULL DEFAULT ''",
+        "gst_number_encrypted": "TEXT NOT NULL DEFAULT ''",
+        "tan_number_encrypted": "TEXT NOT NULL DEFAULT ''",
+        "single_founder": "INTEGER NOT NULL DEFAULT 0",
+        "profile_completed_at": "TEXT DEFAULT NULL",
+    }
+    if DATABASE_URL:
+        columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='startups'"
+        ).fetchall()}
+        for name, definition in definitions.items():
+            if name not in columns:
+                db.execute(f"ALTER TABLE startups ADD COLUMN {name} {definition}")
+        db.execute("""CREATE TABLE IF NOT EXISTS startup_founders (
+            id BIGSERIAL PRIMARY KEY,
+            startup_id BIGINT NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+            founder_order INTEGER NOT NULL CHECK(founder_order IN (1, 2)),
+            full_name TEXT NOT NULL DEFAULT '', gender TEXT NOT NULL DEFAULT '',
+            mobile TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+            pan_encrypted TEXT NOT NULL DEFAULT '', aadhaar_encrypted TEXT NOT NULL DEFAULT '',
+            designation TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+            equity_percent DOUBLE PRECISION,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            UNIQUE(startup_id, founder_order)
+        )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS startup_documents (
+            id BIGSERIAL PRIMARY KEY,
+            startup_id BIGINT NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+            document_type TEXT NOT NULL,
+            upload_name TEXT NOT NULL,
+            stored_name TEXT NOT NULL,
+            content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+            uploaded_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(startup_id, document_type)
+        )""")
+    else:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(startups)").fetchall()}
+        for name, definition in definitions.items():
+            if name not in columns:
+                db.execute(f"ALTER TABLE startups ADD COLUMN {name} {definition}")
+        db.execute("""CREATE TABLE IF NOT EXISTS startup_founders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            startup_id INTEGER NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+            founder_order INTEGER NOT NULL CHECK(founder_order IN (1, 2)),
+            full_name TEXT NOT NULL DEFAULT '', gender TEXT NOT NULL DEFAULT '',
+            mobile TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+            pan_encrypted TEXT NOT NULL DEFAULT '', aadhaar_encrypted TEXT NOT NULL DEFAULT '',
+            designation TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+            equity_percent REAL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            UNIQUE(startup_id, founder_order)
+        )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS startup_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            startup_id INTEGER NOT NULL REFERENCES startups(id) ON DELETE CASCADE,
+            document_type TEXT NOT NULL,
+            upload_name TEXT NOT NULL,
+            stored_name TEXT NOT NULL,
+            content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+            uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(startup_id, document_type)
+        )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_startup_founders_startup ON startup_founders(startup_id, founder_order)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_startup_documents_startup ON startup_documents(startup_id, document_type)")
+
 def ensure_postgres_founder_schema(db) -> None:
     """Upgrade an existing Supabase users table to support startup founder accounts."""
     db.execute("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check")
@@ -1337,6 +1430,353 @@ def decrypt_totp_secret(value: str) -> str:
         return ""
 
 
+
+STARTUP_PROFILE_TEXT_FIELDS = (
+    "registered_name", "brand_name", "company_email", "company_mobile", "dpiit_recognition_number",
+    "business_concept", "innovation_type", "innovation_model", "funding_grants", "website_url",
+    "industry_group", "sub_sector", "udyog_aadhaar_number", "nature_of_entity", "ipr_applied",
+    "incorporation_number", "incorporation_date", "registered_address", "registered_state",
+    "registered_city", "registered_tehsil", "pincode",
+)
+STARTUP_PROFILE_SENSITIVE_FIELDS = ("entity_pan", "gst_number", "tan_number")
+STARTUP_DOCUMENT_FIELDS = (
+    ("startup_logo", "Startup logo"),
+    ("dpiit_certificate", "DPIIT recognition certificate"),
+    ("pitch_deck", "Pitch deck"),
+    ("aoa", "Articles of Association (AoA)"),
+    ("moa", "Memorandum of Association (MoA)"),
+    ("incorporation_certificate", "Company incorporation certificate"),
+    ("entity_pan", "Company PAN card"),
+    ("entity_gst", "Company GST certificate"),
+    ("entity_tan", "Company TAN certificate (when applicable)"),
+    ("udyog_aadhaar", "Udyog Aadhaar / Udyam certificate (when applicable)"),
+    ("founder1_pan", "Founder 1 PAN card"),
+    ("founder1_aadhaar", "Founder 1 Aadhaar card"),
+    ("founder1_share", "Founder 1 share certificate"),
+    ("founder2_pan", "Co-founder PAN card"),
+    ("founder2_aadhaar", "Co-founder Aadhaar card"),
+    ("founder2_share", "Co-founder share certificate"),
+)
+
+
+def _startup_profile_fernet() -> Fernet:
+    """Encrypt personal/company identifiers at rest; keep SECRET_KEY stable."""
+    material = hashlib.sha256((app.config["SECRET_KEY"] + ":startup-profile-v1").encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(material))
+
+
+def encrypt_startup_identifier(value: str) -> str:
+    value = (value or "").strip()
+    if not value:
+        return ""
+    return "enc:" + _startup_profile_fernet().encrypt(value.encode("utf-8")).decode("ascii")
+
+
+def decrypt_startup_identifier(value: str) -> str:
+    if not value:
+        return ""
+    if not value.startswith("enc:"):
+        return value
+    try:
+        return _startup_profile_fernet().decrypt(value[4:].encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeDecodeError):
+        app.logger.error("Startup profile identifier could not be decrypted; preserve the original SECRET_KEY.")
+        return ""
+
+
+def startup_profile_required_documents(single_founder: bool, tan_number: str = "", udyog_number: str = "") -> set[str]:
+    required = {
+        "startup_logo", "dpiit_certificate", "pitch_deck", "aoa", "moa", "incorporation_certificate",
+        "entity_pan", "entity_gst", "founder1_pan", "founder1_aadhaar", "founder1_share",
+    }
+    if not single_founder:
+        required.update({"founder2_pan", "founder2_aadhaar", "founder2_share"})
+    if tan_number.strip().lower() not in {"", "na", "n/a", "not applicable"}:
+        required.add("entity_tan")
+    if udyog_number.strip().lower() not in {"", "na", "n/a", "not applicable"}:
+        required.add("udyog_aadhaar")
+    return required
+
+
+def startup_profile_missing_fields(startup, founders, documents) -> list[str]:
+    """Return required fields/documents still missing before founder portal unlocks."""
+    missing = []
+    required = {
+        "name": "Startup name", "registered_name": "Registered company name", "brand_name": "Brand name",
+        "company_email": "Company email", "company_mobile": "Company mobile number",
+        "dpiit_recognition_number": "DPIIT recognition number", "stage": "Startup stage", "sector": "Sector",
+        "industry_group": "Industry group", "sub_sector": "Sub-sector (enter Not Applicable if none)",
+        "udyog_aadhaar_number": "Udyog Aadhaar / Udyam number (enter NA if not applicable)",
+        "business_concept": "Business concept", "innovation_type": "Innovation type",
+        "innovation_model": "Innovation model", "funding_grants": "Funding / grants received",
+        "website_url": "Website URL", "nature_of_entity": "Nature of entity", "ipr_applied": "IPR application status",
+        "incorporation_number": "Company incorporation / registration number", "incorporation_date": "Incorporation date",
+        "registered_address": "Registered address", "registered_state": "Registered state",
+        "registered_city": "Registered city / district", "registered_tehsil": "Registered tehsil",
+        "pincode": "Registered address PIN code",
+    }
+    for key, label in required.items():
+        if not str(startup.get(key) or "").strip():
+            missing.append(label)
+    for key, label in (("entity_pan_encrypted", "Company PAN number"), ("gst_number_encrypted", "Company GST number"), ("tan_number_encrypted", "Company TAN number (enter NA if not applicable)")):
+        if not str(startup.get(key) or "").strip():
+            missing.append(label)
+    if startup.get("company_email") and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", startup["company_email"]):
+        missing.append("Valid company email")
+    if startup.get("website_url"):
+        parsed = urlparse(startup["website_url"] if "://" in startup["website_url"] else "https://" + startup["website_url"])
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            missing.append("Valid website URL")
+    if startup.get("incorporation_date") and not _is_valid_iso_date(startup["incorporation_date"]):
+        missing.append("Valid incorporation date")
+    if startup.get("pincode") and not re.fullmatch(r"\d{6}", str(startup["pincode"])):
+        missing.append("Valid 6-digit PIN code")
+    entity_pan_encrypted = str(startup.get("entity_pan_encrypted") or "")
+    gst_number_encrypted = str(startup.get("gst_number_encrypted") or "")
+    tan_number_encrypted = str(startup.get("tan_number_encrypted") or "")
+    entity_pan = decrypt_startup_identifier(entity_pan_encrypted).upper()
+    gst_number = decrypt_startup_identifier(gst_number_encrypted).upper()
+    tan_number = decrypt_startup_identifier(tan_number_encrypted).upper()
+    if entity_pan_encrypted and not entity_pan:
+        missing.append("Re-enter company PAN number (saved value cannot be decrypted)")
+    elif entity_pan and not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", entity_pan):
+        missing.append("Valid company PAN number")
+    if gst_number_encrypted and not gst_number:
+        missing.append("Re-enter company GST number (saved value cannot be decrypted)")
+    elif gst_number and not re.fullmatch(r"[0-9A-Z]{15}", gst_number):
+        missing.append("Valid 15-character GST number")
+    if tan_number_encrypted and not tan_number:
+        missing.append("Re-enter company TAN number or NA (saved value cannot be decrypted)")
+    elif tan_number.lower() not in {"na", "n/a", "not applicable", ""} and not re.fullmatch(r"[A-Z]{4}[0-9]{5}[A-Z]", tan_number):
+        missing.append("Valid company TAN number or NA")
+    if startup.get("company_mobile") and not 10 <= len(re.sub(r"\D", "", startup["company_mobile"])) <= 15:
+        missing.append("Valid company mobile number")
+    if startup.get("ipr_applied") not in {"Yes", "No"}:
+        missing.append("IPR application status")
+
+    single = bool(startup.get("single_founder"))
+    expected_count = 1 if single else 2
+    if len(founders) < expected_count:
+        missing.append("Founder / co-founder details")
+    equity_total = 0.0
+    for order in range(1, expected_count + 1):
+        founder = next((item for item in founders if int(item.get("founder_order") or 0) == order), None)
+        label = "Founder" if order == 1 else "Co-founder"
+        if not founder:
+            missing.append(f"{label} details")
+            continue
+        for field, field_label in (("full_name", "name"), ("gender", "gender"), ("mobile", "mobile number"),
+                                   ("email", "email"), ("pan_encrypted", "PAN number"),
+                                   ("aadhaar_encrypted", "Aadhaar number"), ("designation", "designation / role"),
+                                   ("address", "address"), ("equity_percent", "equity percentage")):
+            if founder.get(field) is None or str(founder.get(field) or "").strip() == "":
+                missing.append(f"{label} {field_label}")
+        try:
+            equity_total += float(founder.get("equity_percent") or 0)
+        except (TypeError, ValueError):
+            pass
+        if founder.get("email") and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", founder["email"]):
+            missing.append(f"Valid {label.lower()} email")
+        founder_pan_encrypted = str(founder.get("pan_encrypted") or "")
+        founder_aadhaar_encrypted = str(founder.get("aadhaar_encrypted") or "")
+        founder_pan = decrypt_startup_identifier(founder_pan_encrypted).upper()
+        founder_aadhaar = re.sub(r"\s+", "", decrypt_startup_identifier(founder_aadhaar_encrypted))
+        if founder_pan_encrypted and not founder_pan:
+            missing.append(f"Re-enter {label.lower()} PAN number (saved value cannot be decrypted)")
+        elif founder_pan and not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", founder_pan):
+            missing.append(f"Valid {label.lower()} PAN number")
+        if founder_aadhaar_encrypted and not founder_aadhaar:
+            missing.append(f"Re-enter {label.lower()} Aadhaar number (saved value cannot be decrypted)")
+        elif founder_aadhaar and not re.fullmatch(r"\d{12}", founder_aadhaar):
+            missing.append(f"Valid {label.lower()} 12-digit Aadhaar number")
+        if founder.get("mobile") and not 10 <= len(re.sub(r"\D", "", founder["mobile"])) <= 15:
+            missing.append(f"Valid {label.lower()} mobile number")
+        try:
+            equity = float(founder.get("equity_percent") or 0)
+            if not 0 <= equity <= 100:
+                missing.append(f"{label} equity must be between 0 and 100")
+        except (TypeError, ValueError):
+            missing.append(f"Valid {label.lower()} equity percentage")
+    if expected_count == 1 and equity_total and abs(equity_total - 100.0) > 0.01:
+        missing.append("Founder equity must equal 100% for a single-founder startup")
+    elif expected_count == 2 and len(founders) >= 2 and abs(equity_total - 100.0) > 0.01:
+        missing.append("Founder and co-founder equity must total 100%")
+
+    for doc_type in startup_profile_required_documents(single, decrypt_startup_identifier(startup.get("tan_number_encrypted", "")), startup.get("udyog_aadhaar_number", "")):
+        if doc_type not in documents:
+            label = dict(STARTUP_DOCUMENT_FIELDS).get(doc_type, doc_type.replace("_", " ").title())
+            missing.append(f"Upload: {label}")
+    return list(dict.fromkeys(missing))
+
+
+def store_startup_profile_document(file_storage, startup_id: int, document_type: str) -> tuple[str, str, str]:
+    original = secure_filename(file_storage.filename or "")
+    if not original or not allowed_file(original):
+        raise ValueError("Use a supported PDF, Office document, image, text, CSV or ZIP file.")
+    content = file_storage.read(MAX_UPLOAD_BYTES + 1)
+    if not content:
+        raise ValueError("The selected document is empty.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise ValueError("Startup profile documents must be 10 MB or smaller.")
+    suffix = Path(original).suffix.lower()
+    stored = f"startup-{startup_id}-{document_type}-{uuid.uuid4().hex}{suffix}"
+    content_type = file_storage.mimetype or mimetypes.guess_type(original)[0] or "application/octet-stream"
+    if DATABASE_URL:
+        key = f"startup_documents/{startup_id}/{stored}"
+        storage_upload(key, content, content_type)
+    else:
+        key = stored
+        (UPLOAD_DIR / stored).write_bytes(content)
+    return original, key, content_type
+
+
+def load_startup_profile_form_data(db, startup_id: int):
+    startup_row = db.execute("SELECT * FROM startups WHERE id=?", (startup_id,)).fetchone()
+    if not startup_row:
+        return None, [{"founder_order": 1}, {"founder_order": 2}], {}
+    startup = dict(startup_row)
+    # Do not render full PAN/GST/TAN values back to the browser. Blank inputs mean
+    # "keep the encrypted value already saved"; the completion validator decrypts
+    # server-side only when it needs to validate format or applicability.
+    for source, target in (("entity_pan_encrypted", "entity_pan"), ("gst_number_encrypted", "gst_number"), ("tan_number_encrypted", "tan_number")):
+        startup[target] = ""
+        startup[f"has_{target}"] = bool(decrypt_startup_identifier(startup.get(source, "")))
+    rows = db.execute("SELECT * FROM startup_founders WHERE startup_id=? ORDER BY founder_order", (startup_id,)).fetchall()
+    by_order = {int(row["founder_order"]): dict(row) for row in rows}
+    founders = []
+    for order in (1, 2):
+        founder = by_order.get(order, {"founder_order": order})
+        # Sensitive founder identifiers are never prefilled into the page.
+        # Existing encrypted values are preserved unless a new value is submitted.
+        founder["pan_number"] = ""
+        founder["aadhaar_number"] = ""
+        founder["has_pan_number"] = bool(decrypt_startup_identifier(founder.get("pan_encrypted", "")))
+        founder["has_aadhaar_number"] = bool(decrypt_startup_identifier(founder.get("aadhaar_encrypted", "")))
+        founders.append(founder)
+    docs = {row["document_type"]: dict(row) for row in db.execute(
+        "SELECT * FROM startup_documents WHERE startup_id=? ORDER BY document_type", (startup_id,)
+    ).fetchall()}
+    return startup, founders, docs
+
+
+def save_startup_profile(db, startup_id: int, actor_id: int, actor_role: str, founder_required: bool) -> list[str]:
+    """Save submitted company/founder data and private files; return outstanding items."""
+    startup_row = db.execute("SELECT * FROM startups WHERE id=?", (startup_id,)).fetchone()
+    if not startup_row:
+        abort(404)
+    current = dict(startup_row)
+    updates = {}
+    for field in STARTUP_PROFILE_TEXT_FIELDS:
+        value = request.form.get(field, "").strip()[:8000]
+        if founder_required or value:
+            updates[field] = value
+    # Admin/Executive blank fields mean "not supplied" and must not erase founder-entered information.
+    for field in STARTUP_PROFILE_SENSITIVE_FIELDS:
+        value = request.form.get(field, "").strip()
+        target = {"entity_pan": "entity_pan_encrypted", "gst_number": "gst_number_encrypted", "tan_number": "tan_number_encrypted"}[field]
+        if value:
+            updates[target] = encrypt_startup_identifier(value)
+        elif founder_required:
+            updates[target] = current.get(target, "")
+    if founder_required or request.form.get("name", "").strip():
+        updates["name"] = request.form.get("name", current.get("name", "")).strip()[:160]
+    if founder_required or request.form.get("stage", "").strip():
+        updates["stage"] = request.form.get("stage", current.get("stage", "")).strip()[:80]
+    if founder_required or request.form.get("sector", "").strip():
+        updates["sector"] = request.form.get("sector", current.get("sector", "")).strip()[:160]
+    if founder_required or request.form.get("summary", "").strip():
+        updates["summary"] = request.form.get("business_concept", request.form.get("summary", "")).strip()[:8000]
+    if founder_required or "single_founder" in request.form:
+        updates["single_founder"] = 1 if "1" in request.form.getlist("single_founder") else 0
+    if updates:
+        assignments = ", ".join(f"{key}=?" for key in updates)
+        db.execute(f"UPDATE startups SET {assignments} WHERE id=?", tuple(updates.values()) + (startup_id,))
+
+    single = bool(updates.get("single_founder", current.get("single_founder", 0)))
+    for order in (1, 2):
+        if order == 2 and single:
+            continue
+        prefix = f"founder{order}_"
+        fields = {
+            "full_name": request.form.get(prefix + "full_name", "").strip()[:160],
+            "gender": request.form.get(prefix + "gender", "").strip()[:40],
+            "mobile": request.form.get(prefix + "mobile", "").strip()[:40],
+            "email": request.form.get(prefix + "email", "").strip().lower()[:254],
+            "designation": request.form.get(prefix + "designation", "").strip()[:120],
+            "address": request.form.get(prefix + "address", "").strip()[:1000],
+        }
+        pan = request.form.get(prefix + "pan_number", "").strip().upper()
+        aadhaar = re.sub(r"\s+", "", request.form.get(prefix + "aadhaar_number", ""))
+        if pan:
+            fields["pan_encrypted"] = encrypt_startup_identifier(pan)
+        if aadhaar:
+            fields["aadhaar_encrypted"] = encrypt_startup_identifier(aadhaar)
+        equity_raw = request.form.get(prefix + "equity_percent", "").strip()
+        try:
+            fields["equity_percent"] = float(equity_raw) if equity_raw else None
+        except ValueError:
+            fields["equity_percent"] = None
+        existing = db.execute("SELECT * FROM startup_founders WHERE startup_id=? AND founder_order=?", (startup_id, order)).fetchone()
+        if founder_required or any(value not in ("", None) for key, value in fields.items() if key != "equity_percent") or fields["equity_percent"] is not None:
+            if existing and not founder_required:
+                old = dict(existing)
+                for key in ("full_name", "gender", "mobile", "email", "designation", "address"):
+                    if not fields[key]:
+                        fields[key] = old.get(key, "")
+                for key in ("pan_encrypted", "aadhaar_encrypted"):
+                    if key not in fields:
+                        fields[key] = old.get(key, "")
+                if fields["equity_percent"] is None:
+                    fields["equity_percent"] = old.get("equity_percent")
+            fields.setdefault("pan_encrypted", dict(existing).get("pan_encrypted", "") if existing else "")
+            fields.setdefault("aadhaar_encrypted", dict(existing).get("aadhaar_encrypted", "") if existing else "")
+            now = now_text()
+            db.execute("""INSERT INTO startup_founders
+                (startup_id, founder_order, full_name, gender, mobile, email, pan_encrypted, aadhaar_encrypted,
+                 designation, address, equity_percent, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (startup_id, founder_order) DO UPDATE SET
+                 full_name=excluded.full_name, gender=excluded.gender, mobile=excluded.mobile, email=excluded.email,
+                 pan_encrypted=excluded.pan_encrypted, aadhaar_encrypted=excluded.aadhaar_encrypted,
+                 designation=excluded.designation, address=excluded.address, equity_percent=excluded.equity_percent,
+                 updated_at=excluded.updated_at""",
+                (startup_id, order, fields["full_name"], fields["gender"], fields["mobile"], fields["email"],
+                 fields["pan_encrypted"], fields["aadhaar_encrypted"], fields["designation"], fields["address"],
+                 fields["equity_percent"], now, now))
+
+    # A founder's account is shared by both co-founders; retain one portal login for this startup.
+    first_name = request.form.get("founder1_full_name", "").strip()
+    first_email = request.form.get("founder1_email", "").strip().lower()
+    if first_name or first_email:
+        db.execute("UPDATE startups SET founder_name=?, founder_email=? WHERE id=?",
+                   (first_name or current.get("founder_name", ""), first_email or current.get("founder_email", ""), startup_id))
+
+    for document_type, _label in STARTUP_DOCUMENT_FIELDS:
+        upload = request.files.get(document_type)
+        if not upload or not upload.filename:
+            continue
+        if document_type.startswith("founder2_") and single:
+            continue
+        upload_name, stored_name, content_type = store_startup_profile_document(upload, startup_id, document_type)
+        db.execute("""INSERT INTO startup_documents
+            (startup_id, document_type, upload_name, stored_name, content_type, uploaded_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (startup_id, document_type) DO UPDATE SET
+             upload_name=excluded.upload_name, stored_name=excluded.stored_name,
+             content_type=excluded.content_type, uploaded_by=excluded.uploaded_by, created_at=excluded.created_at""",
+            (startup_id, document_type, upload_name, stored_name, content_type, actor_id, now_text()))
+
+    startup, founders, docs = load_startup_profile_form_data(db, startup_id)
+    missing = startup_profile_missing_fields(startup, founders, docs)
+    if missing:
+        # Never leave a profile marked complete when any required field/document
+        # becomes invalid, regardless of whether the change came from a Founder,
+        # Admin or Executive.
+        db.execute("UPDATE startups SET profile_completed_at=NULL WHERE id=?", (startup_id,))
+    elif founder_required:
+        db.execute("UPDATE startups SET profile_completed_at=COALESCE(profile_completed_at, ?) WHERE id=?", (now_text(), startup_id))
+    return missing
+
 def totp_uri(secret: str, username: str) -> str:
     label = quote(f"OfficeFlow:{username}")
     issuer = quote("OfficeFlow")
@@ -1558,6 +1998,7 @@ def init_db() -> None:
             ensure_postgres_founder_schema(db)
             ensure_user_profile_schema(db)
         ensure_startup_collaboration_schema(db)
+        ensure_startup_profile_schema(db)
         ensure_inventory_schema(db)
         ensure_extended_schema(db)
         ensure_performance_indexes(db)
@@ -1951,13 +2392,37 @@ def load_user() -> None:
         with db_session() as db:
             g.user = db.execute(
                 "SELECT id, username, full_name, role, active, startup_id, email, phone, address, designation, joining_date, profile_photo, session_version, totp_secret, totp_enabled, "
-                "(SELECT COUNT(*) FROM user_notifications n WHERE n.user_id=users.id AND n.is_read=0) AS unread_notification_count "
+                "(SELECT COUNT(*) FROM user_notifications n WHERE n.user_id=users.id AND n.is_read=0) AS unread_notification_count, "
+                "(SELECT COALESCE(s.profile_completed_at, '') FROM startups s WHERE s.id=users.startup_id) AS startup_profile_completed_at, "
+                "CASE WHEN users.role='founder' THEN (SELECT COUNT(*) FROM users shared_founders WHERE shared_founders.role='founder' AND shared_founders.startup_id=users.startup_id AND shared_founders.active=1) ELSE 0 END AS active_founder_account_count "
                 "FROM users WHERE id = ?",
                 (user_id,),
             ).fetchone()
         if g.user is None or not g.user["active"] or session.get("session_version", -1) != g.user["session_version"]:
             session.clear()
             g.user = None
+
+
+@app.before_request
+def enforce_founder_profile_completion():
+    """Keep a founder account in profile setup until the linked startup is complete."""
+    user = getattr(g, "user", None)
+    if not user or user["role"] != "founder":
+        return
+    if user["startup_id"] and int(user["active_founder_account_count"] or 0) > 1:
+        if request.endpoint in {"logout", "static", "health"}:
+            return
+        session.clear()
+        flash("This startup currently has more than one active Founder login. Ask an Admin to disable duplicate Founder accounts and keep one shared login for both founders, then sign in again.", "error")
+        return redirect(url_for("login"))
+    allowed = {
+        "static", "health", "founder_complete_profile", "logout", "change_password",
+        "account_security", "my_profile", "my_activity", "my_data_export",
+    }
+    if request.endpoint in allowed:
+        return
+    if not user["startup_id"] or not user["startup_profile_completed_at"]:
+        return redirect(url_for("founder_complete_profile"))
 
 
 @app.before_request
@@ -3273,7 +3738,7 @@ def startups_page():
 
 
 @app.route("/admin/startups/new", methods=["GET", "POST"])
-@admin_required
+@admin_or_executive_required
 def new_startup():
     if request.method == "POST":
         name = request.form.get("name", "").strip()
@@ -3295,7 +3760,7 @@ def new_startup():
                 startup_id = cursor.fetchone()["id"]
             write_audit("startup_created", "startup", startup_id, {"name": name}, actor_id=g.user["id"], actor_role=g.user["role"])
             flash("Startup profile created.", "success")
-            return redirect(url_for("startup_detail", startup_id=startup_id))
+            return redirect(url_for("admin_startup_profile", startup_id=startup_id))
     return render_template("startup_form.html")
 
 
@@ -3326,10 +3791,28 @@ def startup_detail(startup_id: int):
                     insert_notification(db, mentor_id, "Startup assigned to you", f"You have been assigned to {startup['name']}.", url_for("mentor_dashboard"))
                 flash("Startup mentor assignment updated.", "success")
                 return redirect(url_for("startup_detail", startup_id=startup_id))
+            if action == "update_profile":
+                name = request.form.get("name", "").strip()
+                founder_email = request.form.get("founder_email", "").strip().lower()
+                status = request.form.get("status", "Active")
+                if status not in {"Active", "Paused", "Graduated", "Archived"}:
+                    status = startup["status"]
+                if not name or (founder_email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", founder_email)):
+                    flash("Enter a startup name and a valid founder email.", "error")
+                else:
+                    db.execute("UPDATE startups SET name=?, sector=?, stage=?, founder_name=?, founder_email=?, status=?, summary=? WHERE id=?",
+                               (name, request.form.get("sector", "").strip(), request.form.get("stage", "").strip(), request.form.get("founder_name", "").strip(), founder_email, status, request.form.get("summary", "").strip(), startup_id))
+                    insert_audit(db, "startup_profile_updated", "startup", startup_id, {"name": name, "status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
+                    flash("Startup profile updated.", "success")
+                return redirect(url_for("startup_detail", startup_id=startup_id))
             if g.user["role"] != "admin":
                 abort(403)
             if action == "create_founder":
-                full_name = request.form.get("founder_full_name", "").strip()
+                existing_shared_account = db.execute("SELECT id FROM users WHERE role='founder' AND startup_id=? LIMIT 1", (startup_id,)).fetchone()
+                if existing_shared_account:
+                    flash("This startup already has its shared founder login. Both founders should use the same username and password.", "error")
+                    return redirect(url_for("startup_detail", startup_id=startup_id))
+                full_name = request.form.get("founder_full_name", "").strip() or f"{startup['name']} Founders"
                 username = request.form.get("founder_username", "").strip().lower()
                 password = request.form.get("founder_password", "")
                 if not full_name or not username or len(password) < 12:
@@ -3346,20 +3829,6 @@ def startup_detail(startup_id: int):
                         founder_id = cursor.fetchone()["id"]
                         insert_audit(db, "founder_account_created", "user", founder_id, {"startup_id": startup_id}, actor_id=g.user["id"], actor_role=g.user["role"])
                         flash("Founder login created. Share the username and temporary password securely; ask the founder to change it after signing in.", "success")
-                return redirect(url_for("startup_detail", startup_id=startup_id))
-            if action == "update_profile":
-                name = request.form.get("name", "").strip()
-                founder_email = request.form.get("founder_email", "").strip().lower()
-                status = request.form.get("status", "Active")
-                if status not in {"Active", "Paused", "Graduated", "Archived"}:
-                    status = startup["status"]
-                if not name or (founder_email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", founder_email)):
-                    flash("Enter a startup name and a valid founder email.", "error")
-                else:
-                    db.execute("UPDATE startups SET name=?, sector=?, stage=?, founder_name=?, founder_email=?, status=?, summary=? WHERE id=?",
-                               (name, request.form.get("sector", "").strip(), request.form.get("stage", "").strip(), request.form.get("founder_name", "").strip(), founder_email, status, request.form.get("summary", "").strip(), startup_id))
-                    insert_audit(db, "startup_profile_updated", "startup", startup_id, {"name": name, "status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
-                    flash("Startup profile updated.", "success")
                 return redirect(url_for("startup_detail", startup_id=startup_id))
             title = request.form.get("title", "").strip()
             due_date = request.form.get("due_date", "").strip()
@@ -3386,7 +3855,85 @@ def startup_detail(startup_id: int):
         founder_users = db.execute("SELECT id, username, full_name, active, created_at FROM users WHERE role='founder' AND startup_id=? ORDER BY full_name", (startup_id,)).fetchall()
         mentors = db.execute("SELECT id, full_name FROM users WHERE role='mentor' AND active=1 ORDER BY full_name").fetchall()
         assigned_mentor = db.execute("SELECT id, full_name FROM users WHERE id=? AND role='mentor'", (startup["mentor_id"],)).fetchone() if startup["mentor_id"] else None
-    return render_template("startup_detail.html", startup=startup, milestones=milestones, meetings=meetings, tasks=tasks, completed=completed, founder_users=founder_users, mentors=mentors, assigned_mentor=assigned_mentor)
+        profile_startup, profile_founders, profile_docs = load_startup_profile_form_data(db, startup_id)
+        profile_missing = startup_profile_missing_fields(profile_startup, profile_founders, profile_docs)
+    return render_template("startup_detail.html", startup=startup, milestones=milestones, meetings=meetings, tasks=tasks, completed=completed, founder_users=founder_users, mentors=mentors, assigned_mentor=assigned_mentor, profile_founders=profile_founders, profile_missing=profile_missing, profile_docs=profile_docs)
+
+
+@app.route("/admin/startups/<int:startup_id>/profile", methods=["GET", "POST"])
+@admin_or_executive_required
+def admin_startup_profile(startup_id: int):
+    """Optional richer profile editor for Admins and Executives."""
+    with db_session() as db:
+        startup, founders, docs = load_startup_profile_form_data(db, startup_id)
+        if not startup:
+            abort(404)
+        if request.method == "POST":
+            try:
+                missing = save_startup_profile(db, startup_id, g.user["id"], g.user["role"], founder_required=False)
+            except ValueError as exc:
+                flash(str(exc), "error")
+            else:
+                insert_audit(db, "startup_extended_profile_updated", "startup", startup_id,
+                             {"uploaded_documents": [key for key, _ in STARTUP_DOCUMENT_FIELDS if request.files.get(key) and request.files[key].filename]},
+                             actor_id=g.user["id"], actor_role=g.user["role"])
+                flash("Optional startup profile details saved. The founder account still needs to complete the profile.", "success")
+                return redirect(url_for("startup_detail", startup_id=startup_id))
+            startup, founders, docs = load_startup_profile_form_data(db, startup_id)
+    required_docs = startup_profile_required_documents(bool(startup.get("single_founder")), decrypt_startup_identifier(startup.get("tan_number_encrypted", "")), startup.get("udyog_aadhaar_number", ""))
+    return render_template("startup_profile_form.html", startup=startup, founders=founders, docs=docs,
+                           founder_mode=False, missing_fields=[], required_document_types=required_docs,
+                           document_fields=STARTUP_DOCUMENT_FIELDS)
+
+
+@app.route("/founder/profile", methods=["GET", "POST"])
+@founder_required
+def founder_complete_profile():
+    """Mandatory company/founder profile shared by the startup's two co-founders."""
+    with db_session() as db:
+        startup, founders, docs = load_startup_profile_form_data(db, g.user["startup_id"])
+        if not startup:
+            abort(403)
+        if request.method == "POST":
+            try:
+                missing = save_startup_profile(db, startup["id"], g.user["id"], g.user["role"], founder_required=True)
+            except ValueError as exc:
+                flash(str(exc), "error")
+                missing = startup_profile_missing_fields(startup, founders, docs)
+            else:
+                insert_audit(db, "founder_startup_profile_saved", "startup", startup["id"],
+                             {"complete": not bool(missing), "missing_count": len(missing)},
+                             actor_id=g.user["id"], actor_role=g.user["role"])
+                if not missing:
+                    notify_roles({"admin", "executive"}, "Startup profile completed",
+                                 f"{startup['name']} completed its startup profile.", url_for("startup_detail", startup_id=startup["id"]))
+                    flash("Startup profile completed. Your founder portal is now unlocked.", "success")
+                    return redirect(url_for("founder_dashboard"))
+                flash("Your details were saved as a draft. Complete the remaining items below to unlock the founder portal.", "warning")
+            startup, founders, docs = load_startup_profile_form_data(db, startup["id"])
+        missing = startup_profile_missing_fields(startup, founders, docs)
+    required_docs = startup_profile_required_documents(bool(startup.get("single_founder")), decrypt_startup_identifier(startup.get("tan_number_encrypted", "")), startup.get("udyog_aadhaar_number", ""))
+    return render_template("startup_profile_form.html", startup=startup, founders=founders, docs=docs,
+                           founder_mode=True, missing_fields=missing, required_document_types=required_docs,
+                           document_fields=STARTUP_DOCUMENT_FIELDS)
+
+
+@app.get("/startups/<int:startup_id>/documents/<int:document_id>")
+@login_required
+def startup_profile_document_download(startup_id: int, document_id: int):
+    """Serve private startup documents only to Admin/Executive or the linked founder account."""
+    if g.user["role"] not in {"admin", "executive"} and not (g.user["role"] == "founder" and g.user["startup_id"] == startup_id):
+        abort(403)
+    with db_session() as db:
+        document = db.execute("SELECT * FROM startup_documents WHERE id=? AND startup_id=?", (document_id, startup_id)).fetchone()
+    if not document:
+        abort(404)
+    try:
+        content = storage_download(document["stored_name"])
+    except FileNotFoundError:
+        abort(404)
+    return send_file(BytesIO(content), as_attachment=True, download_name=document["upload_name"],
+                     mimetype=document["content_type"] or "application/octet-stream")
 
 
 @app.post("/admin/startups/<int:startup_id>/milestones/<int:milestone_id>")
@@ -3412,8 +3959,16 @@ def toggle_founder(user_id: int):
         if not user:
             abort(404)
         new_active = 0 if user["active"] else 1
-        db.execute("UPDATE users SET active=? WHERE id=?", (new_active, user_id))
         startup_id = user["startup_id"]
+        if new_active and startup_id:
+            another_active = db.execute(
+                "SELECT id FROM users WHERE role='founder' AND startup_id=? AND active=1 AND id<>? LIMIT 1",
+                (startup_id, user_id),
+            ).fetchone()
+            if another_active:
+                flash("Another active Founder login already exists for this startup. Disable the duplicate before enabling this account.", "error")
+                return redirect(url_for("startup_detail", startup_id=startup_id))
+        db.execute("UPDATE users SET active=? WHERE id=?", (new_active, user_id))
     write_audit("founder_account_status_changed", "user", user_id, {"active": bool(new_active), "startup_id": startup_id}, actor_id=g.user["id"], actor_role=g.user["role"])
     flash("Founder account status updated.", "success")
     return redirect(url_for("startup_detail", startup_id=startup_id))
@@ -5037,7 +5592,7 @@ def export_startups():
     return csv_response("officeflow-startups.csv", ["Startup", "Sector", "Stage", "Founder", "Founder email", "Assigned mentor", "Status", "Milestones", "Completed milestones", "Meetings", "Summary", "Created"], data)
 
 
-BACKUP_TABLES = ["users", "leave_requests", "inventory_items", "startups", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
+BACKUP_TABLES = ["users", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
 
 
 def row_dict(row) -> dict:
@@ -5082,6 +5637,12 @@ def backup_bytes() -> bytes:
             content = storage_download(leave["attachment_path"])
             ext = Path(leave.get("attachment_name") or "attachment.bin").suffix or ".bin"
             archive.writestr(f"files/leave-{leave['id']}{ext}", content)
+        for document in data["tables"]["startup_documents"]:
+            if not document.get("stored_name"):
+                continue
+            content = storage_download(document["stored_name"])
+            ext = Path(document.get("upload_name") or "attachment.bin").suffix or ".bin"
+            archive.writestr(f"files/startup-document-{document['id']}{ext}", content)
     return buffer.getvalue()
 
 
@@ -5233,6 +5794,23 @@ def backup_restore():
                 row.setdefault("reviewed_by", None)
                 row.setdefault("reviewed_at", None)
                 row.setdefault("day_part", "Full day")
+            for row in tables.get("startups", []):
+                for field in ("registered_name", "brand_name", "company_email", "company_mobile", "dpiit_recognition_number",
+                              "business_concept", "innovation_type", "innovation_model", "funding_grants", "website_url",
+                              "industry_group", "sub_sector", "udyog_aadhaar_number", "nature_of_entity", "ipr_applied",
+                              "incorporation_number", "incorporation_date", "registered_address", "registered_state",
+                              "registered_city", "registered_tehsil", "pincode", "entity_pan_encrypted",
+                              "gst_number_encrypted", "tan_number_encrypted"):
+                    row.setdefault(field, "")
+                row.setdefault("single_founder", 0)
+                row.setdefault("profile_completed_at", None)
+            for row in tables.get("startup_founders", []):
+                for field in ("gender", "mobile", "email", "pan_encrypted", "aadhaar_encrypted", "designation", "address"):
+                    row.setdefault(field, "")
+                row.setdefault("equity_percent", None)
+            for row in tables.get("startup_documents", []):
+                row.setdefault("content_type", "application/octet-stream")
+                row.setdefault("uploaded_by", None)
             file_contents = {}
             for name in names:
                 if name.startswith("files/") and not name.endswith("/"):
@@ -5317,6 +5895,24 @@ def backup_restore():
                 (UPLOAD_DIR / filename).write_bytes(content)
                 document["stored_name"] = filename
 
+        for document in tables.get("startup_documents", []):
+            if not document.get("stored_name"):
+                continue
+            ext = Path(document.get("upload_name") or "attachment.bin").suffix or ".bin"
+            archive_path = f"files/startup-document-{document['id']}{ext}"
+            content = file_contents.get(archive_path)
+            if content is None:
+                document["stored_name"] = ""
+                continue
+            filename = f"startup-document-restore-{uuid.uuid4().hex}{ext}"
+            if DATABASE_URL:
+                key = f"startup_documents/{document.get('startup_id', 'unknown')}/{filename}"
+                storage_upload(key, content, document.get("content_type") or "application/octet-stream")
+                document["stored_name"] = key
+            else:
+                (UPLOAD_DIR / filename).write_bytes(content)
+                document["stored_name"] = filename
+
         for user in tables["users"]:
             if not user.get("profile_photo"):
                 continue
@@ -5337,7 +5933,7 @@ def backup_restore():
                 user["profile_photo"] = filename
 
         with db_session() as db:
-            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "leave_requests", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
+            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "leave_requests", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
                 db.execute(f"DELETE FROM {table}")
             field_order = {
                 "users": ["id", "username", "full_name", "password_hash", "role", "active", "created_at", "startup_id", "email", "phone", "address", "designation", "joining_date", "profile_photo", "totp_secret", "totp_enabled", "session_version"],
@@ -5345,7 +5941,9 @@ def backup_restore():
                 "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "active", "created_at", "updated_at"],
                 "inventory_requests": ["id", "item_id", "requester_id", "quantity", "reason", "status", "reviewed_by", "admin_note", "created_at", "updated_at"],
                 "inventory_assignments": ["id", "item_id", "user_id", "request_id", "quantity", "returned_quantity", "assigned_by", "assigned_at", "returned_at", "notes"],
-                "startups": ["id", "name", "sector", "stage", "founder_name", "founder_email", "status", "summary", "created_by", "created_at", "mentor_id"],
+                "startups": ["id", "name", "sector", "stage", "founder_name", "founder_email", "status", "summary", "created_by", "created_at", "mentor_id", "registered_name", "brand_name", "company_email", "company_mobile", "dpiit_recognition_number", "business_concept", "innovation_type", "innovation_model", "funding_grants", "website_url", "industry_group", "sub_sector", "udyog_aadhaar_number", "nature_of_entity", "ipr_applied", "incorporation_number", "incorporation_date", "registered_address", "registered_state", "registered_city", "registered_tehsil", "pincode", "entity_pan_encrypted", "gst_number_encrypted", "tan_number_encrypted", "single_founder", "profile_completed_at"],
+                "startup_founders": ["id", "startup_id", "founder_order", "full_name", "gender", "mobile", "email", "pan_encrypted", "aadhaar_encrypted", "designation", "address", "equity_percent", "created_at", "updated_at"],
+                "startup_documents": ["id", "startup_id", "document_type", "upload_name", "stored_name", "content_type", "uploaded_by", "created_at"],
                 "meetings": ["id", "title", "meeting_date", "start_time", "end_time", "location", "attendees", "agenda", "notes", "status", "created_by", "created_at", "is_startup", "investor", "pitch_deck_link", "nda_required", "startup_id"],
                 "attendance": ["id", "user_id", "work_date", "check_in", "check_out", "location_verified", "distance_m", "accuracy_m", "verification_method"],
                 "office_settings": ["id", "office_name", "latitude", "longitude", "radius_m", "max_accuracy_m", "updated_at"],

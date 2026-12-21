@@ -39,7 +39,7 @@ class ExecutiveOperationsTests(unittest.TestCase):
         self.assertIn('action == "assign_mentor"', startup_detail)
         self.assertIn('if g.user["role"] != "admin":', startup_detail)
         self.assertIn("role='mentor' AND active=1", startup_detail)
-        self.assertIn("@admin_required", APP[APP.index('def new_startup():') - 100:APP.index('def new_startup():')])
+        self.assertIn("@admin_or_executive_required", APP[APP.index('def new_startup():') - 120:APP.index('def new_startup():')])
         self.assertIn("@admin_required", APP[APP.index('def update_startup_milestone(') - 100:APP.index('def update_startup_milestone(')])
 
     def test_executive_navigation_exposes_reports_and_startups(self):

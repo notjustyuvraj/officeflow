@@ -1,12 +1,12 @@
-# NFED OfficeFlow 2.12.11 — Vercel deployment package
+# NFED OfficeFlow 2.12.12 — Vercel deployment package
 
-This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter.
+This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter and the 2.12.12 startup-profile workflow.
 
 ## Important safety properties
 
 - No `.env`, `.git`, `.venv`, SQLite database, instance folder, uploads folder, or backup archives are included.
-- The existing Supabase PostgreSQL database and `officeflow-uploads` Storage bucket remain the system of record.
-- `SECRET_KEY` must be copied from the currently working Render service. OfficeFlow derives its TOTP encryption key from `SECRET_KEY`; generating a different key can make stored TOTP secrets unreadable.
+- The existing Supabase PostgreSQL database and `officeflow-uploads` Storage bucket remain the system of record. Keep this Storage bucket **private**: startup certificates, founder identity documents and other uploads are served through authenticated, permission-checked OfficeFlow routes.
+- `SECRET_KEY` must be copied from the currently working Render service and kept unchanged. OfficeFlow derives its TOTP and startup-profile identifier encryption keys from `SECRET_KEY`; generating a different key can make stored TOTP secrets and encrypted PAN/GST/TAN/Aadhaar values unreadable.
 - Vercel's filesystem is read-only except for temporary `/tmp` storage. The application uses `/tmp` only for scratch paths; persistent files remain in Supabase Storage.
 - Vercel deployment is a parallel deployment. Keep Render running until all Vercel workflows have been tested.
 
@@ -95,3 +95,14 @@ Do not run `vercel deploy --prod` until Preview acceptance tests pass and you ar
 Before deploying 2.12.11 to a Vercel project that has `OFFICEFLOW_SKIP_DB_INIT=true`, open Supabase SQL Editor and run `migrations/20261221_add_leave_management.sql` once. This creates the leave-request table and indexes without changing existing records. Keep `OFFICEFLOW_SKIP_DB_INIT=true` afterwards. If schema initialization is enabled for a non-serverless deployment, the app creates the same schema automatically.
 
 Leave attachments use the existing `officeflow-uploads` Supabase Storage bucket in cloud mode. No new bucket or environment variable is required.
+
+
+## Startup profile completion update (2.12.12)
+
+For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, open Supabase → SQL Editor and run `migrations/20261221_startup_profile_completion.sql` once before deploying 2.12.12. The migration is additive and creates the detailed startup fields, structured founder records and startup-document metadata table. It does not delete existing startup or user records.
+
+Admins and Executives can optionally fill the expanded company profile and upload supporting documents from Startup Portfolio → Add startup / Detailed profile. The shared Founder account must complete the required company, registration, founder/co-founder ownership and document checklist before the Founder Portal is unlocked. Both founders use the same one Founder username/password for that startup; actions are attributed to this shared account, not to a particular co-founder.
+
+PAN, GST, TAN and Aadhaar identifiers are encrypted in PostgreSQL with a key derived from `SECRET_KEY`. Keep the existing production `SECRET_KEY` unchanged across deployments and backups. Existing values are not re-displayed in the form; leave those inputs blank to retain the saved encrypted values, or enter a new value to replace them. Confirm the `officeflow-uploads` Supabase bucket is private before uploading identity certificates. Files are stored in Supabase Storage and served through the app's access-controlled download route.
+
+The migration file is also included at `migrations/20261221_startup_profile_completion.sql`. If `OFFICEFLOW_SKIP_DB_INIT` is disabled on a long-running deployment, the app will create the same schema during startup.

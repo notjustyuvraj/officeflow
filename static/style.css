@@ -360,3 +360,14 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
   .login-brand{width:min(158px,64%);margin-bottom:18px}
 }
 @media(max-width:390px){.brand-logo{width:40px;height:42px}.brand-copy small{display:none}.brand-copy strong{font-size:10px}}
+
+/* Rich startup profile form */
+.startup-profile-form .panel { margin-bottom: 1.1rem; }
+.startup-profile-form .panel h2 { margin-top: .25rem; }
+.startup-founder-card { border: 1px solid var(--border, #d8dce5); border-radius: 12px; padding: 1rem; margin: 1rem 0; min-width: 0; }
+.startup-founder-card legend { font-weight: 700; padding: 0 .4rem; }
+.startup-document-field { display: flex; flex-direction: column; gap: .4rem; padding: .8rem; border: 1px solid var(--border, #d8dce5); border-radius: 10px; min-width: 0; }
+.field-required { display: inline-block; margin-left: .45rem; font-size: .72rem; color: #a33434; font-weight: 700; }
+.checkbox-row { display: flex; align-items: center; gap: .6rem; margin: .8rem 0; }
+.checkbox-row input { width: auto; }
+.startup-profile-form [hidden] { display: none !important; }

@@ -16,7 +16,7 @@ import app as officeflow
 # password-reset tokens are deliberately not migrated; outstanding reset links
 # should be invalidated when moving to a new environment.
 TABLES = [
-    "users", "leave_requests", "inventory_items", "startups", "meetings", "attendance", "office_settings",
+    "users", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings",
     "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments",
     "startup_milestones", "startup_requirements", "startup_meeting_requests",
     "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox",
@@ -106,7 +106,7 @@ def main() -> int:
                     else:
                         print(f"Warning: profile photo missing for user {row.get('id')}; migrating without it.")
                         row["profile_photo"] = ""
-                if table in {"reports", "meeting_attachments", "shared_documents"} and row.get("stored_name"):
+                if table in {"reports", "meeting_attachments", "shared_documents", "startup_documents"} and row.get("stored_name"):
                     local_file = officeflow.UPLOAD_DIR / Path(row["stored_name"]).name
                     if local_file.exists():
                         original_name = Path(row["stored_name"]).name
@@ -114,9 +114,11 @@ def main() -> int:
                             key = f"reports/{original_name}"
                         elif table == "meeting_attachments":
                             key = f"meetings/{row.get('meeting_id', 'unknown')}/{original_name}"
-                        else:
+                        elif table == "shared_documents":
                             key = f"documents/{original_name}"
-                        content_type = mimetypes.guess_type(row.get("upload_name") or "")[0] or "application/octet-stream"
+                        else:
+                            key = f"startup_documents/{row.get('startup_id', 'unknown')}/{original_name}"
+                        content_type = row.get("content_type") if table == "startup_documents" else (mimetypes.guess_type(row.get("upload_name") or "")[0] or "application/octet-stream")
                         officeflow.storage_upload(key, local_file.read_bytes(), content_type)
                         row["stored_name"] = key
                     else:

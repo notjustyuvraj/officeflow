@@ -3,9 +3,10 @@
 {% block content %}
 <div class="page-heading">
   <div><div class="eyebrow">FOUNDER PORTAL</div><h1>Welcome, {{ g.user.full_name.split(' ')[0] }}</h1><p class="muted">A private view of your startup's incubation progress.</p></div>
-  <span class="type-label startup-label">💼 {{ startup.name }}</span>
+  <div class="heading-actions"><a class="btn btn-outline" href="{{ url_for('founder_complete_profile') }}">Edit startup profile</a><span class="type-label startup-label">💼 {{ startup.name }}</span></div>
 </div>
 <section class="panel founder-journey-panel">
+  <div class="flash flash-success">Your startup profile is complete. Keep founder, company and registration details up to date from <a class="text-link" href="{{ url_for('founder_complete_profile') }}">Startup profile</a>.</div>
   <div class="panel-heading"><div><div class="eyebrow">YOUR INCUBATION JOURNEY</div><h2>Progress from idea to growth</h2><p class="muted">Your current startup stage is highlighted below.</p></div><span class="type-label startup-label">{{ startup.stage or 'Stage not set' }}</span></div>
   <div class="journey-track journey-track-founder">{% for stage in journey_stages %}<div class="journey-step {% if startup.stage == stage %}is-current{% endif %}"><span class="journey-stage-count">{{ loop.index }}</span><b>{{ stage }}</b></div>{% endfor %}</div>
   <div class="founder-mentor-strip"><span class="workspace-shortcut-icon">✦</span><div><b>Your mentor</b><small>{% if mentor %}{{ mentor.full_name }} · Your assigned incubation contact{% else %}No mentor is assigned yet. Contact the incubation administrator for support.{% endif %}</small></div></div>
