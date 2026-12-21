@@ -1,0 +1,19 @@
+# Never deploy credentials or local/private runtime data.
+.env
+.env.*
+!.env.example
+.git/
+.venv/
+venv/
+instance/
+uploads/
+node_modules/
+__pycache__/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.log
+**/*.zip

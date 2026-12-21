@@ -1,0 +1,14 @@
+NFED OFFICIAL LOGO PATCH — 2.12.6
+
+This is a small overlay patch. It replaces the previous illustrative Navrachna lockup with the exact NFED logo image supplied by the project owner.
+
+Apply to your existing Navrachna/OfficeFlow project root:
+1. Back up your project folder.
+2. Extract this ZIP into the project root and allow the listed files to merge/replace.
+3. Do not delete or replace .env, instance, uploads, Supabase data, or other private runtime data.
+4. This patch intentionally does not include app.py or database/migration files.
+5. Run: py -3 -m unittest discover -s tests -p test_brand_identity.py -v
+6. Run: py -3 -m unittest discover -s tests -p test_panel_heading_layout.py -v
+7. Review git status, then commit and push after local review.
+
+The supplied original image is preserved as static/images/nfed-logo-source.png. The displayed lockup uses a white background plaque for readability on the dark navy header/login areas.

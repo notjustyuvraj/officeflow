@@ -1,0 +1,26 @@
+NAVRACHNA FOUNDATION BRAND UPDATE — 2.12.6
+
+LOGO UPDATE
+- Replaced the earlier illustrative logo lockup with the exact NFED logo image supplied by the project owner.
+- The supplied logo is used on a white background plaque so its dark text remains legible on navy interface areas.
+- Added square app/favicon assets derived from the same supplied artwork.
+
+BRAND
+- Display name: Navrachna Foundation / NFED
+- Identity represented in the supplied logo: I.T.S Engineering College and NFED / Navrachna Foundation.
+- Tagline in portal: Where Ideas, Take Flight.
+- Palette: Navy #2D3755, Magenta #BC347E, Dark Black #111111, White #FFFFFF, Off-white #F7F8FA.
+- Gold is not used in the active stylesheet palette.
+
+SCOPE
+- Updates the shared header, login page, sidebar footer, footer, favicon and app icon to use the supplied logo.
+- Preserves Flask routes, database schema, Supabase integration, environment variables, storage keys and role permissions.
+- This is an overlay patch for the existing OfficeFlow 2.12.4 / Navrachna 2.12.5 project.
+
+APPLY THE PATCH
+1. Back up your current local project folder.
+2. Extract this ZIP into the root of the existing project folder and allow matching files to be replaced.
+3. Do not replace .env, instance, uploads, or private runtime files.
+4. Run: py -3 -m py_compile app.py officeflow_security.py migrate_to_cloud.py
+5. Run: py -3 -m unittest discover -s tests -v
+6. Review git status, commit and push only after local review. Render may automatically deploy that push.

@@ -16,7 +16,7 @@ import app as officeflow
 # password-reset tokens are deliberately not migrated; outstanding reset links
 # should be invalidated when moving to a new environment.
 TABLES = [
-    "users", "inventory_items", "startups", "meetings", "attendance", "office_settings",
+    "users", "leave_requests", "inventory_items", "startups", "meetings", "attendance", "office_settings",
     "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments",
     "startup_milestones", "startup_requirements", "startup_meeting_requests",
     "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox",
@@ -122,6 +122,18 @@ def main() -> int:
                     else:
                         print(f"Warning: attachment missing in {table} record {row.get('id')}; migrating record without its attachment.")
                         row["stored_name"] = ""
+                if table == "leave_requests" and row.get("attachment_path"):
+                    local_file = officeflow.UPLOAD_DIR / Path(row["attachment_path"]).name
+                    if local_file.exists():
+                        filename = Path(row["attachment_path"]).name
+                        key = f"leave_requests/{row.get('requester_id', 'unknown')}/{filename}"
+                        officeflow.storage_upload(key, local_file.read_bytes(), row.get("attachment_type") or "application/octet-stream")
+                        row["attachment_path"] = key
+                    else:
+                        print(f"Warning: leave attachment missing for request {row.get('id')}; migrating without it.")
+                        row["attachment_path"] = ""
+                        row["attachment_name"] = ""
+                        row["attachment_type"] = ""
                 fields = list(row.keys())
                 placeholders = ",".join(["?"] * len(fields))
                 if table == "office_settings":

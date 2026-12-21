@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.12 — Vercel deployment package
+# NFED OfficeFlow 2.12.11 — Vercel deployment package
 
 This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter.
 
@@ -88,3 +88,10 @@ vercel deploy
 ```
 
 Do not run `vercel deploy --prod` until Preview acceptance tests pass and you are ready to cut over.
+
+
+## Leave management update (2.12.11)
+
+Before deploying 2.12.11 to a Vercel project that has `OFFICEFLOW_SKIP_DB_INIT=true`, open Supabase SQL Editor and run `migrations/20261221_add_leave_management.sql` once. This creates the leave-request table and indexes without changing existing records. Keep `OFFICEFLOW_SKIP_DB_INIT=true` afterwards. If schema initialization is enabled for a non-serverless deployment, the app creates the same schema automatically.
+
+Leave attachments use the existing `officeflow-uploads` Supabase Storage bucket in cloud mode. No new bucket or environment variable is required.

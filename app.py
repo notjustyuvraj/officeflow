@@ -1228,6 +1228,7 @@ DEFAULT_KNOWLEDGE_ARTICLES = [
     ("Meetings and calendar invitations", "meetings-calendar", "Meetings", "Open Meetings to view meetings you are allowed to access. Use Join Meeting when an online link exists. Download the ICS calendar file to add the meeting to your calendar; the event includes a 30-minute reminder."),
     ("Founder support and meeting requests", "founder-requests", "Founders", "From your Founder dashboard, submit a support requirement or request a meeting with a preferred date and time. Track the request status and Admin response on the same dashboard."),
     ("Inventory item requests", "inventory-requests", "Inventory", "Interns can open Inventory and request an available item with a quantity and reason. Admins and Executives review requests, issue items and record returns. Founders and Mentors do not have inventory access."),
+    ("Leave requests and approval", "leave-requests", "Interns and Executives", "Interns and Executives can open My leave to request full-day or half-day time off, provide a reason and optionally attach a supporting document. Pending requests can be cancelled by the requester. Admins review all requests; Executives may review Intern requests only. Admin alone reviews Executive leave. Approved leave is shown separately in the Admin attendance summary. Leave duration currently uses calendar days and does not automatically exclude weekends or public holidays."),
     ("Profile photo and contact details", "profile-photo", "My Profile", "Open My Profile from the top-right profile menu. Update your name and contact details and upload a JPG, PNG or WEBP profile photo up to 2 MB. The photo is reused in the top navigation, sidebar and meeting attendee lists."),
     ("Password reset and account security", "account-security", "Account & Security", "Use Change Password while signed in. If you forget your password, use Forgot password on the sign-in page; email delivery works only when the OfficeFlow administrator has configured SMTP. Reset links expire after 30 minutes and can be used once. You can optionally enable authenticator-app two-factor authentication from Account & Security."),
     ("Submitting and tracking a support request", "support-requests", "Support", "Open Support to create a request with a category, priority and description. Open the request to add comments and follow its status history. Admins and Executives can assign requests and update their status."),
@@ -1238,6 +1239,38 @@ DEFAULT_KNOWLEDGE_ARTICLES = [
 
 def ensure_extended_schema(db) -> None:
     db.executescript(POSTGRES_EXTENDED_TABLES if DATABASE_URL else SQLITE_EXTENDED_TABLES)
+    if DATABASE_URL:
+        db.execute("""CREATE TABLE IF NOT EXISTS leave_requests (
+            id BIGSERIAL PRIMARY KEY,
+            requester_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            leave_type TEXT NOT NULL CHECK(leave_type IN ('Casual','Sick','Annual','Personal','Unpaid','Other')),
+            start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+            day_part TEXT NOT NULL DEFAULT 'Full day' CHECK(day_part IN ('Full day','First half','Second half')),
+            reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Approved','Rejected','Cancelled')),
+            decision_comment TEXT NOT NULL DEFAULT '',
+            attachment_name TEXT NOT NULL DEFAULT '', attachment_path TEXT NOT NULL DEFAULT '',
+            attachment_type TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            reviewed_by BIGINT REFERENCES users(id) ON DELETE SET NULL, reviewed_at TEXT,
+            CHECK(start_date <= end_date)
+        )""")
+    else:
+        db.execute("""CREATE TABLE IF NOT EXISTS leave_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            leave_type TEXT NOT NULL CHECK(leave_type IN ('Casual','Sick','Annual','Personal','Unpaid','Other')),
+            start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+            day_part TEXT NOT NULL DEFAULT 'Full day' CHECK(day_part IN ('Full day','First half','Second half')),
+            reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Approved','Rejected','Cancelled')),
+            decision_comment TEXT NOT NULL DEFAULT '',
+            attachment_name TEXT NOT NULL DEFAULT '', attachment_path TEXT NOT NULL DEFAULT '',
+            attachment_type TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL, reviewed_at TEXT,
+            CHECK(start_date <= end_date)
+        )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_leave_requests_requester_dates ON leave_requests(requester_id, start_date, end_date, status)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_leave_requests_status_dates ON leave_requests(status, start_date, end_date)")
     if DATABASE_URL:
         db.execute("ALTER TABLE notification_email_outbox ADD COLUMN IF NOT EXISTS link TEXT NOT NULL DEFAULT ''")
     else:
@@ -1635,6 +1668,44 @@ def store_report_upload(file_storage) -> tuple[str, str]:
     return original, stored
 
 
+def leave_duration_days(start_date: str, end_date: str, day_part: str = "Full day",
+                       clip_start: str | None = None, clip_end: str | None = None) -> float:
+    """Return inclusive calendar days, optionally clipped to a reporting period."""
+    start = date.fromisoformat(start_date)
+    end = date.fromisoformat(end_date)
+    if clip_start:
+        start = max(start, date.fromisoformat(clip_start))
+    if clip_end:
+        end = min(end, date.fromisoformat(clip_end))
+    if end < start:
+        return 0.0
+    if day_part != "Full day":
+        return 0.5 if start == end else 0.0
+    return float((end - start).days + 1)
+
+
+def store_leave_upload(file_storage, requester_id: int) -> tuple[str, str, str]:
+    """Store an optional leave attachment using the configured local/cloud storage."""
+    original = secure_filename(file_storage.filename or "")
+    if not original or not allowed_file(original):
+        raise ValueError("Choose a supported PDF, Office document, image, text, CSV or ZIP file.")
+    content = file_storage.read(MAX_UPLOAD_BYTES + 1)
+    if not content:
+        raise ValueError("The selected attachment is empty.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise ValueError("Leave attachments must be 10 MB or smaller.")
+    suffix = Path(original).suffix.lower()
+    stored = f"leave-{requester_id}-{uuid.uuid4().hex}{suffix}"
+    content_type = file_storage.mimetype or mimetypes.guess_type(original)[0] or "application/octet-stream"
+    if DATABASE_URL:
+        key = f"leave_requests/{requester_id}/{stored}"
+        storage_upload(key, content, content_type)
+    else:
+        key = stored
+        (UPLOAD_DIR / stored).write_bytes(content)
+    return original, key, content_type
+
+
 def store_meeting_upload(file_storage, meeting_id: int) -> tuple[str, str]:
     original = secure_filename(file_storage.filename or "")
     if not original or not allowed_file(original):
@@ -1693,19 +1764,19 @@ def can_view_meeting(db, meeting, user) -> bool:
         return bool(meeting["is_startup"] and meeting["startup_id"] == user["startup_id"])
     if not meeting["is_startup"]:
         return user["role"] in {"admin", "intern", "executive", "mentor"}
-    if user["role"] in {"admin", "executive"} or meeting["created_by"] == user["id"]:
+    if user["role"] == "admin" or meeting["created_by"] == user["id"]:
         return True
     return is_meeting_attendee(db, meeting["id"], user["id"])
 
 
 def can_view_sensitive_meeting(meeting, user) -> bool:
-    return user["role"] in {"admin", "executive"} or meeting["created_by"] == user["id"]
+    return user["role"] == "admin" or meeting["created_by"] == user["id"]
 
 
 def can_manage_meeting(meeting, user) -> bool:
     if meeting["is_startup"]:
-        return user["role"] in {"admin", "executive"} or meeting["created_by"] == user["id"]
-    return user["role"] in {"admin", "executive"} or meeting["created_by"] == user["id"]
+        return user["role"] == "admin" or meeting["created_by"] == user["id"]
+    return user["role"] == "admin"
 
 
 def add_internal_attendees(db, meeting_id: int, user_ids: list[str], organizer_id: int) -> None:
@@ -2991,7 +3062,7 @@ def audit_log_page():
 
 
 @app.get("/admin/analytics")
-@admin_or_executive_required
+@admin_required
 def analytics_dashboard():
     with db_session() as db:
         page_rows = db.execute("SELECT route_name, COUNT(*) AS hits FROM analytics_events WHERE event_type='page_view' AND created_at>=? GROUP BY route_name ORDER BY hits DESC LIMIT 15",
@@ -3004,7 +3075,7 @@ def analytics_dashboard():
 
 
 @app.route("/admin")
-@admin_or_executive_required
+@admin_required
 def admin_dashboard():
     today = today_text()
     with db_session() as db:
@@ -3023,8 +3094,11 @@ def admin_dashboard():
             "(SELECT COUNT(*) FROM startup_meeting_requests WHERE status='Pending') AS pending_meeting_requests, "
             "(SELECT COUNT(*) FROM users WHERE role='mentor' AND active=1) AS active_mentors, "
             "(SELECT COUNT(*) FROM startups WHERE status='Active' AND mentor_id IS NOT NULL) AS mentored_startups, "
-            "(SELECT COUNT(*) FROM startups WHERE status='Active' AND mentor_id IS NULL) AS unassigned_startups",
-            (today, today, today),
+            "(SELECT COUNT(*) FROM startups WHERE status='Active' AND mentor_id IS NULL) AS unassigned_startups, "
+            "(SELECT COUNT(*) FROM leave_requests WHERE status='Pending') AS pending_leave_requests, "
+            "(SELECT COALESCE(SUM(CASE WHEN lr.day_part='Full day' THEN 1.0 ELSE 0.5 END),0) FROM leave_requests lr JOIN users u ON u.id=lr.requester_id WHERE lr.status='Approved' AND u.active=1 AND u.role IN ('intern','executive') AND lr.start_date<=? AND lr.end_date>=?) AS on_leave_today, "
+            "(SELECT COUNT(DISTINCT lr.requester_id) FROM leave_requests lr JOIN users u ON u.id=lr.requester_id WHERE lr.status='Approved' AND u.active=1 AND u.role IN ('intern','executive') AND lr.start_date<=? AND lr.end_date>=?) AS leave_people_today",
+            (today, today, today, today, today, today, today),
         ).fetchone()
         interns = metrics["interns"]
         executives = metrics["executives"]
@@ -3039,12 +3113,16 @@ def admin_dashboard():
         active_mentors = metrics["active_mentors"]
         mentored_startups = metrics["mentored_startups"]
         unassigned_startups = metrics["unassigned_startups"]
+        pending_leave_requests = metrics["pending_leave_requests"]
+        on_leave_today = float(metrics["on_leave_today"] or 0)
+        leave_people_today = int(metrics["leave_people_today"] or 0)
 
         task_status_rows = db.execute("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
         task_status_counts = {row["status"]: row["n"] for row in task_status_rows}
         completed_tasks = task_status_counts.get("Completed", 0)
         total_staff = interns + executives
-        attendance_rate = round((present / total_staff) * 100) if total_staff else 0
+        expected_staff = max(total_staff - on_leave_today, 0)
+        attendance_rate = min(100, round((present / expected_staff) * 100)) if expected_staff else 0
         report_rate = round((reports / total_staff) * 100) if total_staff else 0
         stage_rows = db.execute(
             "SELECT COALESCE(NULLIF(TRIM(stage), ''), 'Not set') AS stage, COUNT(*) AS n "
@@ -3068,7 +3146,8 @@ def admin_dashboard():
                            startup_stage_counts=startup_stage_counts, journey_stages=journey_stages,
                            sector_rows=sector_rows, total_staff=total_staff, attendance_rate=attendance_rate,
                            report_rate=report_rate, total_tasks=total_tasks, completed_tasks=completed_tasks,
-                           task_status_counts=task_status_counts)
+                           task_status_counts=task_status_counts, pending_leave_requests=pending_leave_requests,
+                           on_leave_today=on_leave_today, leave_people_today=leave_people_today, expected_staff=expected_staff)
 
 
 @app.route("/admin/interns", methods=["GET", "POST"])
@@ -3194,7 +3273,7 @@ def startups_page():
 
 
 @app.route("/admin/startups/new", methods=["GET", "POST"])
-@admin_or_executive_required
+@admin_required
 def new_startup():
     if request.method == "POST":
         name = request.form.get("name", "").strip()
@@ -3311,7 +3390,7 @@ def startup_detail(startup_id: int):
 
 
 @app.post("/admin/startups/<int:startup_id>/milestones/<int:milestone_id>")
-@admin_or_executive_required
+@admin_required
 def update_startup_milestone(startup_id: int, milestone_id: int):
     status = request.form.get("status", "Not Started")
     if status not in {"Not Started", "In Progress", "Blocked", "Completed"}:
@@ -3326,7 +3405,7 @@ def update_startup_milestone(startup_id: int, milestone_id: int):
 
 
 @app.post("/admin/founders/<int:user_id>/toggle")
-@admin_or_executive_required
+@admin_required
 def toggle_founder(user_id: int):
     with db_session() as db:
         user = db.execute("SELECT * FROM users WHERE id=? AND role='founder'", (user_id,)).fetchone()
@@ -3341,7 +3420,7 @@ def toggle_founder(user_id: int):
 
 
 @app.route("/admin/mentors", methods=["GET", "POST"])
-@admin_or_executive_required
+@admin_required
 def mentors_page():
     if request.method == "POST":
         full_name = request.form.get("full_name", "").strip()[:120]
@@ -3373,7 +3452,7 @@ def mentors_page():
 
 
 @app.post("/admin/mentors/<int:user_id>/toggle")
-@admin_or_executive_required
+@admin_required
 def toggle_mentor(user_id: int):
     with db_session() as db:
         mentor = db.execute("SELECT id, active FROM users WHERE id=? AND role='mentor'", (user_id,)).fetchone()
@@ -3403,7 +3482,7 @@ def mentor_dashboard():
 
 
 @app.route("/admin/startup-requests", methods=["GET", "POST"])
-@admin_or_executive_required
+@admin_required
 def startup_requests_page():
     if request.method == "POST":
         action = request.form.get("action", "")
@@ -3587,7 +3666,7 @@ def meetings_page():
     if g.user["role"] == "founder":
         clauses.append("m.is_startup=TRUE AND m.startup_id=?")
         params.append(g.user["startup_id"])
-    elif g.user["role"] not in {"admin", "executive"}:
+    elif g.user["role"] != "admin":
         clauses.append("(m.is_startup=FALSE OR m.created_by=? OR EXISTS (SELECT 1 FROM meeting_attendees ma WHERE ma.meeting_id=m.id AND ma.user_id=?))")
         params.extend([g.user["id"], g.user["id"]])
     if meeting_type == "internal":
@@ -3595,7 +3674,7 @@ def meetings_page():
     elif meeting_type == "startup":
         clauses.append("m.is_startup=TRUE")
     if search:
-        if g.user["role"] in {"admin", "executive"}:
+        if g.user["role"] == "admin":
             clauses.append("(LOWER(m.title) LIKE ? OR LOWER(m.agenda) LIKE ? OR LOWER(COALESCE(m.investor,'')) LIKE ?)")
             params.extend([f"%{search.lower()}%"] * 3)
         else:
@@ -3608,7 +3687,7 @@ def meetings_page():
 
 
 @app.route("/meetings/new", methods=["GET", "POST"])
-@admin_or_executive_required
+@admin_required
 def new_meeting():
     data = None
     with db_session() as db:
@@ -3992,6 +4071,17 @@ def _render_staff_dashboard():
         task_completed = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE assignee_id=? AND status='Completed'", (g.user["id"],)).fetchone()["n"]
         attendance_days = db.execute("SELECT COUNT(*) AS n FROM attendance WHERE user_id=?", (g.user["id"],)).fetchone()["n"]
         office_settings = db.execute("SELECT office_name, latitude, longitude, radius_m FROM office_settings WHERE id=1").fetchone()
+        leave_requests = db.execute(
+            "SELECT id, leave_type, start_date, end_date, day_part, status, created_at "
+            "FROM leave_requests WHERE requester_id=? ORDER BY created_at DESC, id DESC LIMIT 4",
+            (g.user["id"],),
+        ).fetchall()
+        pending_intern_leave_requests = 0
+        if g.user["role"] == "executive":
+            pending_intern_leave_requests = db.execute(
+                "SELECT COUNT(*) AS n FROM leave_requests lr JOIN users u ON u.id=lr.requester_id "
+                "WHERE lr.status='Pending' AND u.role='intern'"
+            ).fetchone()["n"]
     office_configured = bool(office_settings and office_settings["latitude"] is not None and office_settings["longitude"] is not None)
     office_maps_url = google_maps_search_url(office_settings["latitude"], office_settings["longitude"]) if office_configured else None
     office_directions_url = google_maps_directions_url(office_settings["latitude"], office_settings["longitude"]) if office_configured else None
@@ -4003,7 +4093,8 @@ def _render_staff_dashboard():
         office_name=office_settings["office_name"] if office_settings else "Main Office",
         office_maps_url=office_maps_url, office_directions_url=office_directions_url,
         office_map_embed_url=office_map_embed_url, task_total=task_total, task_completed=task_completed,
-        task_completion=task_completion, attendance_days=attendance_days,
+        task_completion=task_completion, attendance_days=attendance_days, leave_requests=leave_requests,
+        pending_intern_leave_requests=pending_intern_leave_requests,
         dashboard_role="Executive" if g.user["role"] == "executive" else "Intern",
     )
 
@@ -4137,7 +4228,10 @@ def new_report():
 @admin_or_executive_required
 def admin_reports():
     with db_session() as db:
-        reports = db.execute("SELECT r.*, u.full_name, u.role FROM reports r JOIN users u ON u.id=r.user_id ORDER BY r.work_date DESC, r.submitted_at DESC").fetchall()
+        if g.user["role"] == "admin":
+            reports = db.execute("SELECT r.*, u.full_name, u.role FROM reports r JOIN users u ON u.id=r.user_id ORDER BY r.work_date DESC, r.submitted_at DESC").fetchall()
+        else:
+            reports = db.execute("SELECT r.*, u.full_name, u.role FROM reports r JOIN users u ON u.id=r.user_id WHERE u.role='intern' ORDER BY r.work_date DESC, r.submitted_at DESC").fetchall()
     return render_template("admin_reports.html", reports=reports)
 
 
@@ -4148,7 +4242,10 @@ def report_detail(report_id: int):
         report = db.execute("SELECT r.*, u.full_name, u.role AS submitter_role FROM reports r JOIN users u ON u.id=r.user_id WHERE r.id=?", (report_id,)).fetchone()
         if not report:
             abort(404)
-        can_review_report = g.user["role"] == "admin" or (g.user["role"] == "executive" and report["user_id"] != g.user["id"])
+        can_review_report = (
+            g.user["role"] == "admin"
+            or (g.user["role"] == "executive" and report["submitter_role"] == "intern")
+        )
         if not can_review_report and report["user_id"] != g.user["id"]:
             abort(403)
         if request.method == "POST":
@@ -4174,7 +4271,10 @@ def report_attachment(report_id: int):
         report = db.execute("SELECT r.*, u.role AS submitter_role FROM reports r JOIN users u ON u.id=r.user_id WHERE r.id=?", (report_id,)).fetchone()
     if not report:
         abort(404)
-    can_review_report = g.user["role"] == "admin" or (g.user["role"] == "executive" and report["user_id"] != g.user["id"])
+    can_review_report = (
+        g.user["role"] == "admin"
+        or (g.user["role"] == "executive" and report["submitter_role"] == "intern")
+    )
     if not can_review_report and report["user_id"] != g.user["id"]:
         abort(403)
     if not report["stored_name"]:
@@ -4189,23 +4289,36 @@ def report_attachment(report_id: int):
 
 
 @app.route("/admin/attendance")
-@admin_or_executive_required
+@admin_required
 def admin_attendance():
     month = request.args.get("month", today_text()[:7])
     first, following = next_month_start(month)
     with db_session() as db:
         records = db.execute("SELECT a.*, u.full_name, u.role AS staff_role, u.id AS staff_id FROM attendance a JOIN users u ON u.id=a.user_id WHERE a.work_date >= ? AND a.work_date < ? ORDER BY u.full_name, a.work_date", (first, following)).fetchall()
+        approved_leaves = db.execute(
+            "SELECT lr.*, u.full_name, u.role AS staff_role FROM leave_requests lr JOIN users u ON u.id=lr.requester_id "
+            "WHERE lr.status='Approved' AND lr.start_date<? AND lr.end_date>=? ORDER BY lr.start_date, u.full_name",
+            (following, first),
+        ).fetchall()
         active_interns = db.execute("SELECT COUNT(*) AS n FROM users WHERE role IN ('intern','executive') AND active=1").fetchone()["n"]
         interns = db.execute("SELECT id, full_name, role FROM users WHERE role IN ('intern','executive') ORDER BY full_name").fetchall()
-    summary_map = {intern["id"]: {"full_name": intern["full_name"], "role": intern["role"], "days": 0, "hours": 0.0, "missing_checkout": 0} for intern in interns}
+    summary_map = {intern["id"]: {"full_name": intern["full_name"], "role": intern["role"], "days": 0, "hours": 0.0, "missing_checkout": 0, "leave_days": 0.0} for intern in interns}
     for record in records:
-        item = summary_map.setdefault(record["staff_id"], {"full_name": record["full_name"], "role": record["staff_role"], "days": 0, "hours": 0.0, "missing_checkout": 0})
+        item = summary_map.setdefault(record["staff_id"], {"full_name": record["full_name"], "role": record["staff_role"], "days": 0, "hours": 0.0, "missing_checkout": 0, "leave_days": 0.0})
         item["days"] += 1
         item["hours"] += duration_hours(record["check_in"], record["check_out"])
         if not record["check_out"]:
             item["missing_checkout"] += 1
+    for leave in approved_leaves:
+        item = summary_map.setdefault(leave["requester_id"], {"full_name": leave["full_name"], "role": leave["staff_role"], "days": 0, "hours": 0.0, "missing_checkout": 0, "leave_days": 0.0})
+        item["leave_days"] += leave_duration_days(leave["start_date"], leave["end_date"], leave["day_part"], first, (date.fromisoformat(following) - timedelta(days=1)).isoformat())
     summary = sorted(summary_map.values(), key=lambda row: row["full_name"].lower())
-    return render_template("admin_attendance.html", records=records, selected_month=month, active_staff=active_interns, summary=summary)
+    leave_rows = []
+    for leave in approved_leaves:
+        item = dict(leave)
+        item["days"] = leave_duration_days(item["start_date"], item["end_date"], item["day_part"], first, (date.fromisoformat(following) - timedelta(days=1)).isoformat())
+        leave_rows.append(item)
+    return render_template("admin_attendance.html", records=records, selected_month=month, active_staff=active_interns, summary=summary, approved_leaves=leave_rows)
 
 
 @app.route("/my-attendance")
@@ -4216,12 +4329,226 @@ def my_attendance():
     return render_template("my_attendance.html", records=records)
 
 
+@app.route("/leave", methods=["GET", "POST"])
+@intern_required
+def leave_page():
+    """Interns and Executives may submit and manage their own leave requests."""
+    if request.method == "POST":
+        leave_type = request.form.get("leave_type", "").strip()
+        start_raw = request.form.get("start_date", "").strip()
+        end_raw = request.form.get("end_date", "").strip()
+        day_part = request.form.get("day_part", "Full day").strip()
+        reason = request.form.get("reason", "").strip()
+        upload = request.files.get("attachment")
+        try:
+            allowed_types = {"Casual", "Sick", "Annual", "Personal", "Unpaid", "Other"}
+            if leave_type not in allowed_types:
+                raise ValueError("Select a valid leave type.")
+            if day_part not in {"Full day", "First half", "Second half"}:
+                raise ValueError("Select a valid leave duration.")
+            try:
+                start = date.fromisoformat(start_raw)
+                end = date.fromisoformat(end_raw)
+            except ValueError:
+                raise ValueError("Enter valid start and end dates.")
+            if start.isoformat() != start_raw or end.isoformat() != end_raw:
+                raise ValueError("Enter valid start and end dates.")
+            if start < now_dt().date():
+                raise ValueError("Leave requests must start today or on a future date.")
+            if end < start:
+                raise ValueError("The end date cannot be before the start date.")
+            if day_part != "Full day" and start != end:
+                raise ValueError("Half-day leave must be for a single date.")
+            if not 10 <= len(reason) <= 2000:
+                raise ValueError("Please provide a reason between 10 and 2,000 characters.")
+            with db_session() as db:
+                overlap = db.execute(
+                    "SELECT id FROM leave_requests WHERE requester_id=? AND status IN ('Pending','Approved') "
+                    "AND start_date<=? AND end_date>=? LIMIT 1",
+                    (g.user["id"], end_raw, start_raw),
+                ).fetchone()
+                if overlap:
+                    raise ValueError("You already have a pending or approved leave request covering part of those dates.")
+                attachment_name = attachment_path = attachment_type = ""
+                if upload and upload.filename:
+                    attachment_name, attachment_path, attachment_type = store_leave_upload(upload, g.user["id"])
+                cursor = db.execute(
+                    "INSERT INTO leave_requests (requester_id, leave_type, start_date, end_date, day_part, reason, status, "
+                    "attachment_name, attachment_path, attachment_type, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?) RETURNING id",
+                    (g.user["id"], leave_type, start_raw, end_raw, day_part, reason, attachment_name, attachment_path,
+                     attachment_type, now_text(), now_text()),
+                )
+                leave_id = cursor.fetchone()["id"]
+                insert_audit(db, "leave_request_submitted", "leave_request", leave_id, {
+                    "leave_type": leave_type, "start_date": start_raw, "end_date": end_raw,
+                    "day_part": day_part, "has_attachment": bool(attachment_path),
+                }, actor_id=g.user["id"], actor_role=g.user["role"])
+                approver_roles = ("admin",) if g.user["role"] == "executive" else ("admin", "executive")
+                placeholders = ",".join("?" for _ in approver_roles)
+                approvers = db.execute(f"SELECT id FROM users WHERE active=1 AND role IN ({placeholders})", approver_roles).fetchall()
+                message = (f"{g.user['full_name']} ({g.user['role'].title()}) submitted a {leave_type.lower()} leave request "
+                           f"for {start_raw} to {end_raw} ({day_part}).")
+                for approver in approvers:
+                    insert_notification(db, approver["id"], "New leave request", message, "/admin/leave-requests")
+            flash("Leave request submitted. You will be notified when it is reviewed.", "success")
+            return redirect(url_for("leave_page"))
+        except ValueError as exc:
+            flash(str(exc), "error")
+        except Exception:
+            app.logger.exception("Leave request could not be submitted")
+            flash("Your leave request could not be saved. Please try again or contact support.", "error")
+
+    with db_session() as db:
+        requests_rows = db.execute(
+            "SELECT lr.*, reviewer.full_name AS reviewer_name FROM leave_requests lr "
+            "LEFT JOIN users reviewer ON reviewer.id=lr.reviewed_by "
+            "WHERE lr.requester_id=? ORDER BY lr.created_at DESC, lr.id DESC LIMIT 100",
+            (g.user["id"],),
+        ).fetchall()
+        pending_count = db.execute("SELECT COUNT(*) AS n FROM leave_requests WHERE requester_id=? AND status='Pending'", (g.user["id"],)).fetchone()["n"]
+        approved_count = db.execute("SELECT COUNT(*) AS n FROM leave_requests WHERE requester_id=? AND status='Approved'", (g.user["id"],)).fetchone()["n"]
+    return render_template("leave.html", leave_requests=requests_rows, pending_count=pending_count,
+                           approved_count=approved_count, today=today_text())
+
+
+@app.route("/leave/<int:leave_id>/cancel", methods=["POST"])
+@intern_required
+def cancel_leave_request(leave_id: int):
+    with db_session() as db:
+        leave = db.execute("SELECT * FROM leave_requests WHERE id=? AND requester_id=?", (leave_id, g.user["id"])).fetchone()
+        if not leave:
+            abort(404)
+        if leave["status"] != "Pending":
+            flash("Only pending leave requests can be cancelled. Contact an approver for help with an approved request.", "error")
+            return redirect(url_for("leave_page"))
+        db.execute("UPDATE leave_requests SET status='Cancelled', updated_at=? WHERE id=? AND status='Pending'", (now_text(), leave_id))
+        insert_audit(db, "leave_request_cancelled", "leave_request", leave_id,
+                     {"start_date": leave["start_date"], "end_date": leave["end_date"]},
+                     actor_id=g.user["id"], actor_role=g.user["role"])
+        approver_roles = ("admin",) if g.user["role"] == "executive" else ("admin", "executive")
+        placeholders = ",".join("?" for _ in approver_roles)
+        approvers = db.execute(f"SELECT id FROM users WHERE active=1 AND role IN ({placeholders})", approver_roles).fetchall()
+        for approver in approvers:
+            insert_notification(db, approver["id"], "Leave request cancelled",
+                                f"{g.user['full_name']} cancelled leave request #{leave_id}.", "/admin/leave-requests")
+    flash("Pending leave request cancelled.", "success")
+    return redirect(url_for("leave_page"))
+
+
+@app.route("/admin/leave-requests", methods=["GET"])
+@admin_or_executive_required
+def admin_leave_requests():
+    selected_status = request.args.get("status", "All").strip()
+    valid_statuses = {"All", "Pending", "Approved", "Rejected", "Cancelled"}
+    if selected_status not in valid_statuses:
+        selected_status = "All"
+    params = []
+    filters = []
+    if g.user["role"] == "executive":
+        filters.append("u.role='intern'")
+    if selected_status != "All":
+        filters.append("lr.status=?")
+        params.append(selected_status)
+    where_sql = (" WHERE " + " AND ".join(filters)) if filters else ""
+    with db_session() as db:
+        requests_rows = db.execute(
+            "SELECT lr.*, u.full_name AS requester_name, u.email AS requester_email, u.role AS requester_role, "
+            "reviewer.full_name AS reviewer_name FROM leave_requests lr "
+            "JOIN users u ON u.id=lr.requester_id LEFT JOIN users reviewer ON reviewer.id=lr.reviewed_by"
+            + where_sql + " ORDER BY CASE WHEN lr.status='Pending' THEN 0 ELSE 1 END, lr.created_at DESC, lr.id DESC LIMIT 250",
+            tuple(params),
+        ).fetchall()
+        if g.user["role"] == "executive":
+            pending_count = db.execute("SELECT COUNT(*) AS n FROM leave_requests lr JOIN users u ON u.id=lr.requester_id WHERE lr.status='Pending' AND u.role='intern'").fetchone()["n"]
+        else:
+            pending_count = db.execute("SELECT COUNT(*) AS n FROM leave_requests WHERE status='Pending'").fetchone()["n"]
+        status_counts = {row["status"]: row["n"] for row in db.execute(
+            "SELECT lr.status, COUNT(*) AS n FROM leave_requests lr JOIN users u ON u.id=lr.requester_id "
+            + ("WHERE u.role='intern' " if g.user["role"] == "executive" else "") + "GROUP BY lr.status"
+        ).fetchall()}
+    return render_template("admin_leave_requests.html", leave_requests=requests_rows, selected_status=selected_status,
+                           pending_count=pending_count, status_counts=status_counts)
+
+
+@app.route("/admin/leave-requests/<int:leave_id>/decision", methods=["POST"])
+@admin_or_executive_required
+def decide_leave_request(leave_id: int):
+    decision = request.form.get("decision", "").strip()
+    comment = request.form.get("decision_comment", "").strip()
+    if decision not in {"Approved", "Rejected"}:
+        abort(400, description="Choose approve or reject.")
+    if len(comment) > 1000:
+        flash("Reviewer comments must be 1,000 characters or fewer.", "error")
+        return redirect(url_for("admin_leave_requests"))
+    with db_session() as db:
+        leave = db.execute(
+            "SELECT lr.*, u.full_name AS requester_name, u.role AS requester_role FROM leave_requests lr "
+            "JOIN users u ON u.id=lr.requester_id WHERE lr.id=?", (leave_id,)
+        ).fetchone()
+        if not leave:
+            abort(404)
+        if leave["requester_id"] == g.user["id"]:
+            abort(403, description="You cannot approve or reject your own leave request.")
+        if g.user["role"] == "executive" and leave["requester_role"] != "intern":
+            abort(403)
+        if leave["status"] != "Pending":
+            flash("This leave request has already been reviewed or cancelled.", "error")
+            return redirect(url_for("admin_leave_requests"))
+        cursor = db.execute(
+            "UPDATE leave_requests SET status=?, decision_comment=?, reviewed_by=?, reviewed_at=?, updated_at=? "
+            "WHERE id=? AND status='Pending'",
+            (decision, comment, g.user["id"], now_text(), now_text(), leave_id),
+        )
+        if cursor.rowcount != 1:
+            flash("This request was updated by another reviewer. Refresh the list.", "error")
+            return redirect(url_for("admin_leave_requests"))
+        insert_audit(db, f"leave_request_{decision.lower()}", "leave_request", leave_id, {
+            "requester_id": leave["requester_id"], "requester_role": leave["requester_role"],
+            "start_date": leave["start_date"], "end_date": leave["end_date"], "comment": comment,
+        }, actor_id=g.user["id"], actor_role=g.user["role"])
+        insert_notification(db, leave["requester_id"], f"Leave request {decision.lower()}",
+                            f"Your leave request for {leave['start_date']} to {leave['end_date']} was {decision.lower()}."
+                            + (f" Reviewer comment: {comment}" if comment else ""), "/leave")
+    flash(f"Leave request {decision.lower()}.", "success")
+    return redirect(url_for("admin_leave_requests"))
+
+
+@app.route("/leave/<int:leave_id>/attachment")
+@login_required
+def leave_attachment(leave_id: int):
+    with db_session() as db:
+        leave = db.execute(
+            "SELECT lr.*, u.role AS requester_role FROM leave_requests lr JOIN users u ON u.id=lr.requester_id WHERE lr.id=?",
+            (leave_id,),
+        ).fetchone()
+    if not leave or not leave["attachment_path"]:
+        abort(404)
+    own_request = leave["requester_id"] == g.user["id"]
+    reviewer_access = (g.user["role"] == "admin" or
+                       (g.user["role"] == "executive" and leave["requester_role"] == "intern"))
+    if not own_request and not reviewer_access:
+        abort(403)
+    try:
+        content = storage_download(leave["attachment_path"])
+    except FileNotFoundError:
+        abort(404)
+    except Exception:
+        app.logger.exception("Leave attachment download failed for request %s", leave_id)
+        abort(404)
+    return send_file(BytesIO(content), as_attachment=True,
+                     download_name=leave["attachment_name"] or f"leave-request-{leave_id}-attachment",
+                     mimetype=leave["attachment_type"] or "application/octet-stream")
+
+
 @app.route("/tasks")
 @login_required
 def tasks_page():
     with db_session() as db:
-        if g.user["role"] in {"admin", "executive"}:
+        if g.user["role"] == "admin":
             tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date, t.created_at DESC").fetchall()
+        elif g.user["role"] == "executive":
+            tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.assignee_id=? OR (t.created_by=? AND u.role='intern') ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date, t.created_at DESC", (g.user["id"], g.user["id"])).fetchall()
         else:
             tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.assignee_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date", (g.user["id"],)).fetchall()
     can_assign_tasks = g.user["role"] in {"admin", "executive"}
@@ -4233,7 +4560,11 @@ def tasks_page():
 def new_task():
     selected_startup_id = request.values.get("startup_id", "").strip()
     with db_session() as db:
-        interns = db.execute("SELECT id, full_name, role FROM users WHERE role IN ('intern','executive') AND active=1 ORDER BY full_name").fetchall()
+        if g.user["role"] == "executive":
+            # Executives assign work to Interns only; Admins retain the broader staff assignment option.
+            interns = db.execute("SELECT id, full_name, role FROM users WHERE role='intern' AND active=1 ORDER BY full_name").fetchall()
+        else:
+            interns = db.execute("SELECT id, full_name, role FROM users WHERE role IN ('intern','executive') AND active=1 ORDER BY full_name").fetchall()
         startups = db.execute("SELECT id, name FROM startups WHERE status='Active' ORDER BY name").fetchall()
         if selected_startup_id and not any(str(item["id"]) == selected_startup_id for item in startups):
             selected_startup_id = ""
@@ -4256,7 +4587,10 @@ def new_task():
                 priority = "Normal"
             try:
                 assignee_id = int(assignee_id)
-                valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role IN ('intern','executive') AND active=1", (assignee_id,)).fetchone()
+                if g.user["role"] == "executive":
+                    valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role='intern' AND active=1", (assignee_id,)).fetchone()
+                else:
+                    valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role IN ('intern','executive') AND active=1", (assignee_id,)).fetchone()
             except (TypeError, ValueError):
                 valid_assignee = None
             if not title or not valid_assignee or startup_id == -1:
@@ -4279,7 +4613,10 @@ def task_detail(task_id: int):
         task = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.id=?", (task_id,)).fetchone()
         if not task:
             abort(404)
-        can_manage_task = g.user["role"] in {"admin", "executive"}
+        can_manage_task = (
+            g.user["role"] == "admin"
+            or (g.user["role"] == "executive" and task["created_by"] == g.user["id"] and task["assignee_role"] == "intern")
+        )
         if not can_manage_task and task["assignee_id"] != g.user["id"]:
             abort(403)
         if request.method == "POST":
@@ -4700,7 +5037,7 @@ def export_startups():
     return csv_response("officeflow-startups.csv", ["Startup", "Sector", "Stage", "Founder", "Founder email", "Assigned mentor", "Status", "Milestones", "Completed milestones", "Meetings", "Summary", "Created"], data)
 
 
-BACKUP_TABLES = ["users", "inventory_items", "startups", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
+BACKUP_TABLES = ["users", "leave_requests", "inventory_items", "startups", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
 
 
 def row_dict(row) -> dict:
@@ -4739,6 +5076,12 @@ def backup_bytes() -> bytes:
             content = storage_download(document["stored_name"])
             ext = Path(document.get("upload_name") or "attachment.bin").suffix or ".bin"
             archive.writestr(f"files/document-{document['id']}{ext}", content)
+        for leave in data["tables"]["leave_requests"]:
+            if not leave.get("attachment_path"):
+                continue
+            content = storage_download(leave["attachment_path"])
+            ext = Path(leave.get("attachment_name") or "attachment.bin").suffix or ".bin"
+            archive.writestr(f"files/leave-{leave['id']}{ext}", content)
     return buffer.getvalue()
 
 
@@ -4882,6 +5225,14 @@ def backup_restore():
                 row.setdefault("distance_m", None)
                 row.setdefault("accuracy_m", None)
                 row.setdefault("verification_method", "Legacy record")
+            for row in tables.get("leave_requests", []):
+                row.setdefault("attachment_name", "")
+                row.setdefault("attachment_path", "")
+                row.setdefault("attachment_type", "")
+                row.setdefault("decision_comment", "")
+                row.setdefault("reviewed_by", None)
+                row.setdefault("reviewed_at", None)
+                row.setdefault("day_part", "Full day")
             file_contents = {}
             for name in names:
                 if name.startswith("files/") and not name.endswith("/"):
@@ -4928,6 +5279,26 @@ def backup_restore():
                 (UPLOAD_DIR / local_name).write_bytes(content)
                 attachment["stored_name"] = local_name
 
+        for leave in tables.get("leave_requests", []):
+            if not leave.get("attachment_path"):
+                continue
+            ext = Path(leave.get("attachment_name") or "attachment.bin").suffix or ".bin"
+            archive_path = f"files/leave-{leave['id']}{ext}"
+            content = file_contents.get(archive_path)
+            if content is None:
+                leave["attachment_path"] = ""
+                leave["attachment_name"] = ""
+                leave["attachment_type"] = ""
+                continue
+            local_name = f"leave-restore-{uuid.uuid4().hex}{ext}"
+            if DATABASE_URL:
+                key = f"leave_requests/restore/{local_name}"
+                storage_upload(key, content, "application/octet-stream")
+                leave["attachment_path"] = key
+            else:
+                (UPLOAD_DIR / local_name).write_bytes(content)
+                leave["attachment_path"] = local_name
+
         for document in tables["shared_documents"]:
             if not document.get("stored_name"):
                 continue
@@ -4966,10 +5337,11 @@ def backup_restore():
                 user["profile_photo"] = filename
 
         with db_session() as db:
-            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
+            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "leave_requests", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
                 db.execute(f"DELETE FROM {table}")
             field_order = {
                 "users": ["id", "username", "full_name", "password_hash", "role", "active", "created_at", "startup_id", "email", "phone", "address", "designation", "joining_date", "profile_photo", "totp_secret", "totp_enabled", "session_version"],
+                "leave_requests": ["id", "requester_id", "leave_type", "start_date", "end_date", "day_part", "reason", "status", "decision_comment", "attachment_name", "attachment_path", "attachment_type", "created_at", "updated_at", "reviewed_by", "reviewed_at"],
                 "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "active", "created_at", "updated_at"],
                 "inventory_requests": ["id", "item_id", "requester_id", "quantity", "reason", "status", "reviewed_by", "admin_note", "created_at", "updated_at"],
                 "inventory_assignments": ["id", "item_id", "user_id", "request_id", "quantity", "returned_quantity", "assigned_by", "assigned_at", "returned_at", "notes"],

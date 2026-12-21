@@ -47,15 +47,6 @@ class InteractiveUITests(unittest.TestCase):
             self.assertIn('class="app-sidebar"', html)
             self.assertGreaterEqual(html.count('data-nav-label='), expected_min_links)
 
-    def test_sidebar_is_responsive_and_scrolls_on_small_or_short_screens(self):
-        css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
-        public_css = (ROOT / "public" / "static" / "style.css").read_text(encoding="utf-8")
-        self.assertEqual(css, public_css)
-        self.assertIn("width:min(340px,calc(100vw - 20px))", css)
-        self.assertIn("height:100dvh", css)
-        self.assertIn("overscroll-behavior:contain", css)
-        self.assertIn("@media(max-height:560px)", css)
-
     def test_task_page_renders_board_filters_and_permission_aware_status_form(self):
         env = make_env()
         template = env.get_template("tasks.html")

@@ -1,26 +1,23 @@
-# NFED OfficeFlow Test Fixture Fix 2.12.9
+# NFED OfficeFlow 2.12.11
 
-## What this fixes
+This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
 
-The workflow test helper logged test clients in by setting only `user_id` and a CSRF token.
-The application now validates `session_version` on each authenticated request. Because the
-fixture omitted this value, `load_user()` correctly cleared the session and redirected most
-workflow tests to `/login`, resulting in cascading failures and `None` records.
+## Leave management
 
-This patch updates only `tests/test_meetings.py` to read the seeded user's current
-`session_version` from the test database and add it to the test session.
+Intern and Executive accounts can submit full-day or half-day leave requests, view their own request history, and cancel pending requests. Admin can review Intern and Executive requests; Executives can review Intern requests only. Requesters cannot approve their own leave. Submissions, cancellations and decisions create in-app notifications and audit events. Optional supporting files are stored in the existing `officeflow-uploads` Supabase Storage bucket when cloud storage is enabled.
 
-## Apply
+Approved leave is shown separately in the Admin attendance report and factored into the Admin dashboard's expected-to-be-present denominator. Leave duration is currently calculated as calendar days; weekends and public holidays are not automatically excluded.
 
-Extract this ZIP at the OfficeFlow project root, allowing `tests/test_meetings.py` to be replaced.
+## Deploying to Vercel
 
-Then run:
+For an existing Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261221_add_leave_management.sql` once in the Supabase SQL Editor before deploying this package. This creates the new leave table and indexes without changing existing records. Keep the existing environment variables and leave `OFFICEFLOW_SKIP_DB_INIT=true` enabled after the migration.
+
+See `README_VERCEL.md` for the full Vercel configuration and deployment notes. Do not deploy `.env` files or commit secrets.
+
+## Verification
+
+The package includes focused leave-management tests in `tests/test_leave_management.py`. Run them with:
 
 ```powershell
-py -3 -m unittest tests.test_meetings -v
-py -3 -m unittest discover -s tests -v
+py -3 -m unittest tests.test_leave_management -v
 ```
-
-This is a test-fixture-only change. It does not change production authentication, database rows,
-environment variables, or application runtime code. Do not deploy this patch by itself; it only
-updates the test helper.
