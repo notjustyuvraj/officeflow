@@ -1,6 +1,6 @@
-# NFED OfficeFlow 2.12.13 — Vercel deployment package
+# NFED OfficeFlow 2.12.14 — Vercel deployment package
 
-This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter and the 2.12.13 startup-profile workflow.
+This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter and the 2.12.14 startup-profile workflow.
 
 ## Important safety properties
 
@@ -97,12 +97,17 @@ Before deploying 2.12.11 to a Vercel project that has `OFFICEFLOW_SKIP_DB_INIT=t
 Leave attachments use the existing `officeflow-uploads` Supabase Storage bucket in cloud mode. No new bucket or environment variable is required.
 
 
-## Startup profile completion update (2.12.13)
+## Startup profile completion update (2.12.14)
 
-For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, open Supabase → SQL Editor and run `migrations/20261221_startup_profile_completion.sql` once before deploying 2.12.13. The migration is additive and creates the detailed startup fields, structured founder records and startup-document metadata table. It does not delete existing startup or user records.
+For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, open Supabase → SQL Editor and run `migrations/20261221_startup_profile_completion.sql` once before deploying 2.12.14. The migration is additive and creates the detailed startup fields, structured founder records and startup-document metadata table. It does not delete existing startup or user records.
 
 Admins and Executives can optionally fill the expanded company profile and upload supporting documents from Startup Portfolio → Add startup / Detailed profile. The shared Founder account must complete the required company, registration, founder/co-founder ownership and document checklist before the Founder Portal is unlocked. Both founders use the same one Founder username/password for that startup; actions are attributed to this shared account, not to a particular co-founder.
 
 PAN, GST, TAN and Aadhaar identifiers are encrypted in PostgreSQL with a key derived from `SECRET_KEY`. Keep the existing production `SECRET_KEY` unchanged across deployments and backups. Existing values are not re-displayed in the form; leave those inputs blank to retain the saved encrypted values, or enter a new value to replace them. Confirm the `officeflow-uploads` Supabase bucket is private before uploading identity certificates. Files are stored in Supabase Storage and served through the app's access-controlled download route.
 
 The migration file is also included at `migrations/20261221_startup_profile_completion.sql`. If `OFFICEFLOW_SKIP_DB_INIT` is disabled on a long-running deployment, the app will create the same schema during startup.
+
+
+## Inline startup document uploads (2.12.14)
+
+Supporting documents are now uploaded beside their related startup/company/founder fields, in profile order. On desktop they appear in two-column rows; on narrow mobile screens each row stacks vertically. Existing upload names, private Supabase Storage paths, required-document rules and access-controlled download routes are unchanged. This is a presentation-only update and requires no database migration.

@@ -196,12 +196,27 @@ class StartupProfileAccessAndTemplateTests(unittest.TestCase):
         self.assertIn('"startup_founders", "startup_documents"', migrate_text)
         self.assertTrue((ROOT / "migrations" / "20261221_startup_profile_completion.sql").is_file())
 
-    def test_document_upload_controls_are_two_columns_on_desktop_and_stack_on_mobile(self):
+    def test_each_document_upload_is_next_to_its_matching_field_in_profile_order(self):
         template = (ROOT / "templates" / "startup_profile_form.html").read_text(encoding="utf-8")
         css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
-        self.assertIn('class="form-grid startup-documents-grid"', template)
-        self.assertIn('.startup-documents-grid { grid-template-columns: repeat(2, minmax(0, 1fr))', css)
-        self.assertIn('@media (max-width: 700px) { .startup-documents-grid { grid-template-columns: 1fr; } }', css)
+        ordered_uploads = [
+            "startup_logo", "dpiit_certificate", "pitch_deck", "aoa", "moa",
+            "incorporation_certificate", "entity_pan", "entity_gst", "entity_tan",
+            "udyog_aadhaar", "founder1_pan", "founder1_aadhaar", "founder1_share",
+            "founder2_pan", "founder2_aadhaar", "founder2_share",
+        ]
+        positions = [template.index("startup_document_upload('" + key + "'") for key in ordered_uploads[:10]]
+        founder_positions = [template.index("startup_document_upload('founder' ~ n ~ '_" + suffix + "'") for suffix in ("pan", "aadhaar", "share")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(founder_positions, sorted(founder_positions))
+        for token in ("dpiit_recognition_number", "incorporation_number", "entity_pan", "gst_number", "tan_number", "udyog_aadhaar_number"):
+            field_pos = template.index('name="' + token + '"')
+            upload_key = {"dpiit_recognition_number":"dpiit_certificate", "incorporation_number":"incorporation_certificate", "entity_pan":"entity_pan", "gst_number":"entity_gst", "tan_number":"entity_tan", "udyog_aadhaar_number":"udyog_aadhaar"}[token]
+            upload_pos = template.index("startup_document_upload('" + upload_key + "'")
+            self.assertLess(abs(field_pos - upload_pos), 500, token)
+        self.assertIn('.startup-profile-pair { grid-template-columns: repeat(2, minmax(0, 1fr))', css)
+        self.assertIn('@media (max-width: 700px) { .startup-profile-pair { grid-template-columns: 1fr; } }', css)
+        self.assertIn('data-document-type="{{ key }}"', template)
 
     def test_profile_templates_compile(self):
         env = Environment(loader=FileSystemLoader(str(ROOT / "templates")))

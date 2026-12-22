@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.13
+# NFED OfficeFlow 2.12.14
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
 
@@ -23,6 +23,11 @@ py -3 -m unittest tests.test_leave_management -v
 ```
 
 
-## Startup profile completion (2.12.13)
+## Startup profile completion (2.12.14)
 
 Apply `migrations/20261221_startup_profile_completion.sql` once in Supabase SQL Editor before deploying to Vercel when `OFFICEFLOW_SKIP_DB_INIT=true`. Admin/Executive fields are optional; the shared Founder login must complete the startup and two-founder profile checklist before the Founder Portal unlocks. Keep the Supabase Storage bucket private and preserve the existing `SECRET_KEY`, which is used to encrypt company and founder identifiers.
+
+
+## Inline startup document uploads (2.12.14)
+
+Each supporting-document input now appears beside the matching company, registration or founder field in the same order as the startup profile. Examples include DPIIT number with the DPIIT certificate, company PAN with its PAN card, and each founder's PAN/Aadhaar/equity details with their corresponding documents. Controls stack vertically on narrow screens. No database migration is required for this layout update.

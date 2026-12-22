@@ -44,3 +44,10 @@
 - Added `.env.example` and performance documentation.
 
 No database records were edited by preparing this source package. New indexes are additive and are created by the existing schema initialization on the next application start.
+
+## 2.12.14 — 2026-12-22
+- Moved every startup supporting-document upload control beside its related company registration or founder field.
+- Kept document inputs in the same sequence as the startup profile checklist and document metadata keys.
+- Preserved required-document validation, saved-document download links, and single-founder/co-founder visibility.
+- Added responsive two-column desktop rows that stack on narrow screens.
+- No database migration required.

@@ -1,4 +1,12 @@
 {% extends 'base.html' %}
+{% macro startup_document_upload(key, label) -%}
+  <div class="startup-inline-document" data-document-type="{{ key }}" data-required="{{ 'true' if founder_mode and (key in required_document_types or key.startswith('founder2_')) and not docs.get(key) else 'false' }}">
+    <label class="startup-inline-document-label">Upload {{ label }}{% if founder_mode and key in required_document_types %}<span class="field-required">Required</span>{% endif %}
+      <input type="file" name="{{ key }}" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip" {% if founder_mode and key in required_document_types and not docs.get(key) %}required{% endif %}>
+    </label>
+    {% if docs.get(key) %}<span class="help-text">Current: <a class="text-link" href="{{ url_for('startup_profile_document_download', startup_id=startup.id, document_id=docs.get(key).id) }}">{{ docs.get(key).upload_name }} ↗</a></span>{% endif %}
+  </div>
+{%- endmacro %}
 {% block title %}{% if founder_mode %}Complete startup profile{% else %}Startup details{% endif %} · NFED{% endblock %}
 {% block content %}
 <div class="content-narrow">
@@ -34,7 +42,10 @@
 
     <section class="panel">
       <div class="eyebrow">01 · STARTUP DETAILS</div><h2>Basic and business information</h2>
-      <label>Startup / company name<input name="name" maxlength="160" value="{{ startup.name }}" {% if founder_mode %}required{% endif %}></label>
+      <div class="form-grid startup-profile-pair">
+        <label>Startup / company name<input name="name" maxlength="160" value="{{ startup.name }}" {% if founder_mode %}required{% endif %}></label>
+        {{ startup_document_upload('startup_logo', 'startup logo') }}
+      </div>
       <div class="form-grid">
         <label>Registered name<input name="registered_name" maxlength="200" value="{{ startup.registered_name }}" {% if founder_mode %}required{% endif %}></label>
         <label>Brand name<input name="brand_name" maxlength="160" value="{{ startup.brand_name }}" {% if founder_mode %}required{% endif %}></label>
@@ -43,22 +54,26 @@
         <label>Company contact email<input type="email" name="company_email" maxlength="254" value="{{ startup.company_email }}" {% if founder_mode %}required{% endif %}></label>
         <label>Company mobile number<input type="tel" name="company_mobile" maxlength="30" value="{{ startup.company_mobile }}" {% if founder_mode %}required{% endif %}></label>
       </div>
-      <div class="form-grid">
+      <div class="form-grid startup-profile-pair">
         <label>DPIIT recognition number<input name="dpiit_recognition_number" maxlength="100" value="{{ startup.dpiit_recognition_number }}" {% if founder_mode %}required{% endif %}></label>
+        {{ startup_document_upload('dpiit_certificate', 'DPIIT recognition certificate') }}
+      </div>
+      <div class="form-grid">
         <label>Current stage<select name="stage" {% if founder_mode %}required{% endif %}><option value="">Choose stage</option>{% for stage in ['Idea','Validation','Prototype','MVP','Pilot','Revenue','Growth'] %}<option value="{{ stage }}" {% if startup.stage == stage %}selected{% endif %}>{{ stage }}</option>{% endfor %}</select></label>
-      </div>
-      <div class="form-grid">
         <label>Industry group<input name="industry_group" value="{{ startup.industry_group }}" placeholder="Enter industry group or Not Applicable" {% if founder_mode %}required{% endif %}></label>
-        <label>Sector<input name="sector" value="{{ startup.sector }}" placeholder="e.g. Online Learning Platforms" {% if founder_mode %}required{% endif %}></label>
       </div>
       <div class="form-grid">
+        <label>Sector<input name="sector" value="{{ startup.sector }}" placeholder="e.g. Online Learning Platforms" {% if founder_mode %}required{% endif %}></label>
         <label>Sub-sector<input name="sub_sector" value="{{ startup.sub_sector }}" placeholder="Enter sub-sector or Not Applicable" {% if founder_mode %}required{% endif %}></label>
-        <label>Udyog Aadhaar / Udyam number<input name="udyog_aadhaar_number" value="{{ startup.udyog_aadhaar_number }}" placeholder="Enter number or NA" {% if founder_mode %}required{% endif %}></label>
       </div>
       <label>Business concept<textarea name="business_concept" rows="6" maxlength="8000" placeholder="Describe the problem, customer, solution and business model." {% if founder_mode %}required{% endif %}>{{ startup.business_concept or startup.summary }}</textarea></label>
       <div class="form-grid">
         <label>Innovation type<input name="innovation_type" value="{{ startup.innovation_type }}" placeholder="e.g. Service Innovation" {% if founder_mode %}required{% endif %}></label>
         <label>Funding / grants received<input name="funding_grants" value="{{ startup.funding_grants }}" placeholder="e.g. Bootstrapped / Not Applicable" {% if founder_mode %}required{% endif %}></label>
+      </div>
+      <div class="form-grid startup-profile-pair">
+        <div class="startup-profile-note"><span class="field-label">Pitch deck</span><p class="muted">Upload the startup's latest pitch deck.</p></div>
+        {{ startup_document_upload('pitch_deck', 'pitch deck') }}
       </div>
       <label>Explain the innovation model<textarea name="innovation_model" rows="5" maxlength="8000" {% if founder_mode %}required{% endif %}>{{ startup.innovation_model }}</textarea></label>
       <label>Website URL<input type="url" name="website_url" value="{{ startup.website_url }}" placeholder="https://example.com" {% if founder_mode %}required{% endif %}></label>
@@ -70,10 +85,15 @@
         <label>Nature of entity<input name="nature_of_entity" value="{{ startup.nature_of_entity }}" placeholder="e.g. Private Limited Company" {% if founder_mode %}required{% endif %}></label>
         <label>Has the startup applied for IPR?<select name="ipr_applied" {% if founder_mode %}required{% endif %}><option value="">Choose</option><option value="Yes" {% if startup.ipr_applied == 'Yes' %}selected{% endif %}>Yes</option><option value="No" {% if startup.ipr_applied == 'No' %}selected{% endif %}>No</option></select></label>
       </div>
-      <div class="form-grid">
-        <label>Company incorporation / registration number<input name="incorporation_number" value="{{ startup.incorporation_number }}" {% if founder_mode %}required{% endif %}></label>
-        <label>Incorporation date<input type="date" name="incorporation_date" value="{{ startup.incorporation_date }}" {% if founder_mode %}required{% endif %}></label>
+      <div class="form-grid startup-profile-pair">
+        {{ startup_document_upload('aoa', 'Articles of Association (AoA)') }}
+        {{ startup_document_upload('moa', 'Memorandum of Association (MoA)') }}
       </div>
+      <div class="form-grid startup-profile-pair">
+        <label>Company incorporation / registration number<input name="incorporation_number" value="{{ startup.incorporation_number }}" {% if founder_mode %}required{% endif %}></label>
+        {{ startup_document_upload('incorporation_certificate', 'company incorporation certificate') }}
+      </div>
+      <label>Incorporation date<input type="date" name="incorporation_date" value="{{ startup.incorporation_date }}" {% if founder_mode %}required{% endif %}></label>
       <label>Registered address<textarea name="registered_address" rows="2" {% if founder_mode %}required{% endif %}>{{ startup.registered_address }}</textarea></label>
       <div class="form-grid">
         <label>State<input name="registered_state" value="{{ startup.registered_state }}" {% if founder_mode %}required{% endif %}></label>
@@ -83,11 +103,22 @@
         <label>Tehsil<input name="registered_tehsil" value="{{ startup.registered_tehsil }}" {% if founder_mode %}required{% endif %}></label>
         <label>PIN code<input inputmode="numeric" maxlength="6" name="pincode" value="{{ startup.pincode }}" {% if founder_mode %}required{% endif %}></label>
       </div>
-      <div class="form-grid">
+      <div class="form-grid startup-profile-pair">
         <label>Company PAN number<input name="entity_pan" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_entity_pan else 'Enter company PAN' }}" {% if founder_mode and not startup.has_entity_pan %}required{% endif %}></label>
-        <label>GST number<input name="gst_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_gst_number else 'Enter GST number' }}" {% if founder_mode and not startup.has_gst_number %}required{% endif %}></label>
+        {{ startup_document_upload('entity_pan', 'company PAN card') }}
       </div>
-      <label>TAN number<input name="tan_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_tan_number else 'Enter TAN or NA / Not Applicable' }}" {% if founder_mode and not startup.has_tan_number %}required{% endif %}></label>
+      <div class="form-grid startup-profile-pair">
+        <label>GST number<input name="gst_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_gst_number else 'Enter GST number' }}" {% if founder_mode and not startup.has_gst_number %}required{% endif %}></label>
+        {{ startup_document_upload('entity_gst', 'company GST certificate') }}
+      </div>
+      <div class="form-grid startup-profile-pair">
+        <label>TAN number<input name="tan_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_tan_number else 'Enter TAN or NA / Not Applicable' }}" {% if founder_mode and not startup.has_tan_number %}required{% endif %}></label>
+        {{ startup_document_upload('entity_tan', 'company TAN certificate (when applicable)') }}
+      </div>
+      <div class="form-grid startup-profile-pair">
+        <label>Udyog Aadhaar / Udyam number<input name="udyog_aadhaar_number" value="{{ startup.udyog_aadhaar_number }}" placeholder="Enter number or NA" {% if founder_mode %}required{% endif %}></label>
+        {{ startup_document_upload('udyog_aadhaar', 'Udyog Aadhaar / Udyam certificate (when applicable)') }}
+      </div>
       <p class="help-text">Company PAN, GST/TAN numbers and founder PAN/Aadhaar numbers are encrypted before being stored in the database. Do not change the application's SECRET_KEY after saving these values.</p>
     </section>
 
@@ -107,33 +138,25 @@
           <label>Mobile number<input type="tel" name="founder{{ n }}_mobile" value="{{ founder.mobile or '' }}" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}></label>
           <label>Email ID<input type="email" name="founder{{ n }}_email" value="{{ founder.email or '' }}" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}></label>
         </div>
-        <div class="form-grid">
+        <div class="form-grid startup-profile-pair">
           <label>PAN number<input name="founder{{ n }}_pan_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if founder.has_pan_number else 'Enter PAN number' }}" {% if founder_mode and (n == 1 or not startup.single_founder) and not founder.has_pan_number %}required{% endif %}></label>
+          {{ startup_document_upload('founder' ~ n ~ '_pan', ('founder' if n == 1 else 'co-founder') ~ ' PAN card') }}
+        </div>
+        <div class="form-grid startup-profile-pair">
           <label>Aadhaar number<input name="founder{{ n }}_aadhaar_number" inputmode="numeric" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if founder.has_aadhaar_number else 'Enter Aadhaar number' }}" {% if founder_mode and (n == 1 or not startup.single_founder) and not founder.has_aadhaar_number %}required{% endif %}></label>
+          {{ startup_document_upload('founder' ~ n ~ '_aadhaar', ('founder' if n == 1 else 'co-founder') ~ ' Aadhaar card') }}
         </div>
-        <div class="form-grid">
-          <label>Designation / role<input name="founder{{ n }}_designation" value="{{ founder.designation or '' }}" placeholder="Founder / Director" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}></label>
+        <div class="form-grid startup-profile-pair">
           <label>Equity percentage<input type="number" name="founder{{ n }}_equity_percent" min="0" max="100" step="0.01" value="{{ founder.equity_percent if founder.equity_percent is not none else '' }}" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}></label>
+          {{ startup_document_upload('founder' ~ n ~ '_share', ('founder' if n == 1 else 'co-founder') ~ ' share certificate') }}
         </div>
+        <label>Designation / role<input name="founder{{ n }}_designation" value="{{ founder.designation or '' }}" placeholder="Founder / Director" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}></label>
         <label>Residential address<textarea name="founder{{ n }}_address" rows="2" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}>{{ founder.address or '' }}</textarea></label>
       </fieldset>
       {% endfor %}
       <p class="help-text">For a two-founder startup, ownership percentages must total 100%. For a single-founder startup, the founder's share must be 100%.</p>
     </section>
 
-    <section class="panel">
-      <div class="eyebrow">04 · SUPPORTING DOCUMENTS</div><h2>Certificates and uploads</h2>
-      <p class="muted">Documents are stored in the private OfficeFlow Supabase Storage bucket and are downloaded through permission-checked routes. Each file must be 10 MB or smaller. Keep the bucket private in Supabase.</p>
-      <div class="form-grid startup-documents-grid">
-      {% for key, label in document_fields %}
-        <label class="startup-document-field" data-document-type="{{ key }}" data-required="{{ 'true' if founder_mode and key in required_document_types and not docs.get(key) else 'false' }}">{{ label }}{% if founder_mode and key in required_document_types %}<span class="field-required">Required</span>{% endif %}
-          <input type="file" name="{{ key }}" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip" {% if founder_mode and key in required_document_types and not docs.get(key) %}required{% endif %}>
-          {% if docs.get(key) %}<span class="help-text">Current file: <a class="text-link" href="{{ url_for('startup_profile_document_download', startup_id=startup.id, document_id=docs.get(key).id) }}">{{ docs.get(key).upload_name }} ↗</a></span>{% endif %}
-        </label>
-      {% endfor %}
-      </div>
-      <p class="help-text">TAN and Udyog Aadhaar documents are required only when the corresponding registration number is applicable. For non-applicable fields, enter “NA”.</p>
-    </section>
 
     <div class="heading-actions">
       <button class="btn btn-primary" type="submit">{% if founder_mode %}Save and check profile completion{% else %}Save optional startup details{% endif %}</button>
