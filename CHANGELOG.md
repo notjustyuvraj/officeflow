@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.12.16 — StartInUP certificate and startup profile sequence
+
+- Added StartInUP registration / recognition certificate number and private document upload as an optional matched pair. It remains optional while an application is awaiting StartInUP verification; if either item is supplied, the matching item is requested.
+- Reordered the startup profile wizard to Step 1 Startup Details 1, Step 2 Company Registration, Step 3 Startup Details 2, and Step 4 Founder Details.
+- Added an idempotent Supabase migration for the new certificate number column.
+- Existing DPIIT certificate remains a separate field and upload.
+
+
 ## 2.12.13 — Side-by-side startup document uploads
 
 - Arranged startup profile document upload controls in two columns on desktop and tablet layouts.

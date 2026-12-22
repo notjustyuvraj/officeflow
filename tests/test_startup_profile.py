@@ -61,7 +61,7 @@ class StartupProfileSchemaTests(unittest.TestCase):
     def test_schema_adds_rich_company_founder_and_document_records(self):
         startup_columns = {row[1] for row in self.db.execute("PRAGMA table_info(startups)")}
         self.assertTrue({
-            "registered_name", "brand_name", "company_email", "dpiit_recognition_number",
+            "registered_name", "brand_name", "company_email", "dpiit_recognition_number", "startinup_certificate_number",
             "business_concept", "innovation_model", "incorporation_number", "entity_pan_encrypted",
             "gst_number_encrypted", "tan_number_encrypted", "profile_completed_at", "single_founder",
         }.issubset(startup_columns))
@@ -86,7 +86,7 @@ class StartupProfileValidationTests(unittest.TestCase):
             extra={
                 "STARTUP_DOCUMENT_FIELDS": (
                     ("startup_logo", "Startup logo"), ("dpiit_certificate", "DPIIT certificate"),
-                    ("pitch_deck", "Pitch deck"), ("aoa", "AoA"), ("moa", "MoA"),
+                    ("startinup_certificate", "StartInUP certificate"), ("pitch_deck", "Pitch deck"), ("aoa", "AoA"), ("moa", "MoA"),
                     ("incorporation_certificate", "Incorporation certificate"), ("entity_pan", "Company PAN"),
                     ("entity_gst", "Company GST"), ("entity_tan", "Company TAN"), ("udyog_aadhaar", "Udyam"),
                     ("founder1_pan", "Founder 1 PAN"), ("founder1_aadhaar", "Founder 1 Aadhaar"),
@@ -125,6 +125,28 @@ class StartupProfileValidationTests(unittest.TestCase):
         founders = [self.founder(1, "Founder One", 90), self.founder(2, "Founder Two", 10)]
         docs = {name: {"id": index} for index, name in enumerate(self.required_docs(False, "NA", "NA"), start=1)}
         self.assertEqual(self.missing(startup, founders, docs), [])
+
+    def test_startinup_certificate_is_optional_until_it_has_been_issued(self):
+        startup = self.complete_startup()
+        founders = [self.founder(1, "Founder One", 90), self.founder(2, "Founder Two", 10)]
+        docs = {name: {"id": index} for index, name in enumerate(self.required_docs(False, "NA", "NA"), start=1)}
+        self.assertEqual(self.missing(startup, founders, docs), [])
+
+    def test_startinup_certificate_number_requires_matching_upload(self):
+        startup = self.complete_startup()
+        startup["startinup_certificate_number"] = "A/STARTUP/UP/UPLC/000040994"
+        founders = [self.founder(1, "Founder One", 90), self.founder(2, "Founder Two", 10)]
+        docs = {name: {"id": index} for index, name in enumerate(self.required_docs(False, "NA", "NA"), start=1)}
+        self.assertIn("Upload: StartInUP registration / recognition certificate", self.missing(startup, founders, docs))
+        docs["startinup_certificate"] = {"id": 99}
+        self.assertNotIn("Upload: StartInUP registration / recognition certificate", self.missing(startup, founders, docs))
+
+    def test_startinup_certificate_upload_requires_its_number(self):
+        startup = self.complete_startup()
+        founders = [self.founder(1, "Founder One", 90), self.founder(2, "Founder Two", 10)]
+        docs = {name: {"id": index} for index, name in enumerate(self.required_docs(False, "NA", "NA"), start=1)}
+        docs["startinup_certificate"] = {"id": 99}
+        self.assertIn("StartInUP registration certificate number", self.missing(startup, founders, docs))
 
     def test_two_founder_equity_must_total_100_percent(self):
         startup = self.complete_startup()
@@ -200,23 +222,51 @@ class StartupProfileAccessAndTemplateTests(unittest.TestCase):
         template = (ROOT / "templates" / "startup_profile_form.html").read_text(encoding="utf-8")
         css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
         ordered_uploads = [
-            "startup_logo", "dpiit_certificate", "pitch_deck", "aoa", "moa",
+            "startup_logo", "dpiit_certificate", "startinup_certificate", "pitch_deck",
             "incorporation_certificate", "entity_pan", "entity_gst", "entity_tan",
-            "udyog_aadhaar", "founder1_pan", "founder1_aadhaar", "founder1_share",
+            "udyog_aadhaar", "aoa", "moa", "founder1_pan", "founder1_aadhaar",
+            "founder1_share",
             "founder2_pan", "founder2_aadhaar", "founder2_share",
         ]
-        positions = [template.index("startup_document_upload('" + key + "'") for key in ordered_uploads[:10]]
+        positions = [template.index("startup_document_upload('" + key + "'") for key in ordered_uploads[:11]]
         founder_positions = [template.index("startup_document_upload('founder' ~ n ~ '_" + suffix + "'") for suffix in ("pan", "aadhaar", "share")]
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(founder_positions, sorted(founder_positions))
-        for token in ("dpiit_recognition_number", "incorporation_number", "entity_pan", "gst_number", "tan_number", "udyog_aadhaar_number"):
+        for token in ("dpiit_recognition_number", "startinup_certificate_number", "incorporation_number", "entity_pan", "gst_number", "tan_number", "udyog_aadhaar_number"):
             field_pos = template.index('name="' + token + '"')
-            upload_key = {"dpiit_recognition_number":"dpiit_certificate", "incorporation_number":"incorporation_certificate", "entity_pan":"entity_pan", "gst_number":"entity_gst", "tan_number":"entity_tan", "udyog_aadhaar_number":"udyog_aadhaar"}[token]
+            upload_key = {"dpiit_recognition_number":"dpiit_certificate", "startinup_certificate_number":"startinup_certificate", "incorporation_number":"incorporation_certificate", "entity_pan":"entity_pan", "gst_number":"entity_gst", "tan_number":"entity_tan", "udyog_aadhaar_number":"udyog_aadhaar"}[token]
             upload_pos = template.index("startup_document_upload('" + upload_key + "'")
             self.assertLess(abs(field_pos - upload_pos), 500, token)
         self.assertIn('.startup-profile-pair { grid-template-columns: repeat(2, minmax(0, 1fr))', css)
         self.assertIn('@media (max-width: 700px) { .startup-profile-pair { grid-template-columns: 1fr; } }', css)
         self.assertIn('data-document-type="{{ key }}"', template)
+        self.assertIn('data-step-tab="0"', template)
+        self.assertIn('data-step-tab="1"', template)
+        self.assertIn('data-step-tab="2"', template)
+        self.assertIn('data-step-tab="3"', template)
+        self.assertIn('Save &amp; Next', template)
+        self.assertIn('startup-equity-total', template)
+        self.assertIn('data-founder-mode=', template)
+
+    def test_startup_profile_sections_follow_requested_four_step_order(self):
+        template = (ROOT / "templates" / "startup_profile_form.html").read_text(encoding="utf-8")
+        sections = [
+            'id="startup-step-1" data-step-panel="0"',
+            'id="startup-step-2" data-step-panel="1"',
+            'id="startup-step-3" data-step-panel="2"',
+            'id="startup-step-4" data-step-panel="3"',
+        ]
+        positions = [template.index(section) for section in sections]
+        self.assertEqual(positions, sorted(positions))
+        self.assertLess(template.index('<h2>Startup details - 1</h2>'), template.index('<h2>Company registration details</h2>'))
+        self.assertLess(template.index('<h2>Company registration details</h2>'), template.index('<h2>Startup details - 2</h2>'))
+        self.assertLess(template.index('<h2>Startup details - 2</h2>'), template.index('<h2>Founder details</h2>'))
+        self.assertIn("const titles = ['Startup details 1', 'Company registration', 'Startup details 2', 'Founder details'];", template)
+        self.assertLess(template.index('name="dpiit_recognition_number"'), template.index("startup_document_upload('dpiit_certificate'"))
+        self.assertLess(template.index('name="startinup_certificate_number"'), template.index("startup_document_upload('startinup_certificate'"))
+        self.assertLess(template.index('name="incorporation_number"'), template.index("startup_document_upload('incorporation_certificate'"))
+        self.assertLess(template.index('name="entity_pan"'), template.index("startup_document_upload('entity_pan'"))
+        self.assertLess(template.index('name="founder{{ n }}_pan_number"'), template.index("startup_document_upload('founder' ~ n ~ '_pan'"))
 
     def test_profile_templates_compile(self):
         env = Environment(loader=FileSystemLoader(str(ROOT / "templates")))
@@ -227,6 +277,8 @@ class StartupProfileAccessAndTemplateTests(unittest.TestCase):
         sql = (ROOT / "migrations" / "20261221_startup_profile_completion.sql").read_text(encoding="utf-8")
         for token in ("registered_name", "entity_pan_encrypted", "profile_completed_at", "startup_founders", "startup_documents"):
             self.assertIn(token, sql)
+        new_migration = (ROOT / "migrations" / "20261222_startinup_certificate.sql").read_text(encoding="utf-8")
+        self.assertIn("startinup_certificate_number", new_migration)
 
 
 if __name__ == "__main__":

@@ -39,3 +39,8 @@ If the startup already has more than one active Founder account from an earlier 
 - PAN/Aadhaar and company tax identifiers are sensitive personal/financial data. Collect only what the organisation is authorised to process and restrict access to the startup profile and private document bucket.
 - Vercel Hobby Functions have a request body limit. Although OfficeFlow allows documents up to 10 MB, large uploads may exceed Vercel's function limit; test with small files or keep larger uploads on the existing Render service until direct-to-Supabase uploads are implemented.
 - Applying the SQL migration does not itself deploy the application. Deploy the matching 2.12.13 source package after the migration succeeds.
+
+
+## Version 2.12.16 update
+
+Run `migrations/20261222_startinup_certificate.sql` once in Supabase before deployment if `OFFICEFLOW_SKIP_DB_INIT=true`. The StartInUP registration/recognition certificate number and upload are optional until the certificate is issued. The profile wizard order is now: Startup Details 1 → Company Registration → Startup Details 2 → Founder Details.

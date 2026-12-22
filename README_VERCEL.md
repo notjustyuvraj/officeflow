@@ -1,6 +1,6 @@
-# NFED OfficeFlow 2.12.14 — Vercel deployment package
+# NFED OfficeFlow 2.12.16 — Vercel deployment package
 
-This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter and the 2.12.14 startup-profile workflow.
+This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter and the 2.12.16 startup-profile workflow.
 
 ## Important safety properties
 
@@ -97,9 +97,9 @@ Before deploying 2.12.11 to a Vercel project that has `OFFICEFLOW_SKIP_DB_INIT=t
 Leave attachments use the existing `officeflow-uploads` Supabase Storage bucket in cloud mode. No new bucket or environment variable is required.
 
 
-## Startup profile completion update (2.12.14)
+## Startup profile completion update (2.12.16)
 
-For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, open Supabase → SQL Editor and run `migrations/20261221_startup_profile_completion.sql` once before deploying 2.12.14. The migration is additive and creates the detailed startup fields, structured founder records and startup-document metadata table. It does not delete existing startup or user records.
+For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, open Supabase → SQL Editor and run `migrations/20261221_startup_profile_completion.sql` once before deploying 2.12.16. The migration is additive and creates the detailed startup fields, structured founder records and startup-document metadata table. It does not delete existing startup or user records.
 
 Admins and Executives can optionally fill the expanded company profile and upload supporting documents from Startup Portfolio → Add startup / Detailed profile. The shared Founder account must complete the required company, registration, founder/co-founder ownership and document checklist before the Founder Portal is unlocked. Both founders use the same one Founder username/password for that startup; actions are attributed to this shared account, not to a particular co-founder.
 
@@ -108,6 +108,17 @@ PAN, GST, TAN and Aadhaar identifiers are encrypted in PostgreSQL with a key der
 The migration file is also included at `migrations/20261221_startup_profile_completion.sql`. If `OFFICEFLOW_SKIP_DB_INIT` is disabled on a long-running deployment, the app will create the same schema during startup.
 
 
-## Inline startup document uploads (2.12.14)
+## Inline startup document uploads (2.12.16)
 
 Supporting documents are now uploaded beside their related startup/company/founder fields, in profile order. On desktop they appear in two-column rows; on narrow mobile screens each row stacks vertically. Existing upload names, private Supabase Storage paths, required-document rules and access-controlled download routes are unchanged. This is a presentation-only update and requires no database migration.
+
+
+## Startup profile wizard update (2.12.16)
+This is a presentation and client-side navigation update to the existing startup profile workflow. No Supabase schema migration is required. Existing startup profile records, encrypted identifiers, document metadata, and private Supabase Storage objects are retained.
+
+
+## StartInUP certificate and profile sequence update (2.12.16)
+
+The profile wizard order is Startup Details 1 → Company Registration → Startup Details 2 → Founder Details. The StartInUP registration / recognition certificate number is stored separately from the DPIIT recognition number, and its uploaded certificate uses the existing private `startup_documents` table and Supabase Storage bucket. The StartInUP certificate pair remains optional while the application is pending; when one part is entered/uploaded, the matching part is required.
+
+For a Vercel deployment where `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261222_startinup_certificate.sql` once in Supabase SQL Editor **after** `migrations/20261221_startup_profile_completion.sql` has been applied. This adds one column to `public.startups`; it does not modify existing profile values or uploaded documents.

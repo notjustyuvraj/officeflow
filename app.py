@@ -923,6 +923,7 @@ def ensure_startup_profile_schema(db) -> None:
         "company_email": "TEXT NOT NULL DEFAULT ''",
         "company_mobile": "TEXT NOT NULL DEFAULT ''",
         "dpiit_recognition_number": "TEXT NOT NULL DEFAULT ''",
+        "startinup_certificate_number": "TEXT NOT NULL DEFAULT ''",
         "business_concept": "TEXT NOT NULL DEFAULT ''",
         "innovation_type": "TEXT NOT NULL DEFAULT ''",
         "innovation_model": "TEXT NOT NULL DEFAULT ''",
@@ -1432,7 +1433,7 @@ def decrypt_totp_secret(value: str) -> str:
 
 
 STARTUP_PROFILE_TEXT_FIELDS = (
-    "registered_name", "brand_name", "company_email", "company_mobile", "dpiit_recognition_number",
+    "registered_name", "brand_name", "company_email", "company_mobile", "dpiit_recognition_number", "startinup_certificate_number",
     "business_concept", "innovation_type", "innovation_model", "funding_grants", "website_url",
     "industry_group", "sub_sector", "udyog_aadhaar_number", "nature_of_entity", "ipr_applied",
     "incorporation_number", "incorporation_date", "registered_address", "registered_state",
@@ -1442,6 +1443,7 @@ STARTUP_PROFILE_SENSITIVE_FIELDS = ("entity_pan", "gst_number", "tan_number")
 STARTUP_DOCUMENT_FIELDS = (
     ("startup_logo", "Startup logo"),
     ("dpiit_certificate", "DPIIT recognition certificate"),
+    ("startinup_certificate", "StartInUP registration / recognition certificate"),
     ("pitch_deck", "Pitch deck"),
     ("aoa", "Articles of Association (AoA)"),
     ("moa", "Memorandum of Association (MoA)"),
@@ -1484,7 +1486,7 @@ def decrypt_startup_identifier(value: str) -> str:
         return ""
 
 
-def startup_profile_required_documents(single_founder: bool, tan_number: str = "", udyog_number: str = "") -> set[str]:
+def startup_profile_required_documents(single_founder: bool, tan_number: str = "", udyog_number: str = "", startinup_certificate_number: str = "") -> set[str]:
     required = {
         "startup_logo", "dpiit_certificate", "pitch_deck", "aoa", "moa", "incorporation_certificate",
         "entity_pan", "entity_gst", "founder1_pan", "founder1_aadhaar", "founder1_share",
@@ -1495,6 +1497,8 @@ def startup_profile_required_documents(single_founder: bool, tan_number: str = "
         required.add("entity_tan")
     if udyog_number.strip().lower() not in {"", "na", "n/a", "not applicable"}:
         required.add("udyog_aadhaar")
+    if startinup_certificate_number.strip():
+        required.add("startinup_certificate")
     return required
 
 
@@ -1518,6 +1522,12 @@ def startup_profile_missing_fields(startup, founders, documents) -> list[str]:
     for key, label in required.items():
         if not str(startup.get(key) or "").strip():
             missing.append(label)
+    startinup_certificate_number = str(startup.get("startinup_certificate_number") or "").strip()
+    has_startinup_certificate = bool(documents.get("startinup_certificate"))
+    if startinup_certificate_number and not has_startinup_certificate:
+        missing.append("Upload: StartInUP registration / recognition certificate")
+    elif has_startinup_certificate and not startinup_certificate_number:
+        missing.append("StartInUP registration certificate number")
     for key, label in (("entity_pan_encrypted", "Company PAN number"), ("gst_number_encrypted", "Company GST number"), ("tan_number_encrypted", "Company TAN number (enter NA if not applicable)")):
         if not str(startup.get(key) or "").strip():
             missing.append(label)
@@ -1602,7 +1612,7 @@ def startup_profile_missing_fields(startup, founders, documents) -> list[str]:
     elif expected_count == 2 and len(founders) >= 2 and abs(equity_total - 100.0) > 0.01:
         missing.append("Founder and co-founder equity must total 100%")
 
-    for doc_type in startup_profile_required_documents(single, decrypt_startup_identifier(startup.get("tan_number_encrypted", "")), startup.get("udyog_aadhaar_number", "")):
+    for doc_type in startup_profile_required_documents(single, decrypt_startup_identifier(startup.get("tan_number_encrypted", "")), startup.get("udyog_aadhaar_number", ""), startinup_certificate_number):
         if doc_type not in documents:
             label = dict(STARTUP_DOCUMENT_FIELDS).get(doc_type, doc_type.replace("_", " ").title())
             missing.append(f"Upload: {label}")
@@ -3880,7 +3890,7 @@ def admin_startup_profile(startup_id: int):
                 flash("Optional startup profile details saved. The founder account still needs to complete the profile.", "success")
                 return redirect(url_for("startup_detail", startup_id=startup_id))
             startup, founders, docs = load_startup_profile_form_data(db, startup_id)
-    required_docs = startup_profile_required_documents(bool(startup.get("single_founder")), decrypt_startup_identifier(startup.get("tan_number_encrypted", "")), startup.get("udyog_aadhaar_number", ""))
+    required_docs = startup_profile_required_documents(bool(startup.get("single_founder")), decrypt_startup_identifier(startup.get("tan_number_encrypted", "")), startup.get("udyog_aadhaar_number", ""), startup.get("startinup_certificate_number", ""))
     return render_template("startup_profile_form.html", startup=startup, founders=founders, docs=docs,
                            founder_mode=False, missing_fields=[], required_document_types=required_docs,
                            document_fields=STARTUP_DOCUMENT_FIELDS)
@@ -3912,7 +3922,7 @@ def founder_complete_profile():
                 flash("Your details were saved as a draft. Complete the remaining items below to unlock the founder portal.", "warning")
             startup, founders, docs = load_startup_profile_form_data(db, startup["id"])
         missing = startup_profile_missing_fields(startup, founders, docs)
-    required_docs = startup_profile_required_documents(bool(startup.get("single_founder")), decrypt_startup_identifier(startup.get("tan_number_encrypted", "")), startup.get("udyog_aadhaar_number", ""))
+    required_docs = startup_profile_required_documents(bool(startup.get("single_founder")), decrypt_startup_identifier(startup.get("tan_number_encrypted", "")), startup.get("udyog_aadhaar_number", ""), startup.get("startinup_certificate_number", ""))
     return render_template("startup_profile_form.html", startup=startup, founders=founders, docs=docs,
                            founder_mode=True, missing_fields=missing, required_document_types=required_docs,
                            document_fields=STARTUP_DOCUMENT_FIELDS)

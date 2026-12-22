@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.14
+# NFED OfficeFlow 2.12.16
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
 
@@ -23,11 +23,20 @@ py -3 -m unittest tests.test_leave_management -v
 ```
 
 
-## Startup profile completion (2.12.14)
+## Startup profile completion (2.12.16)
 
 Apply `migrations/20261221_startup_profile_completion.sql` once in Supabase SQL Editor before deploying to Vercel when `OFFICEFLOW_SKIP_DB_INIT=true`. Admin/Executive fields are optional; the shared Founder login must complete the startup and two-founder profile checklist before the Founder Portal unlocks. Keep the Supabase Storage bucket private and preserve the existing `SECRET_KEY`, which is used to encrypt company and founder identifiers.
 
 
-## Inline startup document uploads (2.12.14)
+## Inline startup document uploads (2.12.16)
 
 Each supporting-document input now appears beside the matching company, registration or founder field in the same order as the startup profile. Examples include DPIIT number with the DPIIT certificate, company PAN with its PAN card, and each founder's PAN/Aadhaar/equity details with their corresponding documents. Controls stack vertically on narrow screens. No database migration is required for this layout update.
+
+
+## Startup profile wizard (2.12.16)
+The detailed startup profile follows this four-section workflow: Startup Details 1, Company Registration, Startup Details 2, and Founder Details. The order has been adjusted for NFED operations while retaining the existing routes, completion validation, private document storage and shared Founder login. A separate StartInUP registration/recognition certificate number and upload can be recorded after StartInUP issues it; both remain optional while an application is pending. This is an NFED portal workflow, not a government affiliation or certification.
+
+
+## StartInUP certificate (2.12.16)
+
+The form includes a separate StartInUP registration / recognition certificate number and document upload, distinct from the DPIIT recognition number and certificate. The pair is optional until StartInUP issues the certificate; if one part is supplied, the matching part is requested. For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261222_startinup_certificate.sql` once after the startup profile completion migration.

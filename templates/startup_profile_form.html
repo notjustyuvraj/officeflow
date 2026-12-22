@@ -74,10 +74,10 @@
         <span class="startup-step-number">01</span><span class="startup-step-label"><strong>Startup details 1</strong><small>Identity &amp; business</small></span>
       </button>
       <button type="button" id="startup-step-tab-2" class="startup-step-tab" role="tab" aria-selected="false" aria-controls="startup-step-2" data-step-tab="1">
-        <span class="startup-step-number">02</span><span class="startup-step-label"><strong>Startup details 2</strong><small>Industry &amp; entity</small></span>
+        <span class="startup-step-number">02</span><span class="startup-step-label"><strong>Company registration</strong><small>Legal &amp; address</small></span>
       </button>
       <button type="button" id="startup-step-tab-3" class="startup-step-tab" role="tab" aria-selected="false" aria-controls="startup-step-3" data-step-tab="2">
-        <span class="startup-step-number">03</span><span class="startup-step-label"><strong>Company registration</strong><small>Legal &amp; address</small></span>
+        <span class="startup-step-number">03</span><span class="startup-step-label"><strong>Startup details 2</strong><small>Industry &amp; entity</small></span>
       </button>
       <button type="button" id="startup-step-tab-4" class="startup-step-tab" role="tab" aria-selected="false" aria-controls="startup-step-4" data-step-tab="3">
         <span class="startup-step-number">04</span><span class="startup-step-label"><strong>Founder details</strong><small>People &amp; ownership</small></span>
@@ -105,6 +105,11 @@
           <label>DPIIT recognition number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="dpiit_recognition_number" maxlength="100" value="{{ startup.dpiit_recognition_number }}" placeholder="e.g. DIPP123456" {% if founder_mode %}required{% endif %}></label>
           {{ startup_document_upload('dpiit_certificate', 'DPIIT recognition certificate') }}
         </div>
+        <div class="startup-field-pair startup-field-pair-documents">
+          <label>StartInUP registration certificate number{% if founder_mode and docs.get('startinup_certificate') %}<span class="field-required">Required</span>{% endif %}<input name="startinup_certificate_number" maxlength="120" value="{{ startup.startinup_certificate_number }}" placeholder="Enter the number printed on your StartInUP certificate" {% if founder_mode and docs.get('startinup_certificate') and not startup.startinup_certificate_number %}required{% endif %}></label>
+          {{ startup_document_upload('startinup_certificate', 'StartInUP registration / recognition certificate') }}
+        </div>
+        <p class="startup-field-help startup-startinup-note">This certificate is issued after the StartInUP application and supporting documents are verified. Leave both fields blank while the application is pending.</p>
         <div class="startup-field-pair">
           <label>Company contact email{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="email" name="company_email" maxlength="254" value="{{ startup.company_email }}" placeholder="company@example.com" {% if founder_mode %}required{% endif %}></label>
           <label>Company mobile number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="tel" name="company_mobile" maxlength="30" value="{{ startup.company_mobile }}" placeholder="Include country code" {% if founder_mode %}required{% endif %}></label>
@@ -127,37 +132,9 @@
       <div class="startup-step-actions"><span class="startup-step-footnote">Your entries are submitted together on the final step.</span><button type="button" class="btn btn-primary" data-step-next>Save &amp; Next <span aria-hidden="true">→</span></button></div>
     </section>
 
-    <!-- STEP 2: Startup Details - 2 -->
+    <!-- STEP 2: Company Registration Details -->
     <section class="startup-step-panel" id="startup-step-2" data-step-panel="1" role="tabpanel" aria-labelledby="startup-step-tab-2" hidden>
-      <div class="startup-section-heading"><div><span class="startup-section-overline">SECTION 02</span><h2>Startup details - 2</h2><p>Industry classification, legal form and intellectual property status.</p></div><span class="startup-section-index">02</span></div>
-      <div class="startup-profile-fields">
-        <div class="startup-field-pair">
-          <label>Industry group{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="industry_group" value="{{ startup.industry_group }}" placeholder="Choose or enter industry group" {% if founder_mode %}required{% endif %}></label>
-          <label>Sector{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="sector" value="{{ startup.sector }}" placeholder="e.g. Online Learning Platforms" {% if founder_mode %}required{% endif %}></label>
-        </div>
-        <div class="startup-field-pair">
-          <label>Sub-sector{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="sub_sector" value="{{ startup.sub_sector }}" placeholder="Enter sub-sector or Not Applicable" {% if founder_mode %}required{% endif %}></label>
-          <label>Nature of entity{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="nature_of_entity" value="{{ startup.nature_of_entity }}" placeholder="e.g. Private Limited Company / LLP" {% if founder_mode %}required{% endif %}></label>
-        </div>
-        <div class="startup-field-pair">
-          <label>Brand name{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="brand_name" maxlength="160" value="{{ startup.brand_name }}" placeholder="Public-facing startup or product name" {% if founder_mode %}required{% endif %}></label>
-          <label>Has the startup applied for IPR?{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<select name="ipr_applied" {% if founder_mode %}required{% endif %}><option value="">Select an option</option><option value="Yes" {% if startup.ipr_applied == 'Yes' %}selected{% endif %}>Yes</option><option value="No" {% if startup.ipr_applied == 'No' %}selected{% endif %}>No</option></select></label>
-        </div>
-        <div class="startup-field-pair startup-field-pair-documents">
-          <label>Udyog Aadhaar / Udyam number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="udyog_aadhaar_number" value="{{ startup.udyog_aadhaar_number }}" placeholder="Enter registration number or NA" {% if founder_mode %}required{% endif %}></label>
-          {{ startup_document_upload('udyog_aadhaar', 'Udyog Aadhaar / Udyam certificate') }}
-        </div>
-        <div class="startup-upload-pair">
-          {{ startup_document_upload('aoa', 'Articles of Association (AoA)') }}
-          {{ startup_document_upload('moa', 'Memorandum of Association (MoA)') }}
-        </div>
-      </div>
-      <div class="startup-step-actions"><button type="button" class="btn btn-outline" data-step-prev><span aria-hidden="true">←</span> Back</button><span class="startup-step-footnote">Section 2 of 4 · Industry and entity details</span><button type="button" class="btn btn-primary" data-step-next>Save &amp; Next <span aria-hidden="true">→</span></button></div>
-    </section>
-
-    <!-- STEP 3: Company Registration Details -->
-    <section class="startup-step-panel" id="startup-step-3" data-step-panel="2" role="tabpanel" aria-labelledby="startup-step-tab-3" hidden>
-      <div class="startup-section-heading"><div><span class="startup-section-overline">SECTION 03</span><h2>Company registration details</h2><p>Enter the company’s incorporation, registered-office and statutory identification details.</p></div><span class="startup-section-index">03</span></div>
+      <div class="startup-section-heading"><div><span class="startup-section-overline">SECTION 02</span><h2>Company registration details</h2><p>Enter the company’s incorporation, registered-office and statutory identification details.</p></div><span class="startup-section-index">02</span></div>
       <div class="startup-profile-fields">
         <div class="startup-field-pair startup-field-pair-documents">
           <label>Company incorporation / registration number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="incorporation_number" value="{{ startup.incorporation_number }}" placeholder="Enter CIN / LLPIN / registration number" {% if founder_mode %}required{% endif %}></label>
@@ -188,7 +165,35 @@
         </div>
       </div>
       <div class="startup-sensitive-note"><span aria-hidden="true">▣</span><p><strong>Sensitive information</strong> Company PAN, GST/TAN and founder identity numbers are encrypted before being stored. Saved values are not displayed again. Keep the application’s <code>SECRET_KEY</code> unchanged.</p></div>
-      <div class="startup-step-actions"><button type="button" class="btn btn-outline" data-step-prev><span aria-hidden="true">←</span> Back</button><span class="startup-step-footnote">Section 3 of 4 · Registration and compliance</span><button type="button" class="btn btn-primary" data-step-next>Save &amp; Next <span aria-hidden="true">→</span></button></div>
+      <div class="startup-step-actions"><button type="button" class="btn btn-outline" data-step-prev><span aria-hidden="true">←</span> Back</button><span class="startup-step-footnote">Section 2 of 4 · Company registration and compliance</span><button type="button" class="btn btn-primary" data-step-next>Save &amp; Next <span aria-hidden="true">→</span></button></div>
+    </section>
+
+    <!-- STEP 3: Startup Details - 2 -->
+    <section class="startup-step-panel" id="startup-step-3" data-step-panel="2" role="tabpanel" aria-labelledby="startup-step-tab-3" hidden>
+      <div class="startup-section-heading"><div><span class="startup-section-overline">SECTION 03</span><h2>Startup details - 2</h2><p>Industry classification, legal form and intellectual property status.</p></div><span class="startup-section-index">03</span></div>
+      <div class="startup-profile-fields">
+        <div class="startup-field-pair">
+          <label>Industry group{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="industry_group" value="{{ startup.industry_group }}" placeholder="Choose or enter industry group" {% if founder_mode %}required{% endif %}></label>
+          <label>Sector{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="sector" value="{{ startup.sector }}" placeholder="e.g. Online Learning Platforms" {% if founder_mode %}required{% endif %}></label>
+        </div>
+        <div class="startup-field-pair">
+          <label>Sub-sector{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="sub_sector" value="{{ startup.sub_sector }}" placeholder="Enter sub-sector or Not Applicable" {% if founder_mode %}required{% endif %}></label>
+          <label>Nature of entity{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="nature_of_entity" value="{{ startup.nature_of_entity }}" placeholder="e.g. Private Limited Company / LLP" {% if founder_mode %}required{% endif %}></label>
+        </div>
+        <div class="startup-field-pair">
+          <label>Brand name{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="brand_name" maxlength="160" value="{{ startup.brand_name }}" placeholder="Public-facing startup or product name" {% if founder_mode %}required{% endif %}></label>
+          <label>Has the startup applied for IPR?{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<select name="ipr_applied" {% if founder_mode %}required{% endif %}><option value="">Select an option</option><option value="Yes" {% if startup.ipr_applied == 'Yes' %}selected{% endif %}>Yes</option><option value="No" {% if startup.ipr_applied == 'No' %}selected{% endif %}>No</option></select></label>
+        </div>
+        <div class="startup-field-pair startup-field-pair-documents">
+          <label>Udyog Aadhaar / Udyam number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="udyog_aadhaar_number" value="{{ startup.udyog_aadhaar_number }}" placeholder="Enter registration number or NA" {% if founder_mode %}required{% endif %}></label>
+          {{ startup_document_upload('udyog_aadhaar', 'Udyog Aadhaar / Udyam certificate') }}
+        </div>
+        <div class="startup-upload-pair">
+          {{ startup_document_upload('aoa', 'Articles of Association (AoA)') }}
+          {{ startup_document_upload('moa', 'Memorandum of Association (MoA)') }}
+        </div>
+      </div>
+      <div class="startup-step-actions"><button type="button" class="btn btn-outline" data-step-prev><span aria-hidden="true">←</span> Back</button><span class="startup-step-footnote">Section 3 of 4 · Industry and entity details</span><button type="button" class="btn btn-primary" data-step-next>Save &amp; Next <span aria-hidden="true">→</span></button></div>
     </section>
 
     <!-- STEP 4: Founder Details -->
@@ -244,7 +249,7 @@
   const panels = Array.from(form.querySelectorAll('[data-step-panel]'));
   const currentLabel = document.getElementById('startup-current-step');
   const currentTitle = document.getElementById('startup-current-step-title');
-  const titles = ['Startup details 1', 'Startup details 2', 'Company registration', 'Founder details'];
+  const titles = ['Startup details 1', 'Company registration', 'Startup details 2', 'Founder details'];
   let currentStep = 0;
 
   function setStep(index, focusHeading = false) {
