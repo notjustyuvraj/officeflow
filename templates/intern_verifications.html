@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}Intern verification · OfficeFlow{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">PEOPLE &amp; COMPLIANCE</div><h1>Intern identity verification</h1><p class="muted">Verify intern identity in person. OfficeFlow stores the approval status only, not an Aadhaar copy or number.</p></div><a class="btn btn-outline" href="{{ url_for('interns_page') }}">← Interns</a></div>
+<div class="stat-grid"><div class="stat-card"><span class="stat-label">Awaiting action</span><strong>{{ pending_count }}</strong><span class="stat-foot">Pending or resubmission required</span></div><div class="stat-card"><span class="stat-label">All intern profiles</span><strong>{{ profiles|length }}</strong><span class="stat-foot">Active intern accounts with a saved academic profile</span></div></div>
+<div class="panel"><div class="panel-heading"><div><h2>Verification queue</h2><p class="muted">Check the intern's identity in person using the official Aadhaar Secure QR / UIDAI verifiable credential and their consent.</p></div></div>
+{% for item in profiles %}
+  <article class="intern-verification-card">
+    <div class="intern-verification-heading"><div><h3>{{ item.full_name }}</h3><p class="muted">{{ item.username }}{% if item.email %} · {{ item.email }}{% endif %}{% if item.phone %} · {{ item.phone }}{% endif %}</p></div><span class="status status-{{ item.identity_status|lower|replace(' ', '-') }}">{{ item.identity_status }}</span></div>
+    <div class="intern-verification-academics"><div><span>Class 10</span><b>{{ item.class_10_score }} {{ item.class_10_score_type }}</b></div><div><span>Class 12</span><b>{{ item.class_12_score }} {{ item.class_12_score_type }}</b></div><div><span>{{ item.latest_semester }}</span><b>{{ item.latest_semester_score }} {{ item.latest_semester_score_type }}</b></div></div>
+    {% if item.identity_status in ['Pending Verification','Needs Resubmission'] %}
+      <p class="help-text">Requested: {{ item.identity_requested_at or 'Not recorded' }} · Method: {{ item.identity_method }}</p>
+      <div class="identity-privacy-notice"><b>Admin checklist</b><p>Meet the intern, obtain consent, and scan/check the Aadhaar Secure QR or UIDAI verifiable credential with an official UIDAI QR scanner / supported process. Confirm the displayed details match the intern. Do not photograph, upload or retain an Aadhaar copy in OfficeFlow. Only approve after the in-person check is complete.</p><a href="https://uidai.gov.in/en/aadhaar-online-services.html" target="_blank" rel="noopener noreferrer">UIDAI guidance ↗</a></div>
+      <form method="post" action="{{ url_for('admin_intern_verification_action', user_id=item.id) }}" class="form-stack top-space">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Admin note (required only when requesting another check)<textarea name="note" rows="2" maxlength="1000" placeholder="Explain what needs to be corrected or shown again."></textarea></label>
+        <label class="consent-check"><input type="checkbox" name="confirm_offline_check" value="yes"><span>I personally checked the intern's Aadhaar Secure QR / UIDAI verifiable credential in person with their consent, and no Aadhaar number or card copy was retained.</span></label>
+        <div class="form-grid"><button class="btn btn-success" type="submit" name="action" value="verify">Approve identity verification</button><button class="btn btn-outline" type="submit" name="action" value="request_resubmission">Request another check</button></div>
+      </form>
+    {% elif item.identity_status == 'Verified' %}
+      <p class="help-text">Verified on {{ item.identity_verified_at or 'date not available' }}.</p>
+    {% else %}<p class="help-text">The intern has not submitted academic details or requested identity verification yet.</p>{% endif %}
+  </article>
+{% else %}<div class="empty-state">No intern profiles have been submitted yet.</div>{% endfor %}
+</div>
+{% endblock %}

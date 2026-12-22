@@ -1,6 +1,6 @@
-# NFED OfficeFlow 2.12.17 — Vercel deployment package
+# NFED OfficeFlow 2.12.18 — Vercel deployment package
 
-This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, and the 2.12.17 social media post approval workflow.
+This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, and the 2.12.18 intern academic profile and identity verification workflow.
 
 ## Important safety properties
 
@@ -56,9 +56,9 @@ This imports the app and executes the idempotent `init_db()` routine, including 
 
 After it succeeds, set `OFFICEFLOW_SKIP_DB_INIT=true` in Vercel so each serverless cold start does not repeat DDL.
 
-## Social media post approval workflow (2.12.17)
+## Social media post approval workflow (2.12.17; retained in 2.12.18)
 
-For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_social_media_post_requests.sql` once in Supabase SQL Editor before deploying 2.12.17. This migration is additive and adds request-type, platform, content, deadline, reminder and approval metadata to `public.startup_requirements`. Existing support and meeting requests are retained.
+For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_social_media_post_requests.sql` once in Supabase SQL Editor before deploying 2.12.17 or later. This migration is additive and adds request-type, platform, content, deadline, reminder and approval metadata to `public.startup_requirements`. Existing support and meeting requests are retained.
 
 Founders can submit a social media post request with one or more platforms, a title, post brief, optional preferred publishing date, optional draft caption, hashtags and a creative/reference link. Active Admin and Executive accounts receive an in-app notification when a request is submitted and can review, approve or decline it from Requests → Social media post requests.
 
@@ -134,3 +134,16 @@ This is a presentation and client-side navigation update to the existing startup
 The profile wizard order is Startup Details 1 → Company Registration → Startup Details 2 → Founder Details. The StartInUP registration / recognition certificate number is stored separately from the DPIIT recognition number, and its uploaded certificate uses the existing private `startup_documents` table and Supabase Storage bucket. The StartInUP certificate pair remains optional while the application is pending; when one part is entered/uploaded, the matching part is required.
 
 For a Vercel deployment where `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261222_startinup_certificate.sql` once in Supabase SQL Editor **after** `migrations/20261221_startup_profile_completion.sql` has been applied. This adds one column to `public.startups`; it does not modify existing profile values or uploaded documents.
+
+
+## Intern academic profile and identity verification (2.12.18)
+
+Before deploying 2.12.18 to Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, execute `migrations/20261223_intern_academic_profiles.sql` once in Supabase SQL Editor after taking a fresh backup. This creates the additive `public.intern_profiles` table and index; it does not alter existing users or attendance records. No environment-variable change is required.
+
+On first sign-in after the migration, an Intern with no completed profile is redirected to My Academic Profile. The Intern must enter Class 10 score type and result, Class 12 score type and result, and latest completed semester name, score type and result. Percentage values must be from 0 to 100; CGPA values must be from 0 to 10. The Intern then consents to an in-person identity check and requests Admin verification.
+
+Admin reviews requests at Admin → Intern verification. Admin must meet the Intern, obtain consent, and check the Aadhaar Secure QR / UIDAI verifiable credential using an appropriate official UIDAI-supported process before selecting Approve. Admin may instead request another check with a note. Only Admin can approve this identity check. Once approved, the intern profile is marked complete and the normal Intern workspace unlocks.
+
+**Aadhaar privacy:** This workflow intentionally does not provide an Aadhaar card upload or full Aadhaar-number field. UIDAI guidance favours consent-based offline verification (for example, Secure QR / e-Aadhaar) and avoiding retention of Aadhaar photocopies/full numbers. OfficeFlow stores only the verification status, consent/request timestamp, approving Admin and verification timestamp. Do not photograph, upload or retain a copy in OfficeFlow. The Admin must follow applicable UIDAI requirements and the organisation's lawful basis and process. If NFED has a specific authorization and legal requirement to collect/store Aadhaar, obtain compliance advice and design a separate authorized process rather than enabling a general upload field.
+
+Intern profile academic details are visible to the Intern and Admin verification queue; they are not added to the general teammate directory. Existing intern accounts will be asked to complete this profile after deployment.

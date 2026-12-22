@@ -1067,6 +1067,61 @@ def ensure_startup_profile_schema(db) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS idx_startup_founders_startup ON startup_founders(startup_id, founder_order)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_startup_documents_startup ON startup_documents(startup_id, document_type)")
 
+
+def ensure_intern_profile_schema(db) -> None:
+    """Create intern academic-profile and consent-based identity-verification records.
+
+    Aadhaar numbers and card images are deliberately not stored. Admins verify the
+    intern's Aadhaar Secure QR / UIDAI verifiable credential in person and store
+    only the verification status and reviewer metadata.
+    """
+    if DATABASE_URL:
+        db.execute("""CREATE TABLE IF NOT EXISTS intern_profiles (
+            user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            class_10_score_type TEXT NOT NULL DEFAULT '',
+            class_10_score TEXT NOT NULL DEFAULT '',
+            class_12_score_type TEXT NOT NULL DEFAULT '',
+            class_12_score TEXT NOT NULL DEFAULT '',
+            latest_semester TEXT NOT NULL DEFAULT '',
+            latest_semester_score_type TEXT NOT NULL DEFAULT '',
+            latest_semester_score TEXT NOT NULL DEFAULT '',
+            identity_status TEXT NOT NULL DEFAULT 'Not Submitted'
+                CHECK(identity_status IN ('Not Submitted','Pending Verification','Verified','Needs Resubmission')),
+            identity_method TEXT NOT NULL DEFAULT 'Aadhaar Secure QR (in-person)',
+            identity_consent_at TEXT DEFAULT NULL,
+            identity_requested_at TEXT DEFAULT NULL,
+            identity_verified_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+            identity_verified_at TEXT DEFAULT NULL,
+            identity_admin_note TEXT NOT NULL DEFAULT '',
+            profile_completed_at TEXT DEFAULT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+    else:
+        db.execute("""CREATE TABLE IF NOT EXISTS intern_profiles (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            class_10_score_type TEXT NOT NULL DEFAULT '',
+            class_10_score TEXT NOT NULL DEFAULT '',
+            class_12_score_type TEXT NOT NULL DEFAULT '',
+            class_12_score TEXT NOT NULL DEFAULT '',
+            latest_semester TEXT NOT NULL DEFAULT '',
+            latest_semester_score_type TEXT NOT NULL DEFAULT '',
+            latest_semester_score TEXT NOT NULL DEFAULT '',
+            identity_status TEXT NOT NULL DEFAULT 'Not Submitted'
+                CHECK(identity_status IN ('Not Submitted','Pending Verification','Verified','Needs Resubmission')),
+            identity_method TEXT NOT NULL DEFAULT 'Aadhaar Secure QR (in-person)',
+            identity_consent_at TEXT DEFAULT NULL,
+            identity_requested_at TEXT DEFAULT NULL,
+            identity_verified_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            identity_verified_at TEXT DEFAULT NULL,
+            identity_admin_note TEXT NOT NULL DEFAULT '',
+            profile_completed_at TEXT DEFAULT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_intern_profiles_identity_status ON intern_profiles(identity_status, updated_at)")
+
+
 def ensure_postgres_founder_schema(db) -> None:
     """Upgrade an existing Supabase users table to support startup founder accounts."""
     db.execute("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check")
@@ -1383,6 +1438,7 @@ DEFAULT_KNOWLEDGE_ARTICLES = [
     ("Inventory item requests", "inventory-requests", "Inventory", "Interns can open Inventory and request an available item with a quantity and reason. Admins and Executives review requests, issue items and record returns. Founders and Mentors do not have inventory access."),
     ("Leave requests and approval", "leave-requests", "Interns and Executives", "Interns and Executives can open My leave to request full-day or half-day time off, provide a reason and optionally attach a supporting document. Pending requests can be cancelled by the requester. Admins review all requests; Executives may review Intern requests only. Admin alone reviews Executive leave. Approved leave is shown separately in the Admin attendance summary. Leave duration currently uses calendar days and does not automatically exclude weekends or public holidays."),
     ("Profile photo and contact details", "profile-photo", "My Profile", "Open My Profile from the top-right profile menu. Update your name and contact details and upload a JPG, PNG or WEBP profile photo up to 2 MB. The photo is reused in the top navigation, sidebar and meeting attendee lists."),
+    ("Intern academic profile and identity verification", "intern-profile-completion", "Interns", "Interns must enter Class 10 and Class 12 scores, plus the latest completed semester and its CGPA or percentage, in Complete Profile. Admin then verifies identity in person using the Aadhaar Secure QR or UIDAI verifiable credential with the intern's consent. Do not upload an Aadhaar photocopy or enter an Aadhaar number in OfficeFlow; only the verification status is recorded."),
     ("Password reset and account security", "account-security", "Account & Security", "Use Change Password while signed in. If you forget your password, use Forgot password on the sign-in page; email delivery works only when the OfficeFlow administrator has configured SMTP. Reset links expire after 30 minutes and can be used once. You can optionally enable authenticator-app two-factor authentication from Account & Security."),
     ("Submitting and tracking a support request", "support-requests", "Support", "Open Support to create a request with a category, priority and description. Open the request to add comments and follow its status history. Admins and Executives can assign requests and update their status."),
     ("Notifications and email updates", "notifications", "Notifications", "Open Notifications from the sidebar to see in-app updates. Email delivery is optional and depends on SMTP configuration by the OfficeFlow administrator; not every in-app notification is guaranteed to be emailed."),
@@ -2068,6 +2124,7 @@ def init_db() -> None:
             ensure_user_profile_schema(db)
         ensure_startup_collaboration_schema(db)
         ensure_startup_profile_schema(db)
+        ensure_intern_profile_schema(db)
         ensure_inventory_schema(db)
         ensure_extended_schema(db)
         ensure_performance_indexes(db)
@@ -2463,6 +2520,7 @@ def load_user() -> None:
                 "SELECT id, username, full_name, role, active, startup_id, email, phone, address, designation, joining_date, profile_photo, session_version, totp_secret, totp_enabled, "
                 "(SELECT COUNT(*) FROM user_notifications n WHERE n.user_id=users.id AND n.is_read=0) AS unread_notification_count, "
                 "(SELECT COALESCE(s.profile_completed_at, '') FROM startups s WHERE s.id=users.startup_id) AS startup_profile_completed_at, "
+                "(SELECT COALESCE(ip.profile_completed_at, '') FROM intern_profiles ip WHERE ip.user_id=users.id) AS intern_profile_completed_at, "
                 "CASE WHEN users.role='founder' THEN (SELECT COUNT(*) FROM users shared_founders WHERE shared_founders.role='founder' AND shared_founders.startup_id=users.startup_id AND shared_founders.active=1) ELSE 0 END AS active_founder_account_count "
                 "FROM users WHERE id = ?",
                 (user_id,),
@@ -2492,6 +2550,24 @@ def enforce_founder_profile_completion():
         return
     if not user["startup_id"] or not user["startup_profile_completed_at"]:
         return redirect(url_for("founder_complete_profile"))
+
+
+@app.before_request
+def enforce_intern_profile_completion():
+    """Require academic details and Admin-approved offline identity verification."""
+    user = getattr(g, "user", None)
+    if not user or user["role"] != "intern":
+        return
+    allowed = {
+        "static", "health", "intern_complete_profile", "logout", "change_password",
+        "account_security", "my_profile", "my_activity", "my_data_export", "profile_photo",
+        "support_page", "notifications_page", "notification_poll",
+        "notification_mark_read", "notifications_mark_all_read",
+    }
+    if request.endpoint in allowed:
+        return
+    if not user["intern_profile_completed_at"]:
+        return redirect(url_for("intern_complete_profile"))
 
 
 @app.before_request
@@ -2865,6 +2941,169 @@ def my_profile():
     return render_template("my_profile.html", profile=profile, joining_date=joining_date)
 
 
+
+def _valid_academic_score(raw_value: str, score_type: str, label: str) -> str:
+    """Validate a school/semester score and return a normalized decimal string."""
+    value = (raw_value or "").strip()
+    if score_type not in {"Percentage", "CGPA"}:
+        raise ValueError(f"Choose Percentage or CGPA for {label}.")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"Enter a valid {label}.")
+    if not math.isfinite(parsed) or parsed < 0:
+        raise ValueError(f"Enter a valid non-negative {label}.")
+    maximum = 100 if score_type == "Percentage" else 10
+    if parsed > maximum:
+        raise ValueError(f"{label} must be between 0 and {maximum} for {score_type}.")
+    return f"{parsed:g}"
+
+
+@app.route("/intern/complete-profile", methods=["GET", "POST"])
+@intern_required
+def intern_complete_profile():
+    """Collect academic results and request in-person Aadhaar QR verification."""
+    if g.user["role"] != "intern":
+        abort(403)
+    if request.method == "POST":
+        try:
+            class_10_type = request.form.get("class_10_score_type", "").strip()
+            class_10_score = _valid_academic_score(request.form.get("class_10_score", ""), class_10_type, "Class 10 score")
+            class_12_type = request.form.get("class_12_score_type", "").strip()
+            class_12_score = _valid_academic_score(request.form.get("class_12_score", ""), class_12_type, "Class 12 score")
+            latest_semester = request.form.get("latest_semester", "").strip()[:60]
+            latest_semester_type = request.form.get("latest_semester_score_type", "").strip()
+            latest_semester_score = _valid_academic_score(request.form.get("latest_semester_score", ""), latest_semester_type, "Latest semester score")
+            if not latest_semester:
+                raise ValueError("Enter your latest completed semester, for example Semester 3.")
+        except ValueError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("intern_complete_profile"))
+
+        action = request.form.get("action", "save")
+        request_verification = action == "request_verification"
+        consent = request.form.get("identity_consent") == "on"
+        if request_verification and not consent:
+            flash("Please confirm that you consent to in-person Aadhaar Secure QR verification before requesting approval.", "error")
+            return redirect(url_for("intern_complete_profile"))
+
+        with db_session() as db:
+            existing = db.execute("SELECT * FROM intern_profiles WHERE user_id=?", (g.user["id"],)).fetchone()
+            now = now_text()
+            status = existing["identity_status"] if existing else "Not Submitted"
+            consent_at = existing["identity_consent_at"] if existing else None
+            requested_at = existing["identity_requested_at"] if existing else None
+            verified_by = existing["identity_verified_by"] if existing else None
+            verified_at = existing["identity_verified_at"] if existing else None
+            admin_note = existing["identity_admin_note"] if existing else ""
+            completed_at = existing["profile_completed_at"] if existing else None
+            if request_verification:
+                if status != "Verified":
+                    status = "Pending Verification"
+                    consent_at = now
+                    requested_at = now
+                    verified_by = None
+                    verified_at = None
+                    admin_note = ""
+                # If previously verified, retain approval while the intern updates academic data.
+            db.execute(
+                "INSERT INTO intern_profiles (user_id, class_10_score_type, class_10_score, class_12_score_type, class_12_score, latest_semester, latest_semester_score_type, latest_semester_score, identity_status, identity_method, identity_consent_at, identity_requested_at, identity_verified_by, identity_verified_at, identity_admin_note, profile_completed_at, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Aadhaar Secure QR (in-person)', ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET class_10_score_type=excluded.class_10_score_type, class_10_score=excluded.class_10_score, class_12_score_type=excluded.class_12_score_type, class_12_score=excluded.class_12_score, latest_semester=excluded.latest_semester, latest_semester_score_type=excluded.latest_semester_score_type, latest_semester_score=excluded.latest_semester_score, identity_status=excluded.identity_status, identity_method=excluded.identity_method, identity_consent_at=excluded.identity_consent_at, identity_requested_at=excluded.identity_requested_at, identity_verified_by=excluded.identity_verified_by, identity_verified_at=excluded.identity_verified_at, identity_admin_note=excluded.identity_admin_note, profile_completed_at=excluded.profile_completed_at, updated_at=excluded.updated_at",
+                (g.user["id"], class_10_type, class_10_score, class_12_type, class_12_score, latest_semester,
+                 latest_semester_type, latest_semester_score, status, consent_at, requested_at, verified_by,
+                 verified_at, admin_note, completed_at, existing["created_at"] if existing else now, now),
+            )
+            insert_audit(db, "intern_academic_profile_saved", "intern_profile", g.user["id"],
+                         {"fields": ["class_10_score", "class_12_score", "latest_semester_score"], "verification_requested": request_verification},
+                         actor_id=g.user["id"], actor_role="intern")
+        if request_verification and status == "Pending Verification":
+            notify_roles({"admin"}, "Intern identity verification requested",
+                         f"{g.user['full_name']} has completed academic details and requested in-person Aadhaar Secure QR verification.",
+                         url_for("admin_intern_verifications"))
+            flash("Academic details saved. Your identity verification request has been sent to Admin. Your profile unlocks after Admin verifies you in person.", "success")
+        elif status == "Verified":
+            flash("Academic details saved. Your profile is complete.", "success")
+        else:
+            flash("Academic details saved. Request identity verification when you are ready.", "success")
+        return redirect(url_for("intern_complete_profile"))
+
+    with db_session() as db:
+        profile = db.execute("SELECT * FROM intern_profiles WHERE user_id=?", (g.user["id"],)).fetchone()
+    if profile:
+        profile = dict(profile)
+    else:
+        profile = {
+            "class_10_score_type": "", "class_10_score": "", "class_12_score_type": "", "class_12_score": "",
+            "latest_semester": "", "latest_semester_score_type": "", "latest_semester_score": "",
+            "identity_status": "Not Submitted", "identity_admin_note": "", "profile_completed_at": "",
+        }
+    return render_template("intern_profile_completion.html", profile=profile)
+
+
+@app.route("/admin/intern-verifications")
+@admin_required
+def admin_intern_verifications():
+    """Admin-only queue for identity checks; no Aadhaar numbers or card images are stored."""
+    with db_session() as db:
+        profiles = db.execute(
+            "SELECT u.id, u.full_name, u.username, u.email, u.phone, ip.class_10_score_type, ip.class_10_score, "
+            "ip.class_12_score_type, ip.class_12_score, ip.latest_semester, ip.latest_semester_score_type, "
+            "ip.latest_semester_score, ip.identity_status, ip.identity_method, ip.identity_requested_at, "
+            "ip.identity_verified_at, ip.identity_admin_note "
+            "FROM intern_profiles ip JOIN users u ON u.id=ip.user_id "
+            "WHERE u.role='intern' AND u.active=1 ORDER BY CASE ip.identity_status WHEN 'Pending Verification' THEN 0 WHEN 'Needs Resubmission' THEN 1 WHEN 'Verified' THEN 2 ELSE 3 END, ip.updated_at DESC"
+        ).fetchall()
+    pending_count = sum(1 for row in profiles if row["identity_status"] in {"Pending Verification", "Needs Resubmission"})
+    return render_template("intern_verifications.html", profiles=profiles, pending_count=pending_count)
+
+
+@app.post("/admin/intern-verifications/<int:user_id>")
+@admin_required
+def admin_intern_verification_action(user_id: int):
+    action = request.form.get("action", "")
+    note = request.form.get("note", "").strip()[:1000]
+    if action not in {"verify", "request_resubmission"}:
+        abort(400)
+    if action == "verify" and request.form.get("confirm_offline_check") != "yes":
+        flash("Confirm that you personally checked the intern's Aadhaar Secure QR / UIDAI verifiable credential with their consent.", "error")
+        return redirect(url_for("admin_intern_verifications"))
+    if action == "request_resubmission" and not note:
+        flash("Add a short note explaining what the intern needs to do next.", "error")
+        return redirect(url_for("admin_intern_verifications"))
+
+    with db_session() as db:
+        profile = db.execute(
+            "SELECT ip.*, u.full_name FROM intern_profiles ip JOIN users u ON u.id=ip.user_id WHERE ip.user_id=? AND u.role='intern' AND u.active=1",
+            (user_id,),
+        ).fetchone()
+        if not profile:
+            abort(404)
+        if profile["identity_status"] not in {"Pending Verification", "Needs Resubmission"}:
+            flash("This intern does not have a pending identity verification request.", "error")
+            return redirect(url_for("admin_intern_verifications"))
+        if action == "verify":
+            db.execute(
+                "UPDATE intern_profiles SET identity_status='Verified', identity_verified_by=?, identity_verified_at=?, identity_admin_note='', profile_completed_at=?, updated_at=? WHERE user_id=?",
+                (g.user["id"], now_text(), now_text(), now_text(), user_id),
+            )
+            insert_audit(db, "intern_identity_verified_offline", "intern_profile", user_id,
+                         {"method": "Aadhaar Secure QR (in-person)", "aadhaar_copy_retained": False},
+                         actor_id=g.user["id"], actor_role="admin")
+            notify_user(user_id, "Identity verification approved", "Admin has verified your identity in person. Your intern profile is now complete and your dashboard is unlocked.", url_for("intern_dashboard"))
+            flash(f"Identity verification approved for {profile['full_name']}. The intern's profile is now complete.", "success")
+        else:
+            db.execute(
+                "UPDATE intern_profiles SET identity_status='Needs Resubmission', identity_verified_by=NULL, identity_verified_at=NULL, identity_admin_note=?, profile_completed_at=NULL, updated_at=? WHERE user_id=?",
+                (note, now_text(), user_id),
+            )
+            insert_audit(db, "intern_identity_resubmission_requested", "intern_profile", user_id,
+                         {"note": note[:300]}, actor_id=g.user["id"], actor_role="admin")
+            notify_user(user_id, "Identity verification needs another check", f"Admin has asked you to revisit identity verification: {note}", url_for("intern_complete_profile"))
+            flash(f"Resubmission requested for {profile['full_name']}.", "success")
+    return redirect(url_for("admin_intern_verifications"))
+
+
 @app.get("/my-activity")
 @login_required
 def my_activity():
@@ -2931,6 +3170,7 @@ def my_data_export():
             "SELECT id, title, upload_name, stored_name, access_scope, created_at "
             "FROM shared_documents WHERE uploaded_by=? ORDER BY created_at DESC", (user_id,)
         ).fetchall()
+        intern_academic_profile = db.execute("SELECT class_10_score_type, class_10_score, class_12_score_type, class_12_score, latest_semester, latest_semester_score_type, latest_semester_score, identity_status, identity_method, identity_requested_at, identity_verified_at, profile_completed_at FROM intern_profiles WHERE user_id=?", (user_id,)).fetchone()
 
     profile_data = dict(profile) if profile else {}
     profile_photo_key = profile_data.pop("profile_photo", "")
@@ -2952,6 +3192,7 @@ def my_data_export():
         "format": "officeflow-personal-data-v2",
         "exported_at": now_text(),
         "profile": profile_data,
+        "intern_academic_profile": dict(intern_academic_profile) if intern_academic_profile else None,
         "attendance": [dict(row) for row in attendance],
         "daily_reports": report_data,
         "assigned_tasks": [dict(row) for row in tasks],
@@ -3655,6 +3896,7 @@ def admin_dashboard():
             "(SELECT COUNT(*) FROM startups WHERE status='Active' AND mentor_id IS NOT NULL) AS mentored_startups, "
             "(SELECT COUNT(*) FROM startups WHERE status='Active' AND mentor_id IS NULL) AS unassigned_startups, "
             "(SELECT COUNT(*) FROM leave_requests WHERE status='Pending') AS pending_leave_requests, "
+            "(SELECT COUNT(*) FROM intern_profiles WHERE identity_status IN ('Pending Verification','Needs Resubmission')) AS pending_intern_verifications, "
             "(SELECT COALESCE(SUM(CASE WHEN lr.day_part='Full day' THEN 1.0 ELSE 0.5 END),0) FROM leave_requests lr JOIN users u ON u.id=lr.requester_id WHERE lr.status='Approved' AND u.active=1 AND u.role IN ('intern','executive') AND lr.start_date<=? AND lr.end_date>=?) AS on_leave_today, "
             "(SELECT COUNT(DISTINCT lr.requester_id) FROM leave_requests lr JOIN users u ON u.id=lr.requester_id WHERE lr.status='Approved' AND u.active=1 AND u.role IN ('intern','executive') AND lr.start_date<=? AND lr.end_date>=?) AS leave_people_today",
             (today, today, today, today, today, today, today),
@@ -3673,6 +3915,7 @@ def admin_dashboard():
         mentored_startups = metrics["mentored_startups"]
         unassigned_startups = metrics["unassigned_startups"]
         pending_leave_requests = metrics["pending_leave_requests"]
+        pending_intern_verifications = metrics["pending_intern_verifications"]
         on_leave_today = float(metrics["on_leave_today"] or 0)
         leave_people_today = int(metrics["leave_people_today"] or 0)
 
@@ -3706,6 +3949,7 @@ def admin_dashboard():
                            sector_rows=sector_rows, total_staff=total_staff, attendance_rate=attendance_rate,
                            report_rate=report_rate, total_tasks=total_tasks, completed_tasks=completed_tasks,
                            task_status_counts=task_status_counts, pending_leave_requests=pending_leave_requests,
+                           pending_intern_verifications=pending_intern_verifications,
                            on_leave_today=on_leave_today, leave_people_today=leave_people_today, expected_staff=expected_staff)
 
 
@@ -3733,7 +3977,7 @@ def interns_page():
                 else:
                     raise
     with db_session() as db:
-        interns = db.execute("SELECT id, username, full_name, active, created_at FROM users WHERE role='intern' ORDER BY full_name").fetchall()
+        interns = db.execute("SELECT u.id, u.username, u.full_name, u.active, u.created_at, COALESCE(ip.identity_status, 'Not Submitted') AS identity_status FROM users u LEFT JOIN intern_profiles ip ON ip.user_id=u.id WHERE u.role='intern' ORDER BY u.full_name").fetchall()
     return render_template("interns.html", interns=interns)
 
 
@@ -5849,7 +6093,7 @@ def export_startups():
     return csv_response("officeflow-startups.csv", ["Startup", "Sector", "Stage", "Founder", "Founder email", "Assigned mentor", "Status", "Milestones", "Completed milestones", "Meetings", "Summary", "Created"], data)
 
 
-BACKUP_TABLES = ["users", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
+BACKUP_TABLES = ["users", "intern_profiles", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
 
 
 def row_dict(row) -> dict:
@@ -6190,10 +6434,11 @@ def backup_restore():
                 user["profile_photo"] = filename
 
         with db_session() as db:
-            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "leave_requests", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
+            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "intern_profiles", "leave_requests", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
                 db.execute(f"DELETE FROM {table}")
             field_order = {
                 "users": ["id", "username", "full_name", "password_hash", "role", "active", "created_at", "startup_id", "email", "phone", "address", "designation", "joining_date", "profile_photo", "totp_secret", "totp_enabled", "session_version"],
+                "intern_profiles": ["user_id", "class_10_score_type", "class_10_score", "class_12_score_type", "class_12_score", "latest_semester", "latest_semester_score_type", "latest_semester_score", "identity_status", "identity_method", "identity_consent_at", "identity_requested_at", "identity_verified_by", "identity_verified_at", "identity_admin_note", "profile_completed_at", "created_at", "updated_at"],
                 "leave_requests": ["id", "requester_id", "leave_type", "start_date", "end_date", "day_part", "reason", "status", "decision_comment", "attachment_name", "attachment_path", "attachment_type", "created_at", "updated_at", "reviewed_by", "reviewed_at"],
                 "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "active", "created_at", "updated_at"],
                 "inventory_requests": ["id", "item_id", "requester_id", "quantity", "reason", "status", "reviewed_by", "admin_note", "created_at", "updated_at"],
@@ -6250,7 +6495,7 @@ def backup_restore():
             if DATABASE_URL:
                 for table in BACKUP_TABLES:
                     # office_settings uses a fixed id=1, not a serial/identity sequence.
-                    if table == "office_settings":
+                    if table in {"office_settings", "intern_profiles"}:
                         continue
                     db.execute(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM {table}")
         flash("Backup restored. Existing portal records have been replaced by the backup.", "success")

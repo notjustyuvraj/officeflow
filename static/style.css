@@ -418,3 +418,22 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 .social-platform-fieldset{border:1px solid #dce5ef;border-radius:12px;padding:13px 14px;margin:0;min-width:0}.social-platform-fieldset legend{padding:0 5px;font-size:12px;font-weight:800;color:#29466c}.social-platform-options{display:flex;flex-wrap:wrap;gap:9px}.social-platform-option{display:inline-flex;align-items:center;gap:7px;padding:8px 11px;border:1px solid #e0e8f1;border-radius:9px;background:#f9fbfd;font-size:12px;font-weight:700;color:#2d3755}.social-platform-option input{accent-color:#bc347e}.social-post-submit-row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}.social-post-submit-row .help-text{margin:0;max-width:520px}.social-approval-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:12px;background:#f7f9fc;border:1px solid #edf1f6;border-radius:10px}.social-approval-meta .field-label{font-size:10px;font-weight:800;color:#74849a;text-transform:uppercase;letter-spacing:.04em}.social-approval-meta p{margin:4px 0 0;font-size:12px;color:#2d3755}.social-approval-form .row-actions{justify-content:space-between}.social-request-history-row{align-items:flex-start}.required-mark{color:#bc347e}@media(max-width:700px){.notification-toast-stack{top:72px;right:10px;width:calc(100vw - 20px)}.social-approval-meta{grid-template-columns:1fr}.social-post-submit-row{align-items:stretch}.social-post-submit-row .btn{width:100%}.social-platform-options{gap:7px}}
 
 .status-pending-approval{background:#fff6df;color:#7a5100;border-color:#f1dda4}.status-auto-approved{background:#e8f6ed;color:#176b42;border-color:#bce4cb}.status-declined{background:#fbebef;color:#9b2949;border-color:#efc9d3}.status-approved{background:#e8f6ed;color:#176b42;border-color:#bce4cb}
+
+
+/* Intern academic-profile completion and in-person identity-verification views. */
+.intern-score-card { border: 1px solid var(--line, #e5e7eb); border-radius: 14px; padding: 16px; display: grid; gap: 12px; background: var(--surface, #fff); }
+.intern-score-title, .intern-verification-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.intern-score-card .form-grid, .intern-completion-page .form-grid { align-items: end; }
+.identity-privacy-notice { border: 1px solid #d5dbea; background: #f7f9fc; border-radius: 12px; padding: 14px 16px; color: #28344d; line-height: 1.55; }
+.identity-privacy-notice p { margin: 6px 0 8px; }
+.identity-privacy-notice a { font-weight: 600; }
+.consent-check { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; font-weight: 500; line-height: 1.5; }
+.consent-check input { margin-top: 4px; flex: 0 0 auto; }
+.intern-verification-card { padding: 20px 0; border-top: 1px solid var(--line, #e5e7eb); }
+.intern-verification-card:first-of-type { border-top: 0; }
+.intern-verification-card h3 { margin: 0 0 4px; }
+.intern-verification-academics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.intern-verification-academics > div { border: 1px solid var(--line, #e5e7eb); border-radius: 10px; padding: 12px; display: grid; gap: 5px; }
+.intern-verification-academics span { color: var(--muted, #687386); font-size: .82rem; }
+.profile-academic-link { margin-bottom: 18px; }
+@media (max-width: 700px) { .intern-verification-academics { grid-template-columns: 1fr; } .intern-score-card { padding: 13px; } .intern-completion-page .form-grid { grid-template-columns: 1fr; } .intern-verification-heading { align-items: flex-start; flex-direction: column; } }

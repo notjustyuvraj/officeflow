@@ -2,6 +2,7 @@
 {% block title %}My Profile · OfficeFlow{% endblock %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">MY ACCOUNT</div><h1>My Profile</h1><p class="muted">Keep your contact and professional details up to date.</p></div></div>
+{% if g.user.role == 'intern' %}<section class="panel profile-academic-link"><div class="panel-heading"><div><h2>Academic profile &amp; identity verification</h2><p class="muted">Complete your Class 10, Class 12 and latest-semester scores, then request in-person identity verification.</p></div><a class="btn btn-primary" href="{{ url_for('intern_complete_profile') }}">Open academic profile</a></div></section>{% endif %}
 <div class="profile-page-grid">
   <section class="panel profile-photo-panel">
     <div class="profile-photo-large-wrap">

@@ -1,3 +1,10 @@
+## 2.12.18 — Intern academic profile and identity verification
+
+- Added required Class 10, Class 12 and latest-semester score fields (CGPA or percentage).
+- Added Admin-only identity verification queue. Intern workspace unlocks after Admin verifies identity in person.
+- Aadhaar numbers and card images are not collected or stored; Admin checks the Aadhaar Secure QR / UIDAI verifiable credential in person with consent.
+- Included intern profile records in backups and local-to-Supabase migration.
+
 # Changelog
 
 ## 2.12.17 — Social media post request approvals

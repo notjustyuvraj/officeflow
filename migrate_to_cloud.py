@@ -16,7 +16,7 @@ import app as officeflow
 # password-reset tokens are deliberately not migrated; outstanding reset links
 # should be invalidated when moving to a new environment.
 TABLES = [
-    "users", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings",
+    "users", "intern_profiles", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings",
     "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments",
     "startup_milestones", "startup_requirements", "startup_meeting_requests",
     "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox",
@@ -141,6 +141,8 @@ def main() -> int:
                 if table == "office_settings":
                     sql = (f"INSERT INTO {table} ({','.join(fields)}) VALUES ({placeholders}) "
                            "ON CONFLICT (id) DO UPDATE SET " + ",".join(f"{field}=EXCLUDED.{field}" for field in fields if field != "id"))
+                elif table == "intern_profiles":
+                    sql = f"INSERT INTO {table} ({','.join(fields)}) VALUES ({placeholders}) ON CONFLICT (user_id) DO NOTHING"
                 else:
                     sql = f"INSERT INTO {table} ({','.join(fields)}) VALUES ({placeholders}) ON CONFLICT (id) DO NOTHING"
                 target.execute(sql, tuple(row[field] for field in fields))
@@ -154,7 +156,7 @@ def main() -> int:
             print(f"  {table}: {len(data[table])} record(s)")
 
         for table in TABLES:
-            if table == "office_settings":
+            if table in {"office_settings", "intern_profiles"}:
                 continue
             target.execute(
                 f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM {table}"

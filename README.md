@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.17
+# NFED OfficeFlow 2.12.18
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
 
@@ -52,3 +52,8 @@ The form includes a separate StartInUP registration / recognition certificate nu
 - Vercel Schedules calls `/api/cron/social-media-post-approvals` every 15 minutes using the existing `CRON_SECRET`.
 
 See [SOCIAL_MEDIA_POST_REQUESTS.md](SOCIAL_MEDIA_POST_REQUESTS.md) for timing, notifications and deployment details.
+
+
+## Intern academic profile (2.12.18)
+
+Interns must save their Class 10, Class 12 and latest completed semester result (Percentage or CGPA) and obtain Admin identity-verification approval before their normal Intern workspace unlocks. See `INTERN_PROFILE_SETUP.md` for the migration and privacy-aware verification procedure.
