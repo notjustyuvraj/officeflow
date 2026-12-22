@@ -1,190 +1,370 @@
 {% extends 'base.html' %}
 {% macro startup_document_upload(key, label) -%}
-  <div class="startup-inline-document" data-document-type="{{ key }}" data-required="{{ 'true' if founder_mode and (key in required_document_types or key.startswith('founder2_')) and not docs.get(key) else 'false' }}">
-    <label class="startup-inline-document-label">Upload {{ label }}{% if founder_mode and key in required_document_types %}<span class="field-required">Required</span>{% endif %}
-      <input type="file" name="{{ key }}" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip" {% if founder_mode and key in required_document_types and not docs.get(key) %}required{% endif %}>
+  <div class="startup-upload-card" data-document-type="{{ key }}" data-required="{{ 'true' if founder_mode and (key in required_document_types or key.startswith('founder2_')) and not docs.get(key) else 'false' }}">
+    <div class="startup-upload-card-head">
+      <span class="startup-upload-icon" aria-hidden="true">↥</span>
+      <span class="startup-upload-copy">
+        <strong>{{ label }}</strong>
+        <small>Supporting document{% if founder_mode and key in required_document_types %} · Required{% else %} · Optional{% endif %}</small>
+      </span>
+      {% if founder_mode and key in required_document_types %}<span class="field-required">Required</span>{% endif %}
+    </div>
+    <label class="startup-file-picker" for="startup-file-{{ key }}">
+      <span class="startup-file-picker-button">Choose file</span>
+      <span class="startup-file-picker-hint" data-file-name>{% if docs.get(key) %}Replace current file{% else %}No file selected{% endif %}</span>
+      <input id="startup-file-{{ key }}" type="file" name="{{ key }}" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip" {% if founder_mode and key in required_document_types and not docs.get(key) %}required{% endif %}>
     </label>
-    {% if docs.get(key) %}<span class="help-text">Current: <a class="text-link" href="{{ url_for('startup_profile_document_download', startup_id=startup.id, document_id=docs.get(key).id) }}">{{ docs.get(key).upload_name }} ↗</a></span>{% endif %}
+    {% if docs.get(key) %}
+      <div class="startup-current-file"><span class="startup-file-check" aria-hidden="true">✓</span><span>Uploaded:</span><a class="text-link" href="{{ url_for('startup_profile_document_download', startup_id=startup.id, document_id=docs.get(key).id) }}">{{ docs.get(key).upload_name }} ↗</a></div>
+    {% endif %}
+    <small class="startup-upload-format">PDF, Office files, images, text, CSV or ZIP · Up to 10 MB</small>
   </div>
 {%- endmacro %}
-{% block title %}{% if founder_mode %}Complete startup profile{% else %}Startup details{% endif %} · NFED{% endblock %}
+{% block title %}{% if founder_mode %}Complete startup profile{% else %}Startup profile{% endif %} · NFED{% endblock %}
 {% block content %}
-<div class="content-narrow">
-  <div class="page-heading">
-    <div>
-      <div class="eyebrow">STARTUP PROFILE · {{ 'FOUNDER PORTAL' if founder_mode else 'INCUBATION TEAM' }}</div>
-      <h1>{% if founder_mode %}Complete your startup profile{% else %}Detailed startup information{% endif %}</h1>
-      <p class="muted">{{ startup.name }} · Company information, registration, founders and supporting documents.</p>
-    </div>
-    {% if founder_mode and startup.profile_completed_at %}
-      <span class="status status-reviewed">Profile complete</span>
-    {% elif founder_mode %}
-      <span class="status status-pending">Completion required</span>
-    {% else %}
-      <a class="text-link" href="{{ url_for('startup_detail', startup_id=startup.id) }}">← Back to startup</a>
-    {% endif %}
+<div class="startup-profile-page">
+  <div class="startup-profile-breadcrumb">
+    <a href="{{ url_for('startups_page') if not founder_mode else url_for('founder_dashboard') }}">{{ 'Founder workspace' if founder_mode else 'Startup portfolio' }}</a>
+    <span aria-hidden="true">/</span>
+    <span>Startup profile</span>
   </div>
 
+  <header class="startup-profile-header">
+    <div class="startup-profile-heading-copy">
+      <div class="startup-profile-kicker"><span class="startup-profile-kicker-dot"></span> NAVRACHNA FOUNDATION · STARTUP RECORD</div>
+      <h1>{% if founder_mode %}Complete your startup profile{% else %}Startup profile{% endif %}</h1>
+      <p>{{ startup.name }} <span class="startup-header-separator">·</span> Company identity, business details, legal registration and ownership information.</p>
+    </div>
+    <div class="startup-profile-header-actions">
+      {% if founder_mode and startup.profile_completed_at %}
+        <span class="startup-profile-status is-complete"><span aria-hidden="true">✓</span> Profile complete</span>
+      {% elif founder_mode %}
+        <span class="startup-profile-status is-pending"><span aria-hidden="true">●</span> Completion required</span>
+      {% else %}
+        <span class="startup-profile-status is-draft"><span aria-hidden="true">✎</span> Internal draft</span>
+        <a class="startup-profile-back-link" href="{{ url_for('startup_detail', startup_id=startup.id) }}">Back to startup <span aria-hidden="true">→</span></a>
+      {% endif %}
+    </div>
+  </header>
+
   {% if founder_mode and missing_fields %}
-  <section class="panel">
-    <div class="panel-heading"><div><div class="eyebrow">PROFILE CHECKLIST</div><h2>{{ missing_fields|length }} item(s) still required</h2><p class="muted">You can save a draft and return later. The Founder Portal unlocks after all required details and documents are submitted.</p></div></div>
-    <ul class="simple-list">{% for item in missing_fields %}<li class="list-row"><span class="list-main">{{ item }}</span><span class="status status-pending">Required</span></li>{% endfor %}</ul>
-  </section>
+    <section class="startup-completion-notice" aria-labelledby="startup-completion-title">
+      <div class="startup-completion-icon" aria-hidden="true">!</div>
+      <div class="startup-completion-content">
+        <div class="startup-completion-title-row">
+          <h2 id="startup-completion-title">Profile completion checklist</h2>
+          <span class="startup-completion-count">{{ missing_fields|length }} outstanding</span>
+        </div>
+        <p>Your draft is saved when you submit this form. Complete the outstanding items below to unlock the Founder workspace.</p>
+        <ul class="startup-missing-list">{% for item in missing_fields %}<li><span aria-hidden="true">○</span>{{ item }}</li>{% endfor %}</ul>
+      </div>
+    </section>
   {% elif founder_mode and startup.profile_completed_at %}
-  <div class="flash flash-success">Your startup profile is complete. You can use this page to keep company and founder information up to date.</div>
+    <div class="startup-completion-notice is-success"><div class="startup-completion-icon" aria-hidden="true">✓</div><div class="startup-completion-content"><h2>Startup profile completed</h2><p>Your company and founder information has been submitted. You can return here to update it when required.</p></div></div>
   {% elif not founder_mode %}
-  <div class="flash flash-info">All fields on this page are optional for Admins and Executives. The shared Founder login must complete the required fields and uploads before the Founder Portal is unlocked.</div>
+    <div class="startup-editor-note"><span class="startup-editor-note-icon" aria-hidden="true">i</span><p><strong>Internal profile editor</strong> All detailed fields are optional for Admins and Executives. Save any information already available; the shared Founder login will complete the mandatory details before the Founder workspace is unlocked.</p></div>
   {% endif %}
 
-  <form method="post" enctype="multipart/form-data" class="form-stack startup-profile-form">
+  <form method="post" enctype="multipart/form-data" class="startup-profile-form" id="startup-profile-form" novalidate data-founder-mode="{{ 'true' if founder_mode else 'false' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="single_founder" value="0">
 
-    <section class="panel">
-      <div class="eyebrow">01 · STARTUP DETAILS</div><h2>Basic and business information</h2>
-      <div class="form-grid startup-profile-pair">
-        <label>Startup / company name<input name="name" maxlength="160" value="{{ startup.name }}" {% if founder_mode %}required{% endif %}></label>
-        {{ startup_document_upload('startup_logo', 'startup logo') }}
-      </div>
-      <div class="form-grid">
-        <label>Registered name<input name="registered_name" maxlength="200" value="{{ startup.registered_name }}" {% if founder_mode %}required{% endif %}></label>
-        <label>Brand name<input name="brand_name" maxlength="160" value="{{ startup.brand_name }}" {% if founder_mode %}required{% endif %}></label>
-      </div>
-      <div class="form-grid">
-        <label>Company contact email<input type="email" name="company_email" maxlength="254" value="{{ startup.company_email }}" {% if founder_mode %}required{% endif %}></label>
-        <label>Company mobile number<input type="tel" name="company_mobile" maxlength="30" value="{{ startup.company_mobile }}" {% if founder_mode %}required{% endif %}></label>
-      </div>
-      <div class="form-grid startup-profile-pair">
-        <label>DPIIT recognition number<input name="dpiit_recognition_number" maxlength="100" value="{{ startup.dpiit_recognition_number }}" {% if founder_mode %}required{% endif %}></label>
-        {{ startup_document_upload('dpiit_certificate', 'DPIIT recognition certificate') }}
-      </div>
-      <div class="form-grid">
-        <label>Current stage<select name="stage" {% if founder_mode %}required{% endif %}><option value="">Choose stage</option>{% for stage in ['Idea','Validation','Prototype','MVP','Pilot','Revenue','Growth'] %}<option value="{{ stage }}" {% if startup.stage == stage %}selected{% endif %}>{{ stage }}</option>{% endfor %}</select></label>
-        <label>Industry group<input name="industry_group" value="{{ startup.industry_group }}" placeholder="Enter industry group or Not Applicable" {% if founder_mode %}required{% endif %}></label>
-      </div>
-      <div class="form-grid">
-        <label>Sector<input name="sector" value="{{ startup.sector }}" placeholder="e.g. Online Learning Platforms" {% if founder_mode %}required{% endif %}></label>
-        <label>Sub-sector<input name="sub_sector" value="{{ startup.sub_sector }}" placeholder="Enter sub-sector or Not Applicable" {% if founder_mode %}required{% endif %}></label>
-      </div>
-      <label>Business concept<textarea name="business_concept" rows="6" maxlength="8000" placeholder="Describe the problem, customer, solution and business model." {% if founder_mode %}required{% endif %}>{{ startup.business_concept or startup.summary }}</textarea></label>
-      <div class="form-grid">
-        <label>Innovation type<input name="innovation_type" value="{{ startup.innovation_type }}" placeholder="e.g. Service Innovation" {% if founder_mode %}required{% endif %}></label>
-        <label>Funding / grants received<input name="funding_grants" value="{{ startup.funding_grants }}" placeholder="e.g. Bootstrapped / Not Applicable" {% if founder_mode %}required{% endif %}></label>
-      </div>
-      <div class="form-grid startup-profile-pair">
-        <div class="startup-profile-note"><span class="field-label">Pitch deck</span><p class="muted">Upload the startup's latest pitch deck.</p></div>
-        {{ startup_document_upload('pitch_deck', 'pitch deck') }}
-      </div>
-      <label>Explain the innovation model<textarea name="innovation_model" rows="5" maxlength="8000" {% if founder_mode %}required{% endif %}>{{ startup.innovation_model }}</textarea></label>
-      <label>Website URL<input type="url" name="website_url" value="{{ startup.website_url }}" placeholder="https://example.com" {% if founder_mode %}required{% endif %}></label>
-    </section>
+    <nav class="startup-step-navigation" aria-label="Startup profile sections" role="tablist">
+      <button type="button" id="startup-step-tab-1" class="startup-step-tab is-active" role="tab" aria-selected="true" aria-controls="startup-step-1" data-step-tab="0">
+        <span class="startup-step-number">01</span><span class="startup-step-label"><strong>Startup details 1</strong><small>Identity &amp; business</small></span>
+      </button>
+      <button type="button" id="startup-step-tab-2" class="startup-step-tab" role="tab" aria-selected="false" aria-controls="startup-step-2" data-step-tab="1">
+        <span class="startup-step-number">02</span><span class="startup-step-label"><strong>Startup details 2</strong><small>Industry &amp; entity</small></span>
+      </button>
+      <button type="button" id="startup-step-tab-3" class="startup-step-tab" role="tab" aria-selected="false" aria-controls="startup-step-3" data-step-tab="2">
+        <span class="startup-step-number">03</span><span class="startup-step-label"><strong>Company registration</strong><small>Legal &amp; address</small></span>
+      </button>
+      <button type="button" id="startup-step-tab-4" class="startup-step-tab" role="tab" aria-selected="false" aria-controls="startup-step-4" data-step-tab="3">
+        <span class="startup-step-number">04</span><span class="startup-step-label"><strong>Founder details</strong><small>People &amp; ownership</small></span>
+      </button>
+    </nav>
 
-    <section class="panel">
-      <div class="eyebrow">02 · COMPANY REGISTRATION</div><h2>Legal entity and registered address</h2>
-      <div class="form-grid">
-        <label>Nature of entity<input name="nature_of_entity" value="{{ startup.nature_of_entity }}" placeholder="e.g. Private Limited Company" {% if founder_mode %}required{% endif %}></label>
-        <label>Has the startup applied for IPR?<select name="ipr_applied" {% if founder_mode %}required{% endif %}><option value="">Choose</option><option value="Yes" {% if startup.ipr_applied == 'Yes' %}selected{% endif %}>Yes</option><option value="No" {% if startup.ipr_applied == 'No' %}selected{% endif %}>No</option></select></label>
-      </div>
-      <div class="form-grid startup-profile-pair">
-        {{ startup_document_upload('aoa', 'Articles of Association (AoA)') }}
-        {{ startup_document_upload('moa', 'Memorandum of Association (MoA)') }}
-      </div>
-      <div class="form-grid startup-profile-pair">
-        <label>Company incorporation / registration number<input name="incorporation_number" value="{{ startup.incorporation_number }}" {% if founder_mode %}required{% endif %}></label>
-        {{ startup_document_upload('incorporation_certificate', 'company incorporation certificate') }}
-      </div>
-      <label>Incorporation date<input type="date" name="incorporation_date" value="{{ startup.incorporation_date }}" {% if founder_mode %}required{% endif %}></label>
-      <label>Registered address<textarea name="registered_address" rows="2" {% if founder_mode %}required{% endif %}>{{ startup.registered_address }}</textarea></label>
-      <div class="form-grid">
-        <label>State<input name="registered_state" value="{{ startup.registered_state }}" {% if founder_mode %}required{% endif %}></label>
-        <label>City / district<input name="registered_city" value="{{ startup.registered_city }}" {% if founder_mode %}required{% endif %}></label>
-      </div>
-      <div class="form-grid">
-        <label>Tehsil<input name="registered_tehsil" value="{{ startup.registered_tehsil }}" {% if founder_mode %}required{% endif %}></label>
-        <label>PIN code<input inputmode="numeric" maxlength="6" name="pincode" value="{{ startup.pincode }}" {% if founder_mode %}required{% endif %}></label>
-      </div>
-      <div class="form-grid startup-profile-pair">
-        <label>Company PAN number<input name="entity_pan" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_entity_pan else 'Enter company PAN' }}" {% if founder_mode and not startup.has_entity_pan %}required{% endif %}></label>
-        {{ startup_document_upload('entity_pan', 'company PAN card') }}
-      </div>
-      <div class="form-grid startup-profile-pair">
-        <label>GST number<input name="gst_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_gst_number else 'Enter GST number' }}" {% if founder_mode and not startup.has_gst_number %}required{% endif %}></label>
-        {{ startup_document_upload('entity_gst', 'company GST certificate') }}
-      </div>
-      <div class="form-grid startup-profile-pair">
-        <label>TAN number<input name="tan_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_tan_number else 'Enter TAN or NA / Not Applicable' }}" {% if founder_mode and not startup.has_tan_number %}required{% endif %}></label>
-        {{ startup_document_upload('entity_tan', 'company TAN certificate (when applicable)') }}
-      </div>
-      <div class="form-grid startup-profile-pair">
-        <label>Udyog Aadhaar / Udyam number<input name="udyog_aadhaar_number" value="{{ startup.udyog_aadhaar_number }}" placeholder="Enter number or NA" {% if founder_mode %}required{% endif %}></label>
-        {{ startup_document_upload('udyog_aadhaar', 'Udyog Aadhaar / Udyam certificate (when applicable)') }}
-      </div>
-      <p class="help-text">Company PAN, GST/TAN numbers and founder PAN/Aadhaar numbers are encrypted before being stored in the database. Do not change the application's SECRET_KEY after saving these values.</p>
-    </section>
-
-    <section class="panel">
-      <div class="eyebrow">03 · FOUNDERS AND OWNERSHIP</div><h2>Founder and co-founder details</h2>
-      <p class="muted">Both founders share one startup portal user ID and password. Enter each person's legal and ownership details separately below. The portal records activity against the shared account, not an individual co-founder.</p>
-      <label class="checkbox-row"><input type="checkbox" id="single-founder-toggle" name="single_founder" value="1" {% if startup.single_founder %}checked{% endif %}> This is a single-founder startup (no co-founder)</label>
-      {% for founder in founders %}
-      <fieldset class="startup-founder-card" data-founder-order="{{ loop.index }}" {% if loop.index == 2 and startup.single_founder %}hidden{% endif %}>
-        <legend>{{ 'Founder' if loop.index == 1 else 'Co-founder' }} · Person {{ loop.index }}</legend>
-        {% set n = loop.index %}
-        <div class="form-grid">
-          <label>Full name<input name="founder{{ n }}_full_name" value="{{ founder.full_name or '' }}" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}></label>
-          <label>Gender<select name="founder{{ n }}_gender" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}><option value="">Choose</option>{% for gender in ['Male','Female','Other','Prefer not to say'] %}<option value="{{ gender }}" {% if founder.gender == gender %}selected{% endif %}>{{ gender }}</option>{% endfor %}</select></label>
-        </div>
-        <div class="form-grid">
-          <label>Mobile number<input type="tel" name="founder{{ n }}_mobile" value="{{ founder.mobile or '' }}" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}></label>
-          <label>Email ID<input type="email" name="founder{{ n }}_email" value="{{ founder.email or '' }}" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}></label>
-        </div>
-        <div class="form-grid startup-profile-pair">
-          <label>PAN number<input name="founder{{ n }}_pan_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if founder.has_pan_number else 'Enter PAN number' }}" {% if founder_mode and (n == 1 or not startup.single_founder) and not founder.has_pan_number %}required{% endif %}></label>
-          {{ startup_document_upload('founder' ~ n ~ '_pan', ('founder' if n == 1 else 'co-founder') ~ ' PAN card') }}
-        </div>
-        <div class="form-grid startup-profile-pair">
-          <label>Aadhaar number<input name="founder{{ n }}_aadhaar_number" inputmode="numeric" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if founder.has_aadhaar_number else 'Enter Aadhaar number' }}" {% if founder_mode and (n == 1 or not startup.single_founder) and not founder.has_aadhaar_number %}required{% endif %}></label>
-          {{ startup_document_upload('founder' ~ n ~ '_aadhaar', ('founder' if n == 1 else 'co-founder') ~ ' Aadhaar card') }}
-        </div>
-        <div class="form-grid startup-profile-pair">
-          <label>Equity percentage<input type="number" name="founder{{ n }}_equity_percent" min="0" max="100" step="0.01" value="{{ founder.equity_percent if founder.equity_percent is not none else '' }}" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}></label>
-          {{ startup_document_upload('founder' ~ n ~ '_share', ('founder' if n == 1 else 'co-founder') ~ ' share certificate') }}
-        </div>
-        <label>Designation / role<input name="founder{{ n }}_designation" value="{{ founder.designation or '' }}" placeholder="Founder / Director" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}></label>
-        <label>Residential address<textarea name="founder{{ n }}_address" rows="2" {% if founder_mode and (n == 1 or not startup.single_founder) %}required{% endif %}>{{ founder.address or '' }}</textarea></label>
-      </fieldset>
-      {% endfor %}
-      <p class="help-text">For a two-founder startup, ownership percentages must total 100%. For a single-founder startup, the founder's share must be 100%.</p>
-    </section>
-
-
-    <div class="heading-actions">
-      <button class="btn btn-primary" type="submit">{% if founder_mode %}Save and check profile completion{% else %}Save optional startup details{% endif %}</button>
-      {% if founder_mode and startup.profile_completed_at %}<a class="btn btn-outline" href="{{ url_for('founder_dashboard') }}">Back to founder portal</a>{% elif not founder_mode %}<a class="btn btn-outline" href="{{ url_for('startup_detail', startup_id=startup.id) }}">Cancel</a>{% endif %}
+    <div class="startup-step-context">
+      <div><span class="startup-step-context-label" id="startup-current-step">STEP 01 OF 04</span><strong id="startup-current-step-title">Startup details 1</strong></div>
+      <span>Complete each section, then review and save your profile.</span>
     </div>
+
+    <!-- STEP 1: Startup Details - 1 -->
+    <section class="startup-step-panel is-active" id="startup-step-1" data-step-panel="0" role="tabpanel" aria-labelledby="startup-step-tab-1">
+      <div class="startup-section-heading">
+        <div><span class="startup-section-overline">SECTION 01</span><h2>Startup details - 1</h2><p>Recognition, startup identity and the business proposition.</p></div>
+        <span class="startup-section-index">01</span>
+      </div>
+      <div class="startup-profile-fields">
+        <div class="startup-field-pair startup-field-pair-documents">
+          <label>Startup / company name{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="name" maxlength="160" value="{{ startup.name }}" placeholder="Name used in the NFED startup portfolio" {% if founder_mode %}required{% endif %}></label>
+          {{ startup_document_upload('startup_logo', 'Startup logo') }}
+        </div>
+        <label>Registered name of startup{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="registered_name" maxlength="200" value="{{ startup.registered_name }}" placeholder="Name as shown on the incorporation certificate" {% if founder_mode %}required{% endif %}></label>
+        <div class="startup-field-pair startup-field-pair-documents">
+          <label>DPIIT recognition number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="dpiit_recognition_number" maxlength="100" value="{{ startup.dpiit_recognition_number }}" placeholder="e.g. DIPP123456" {% if founder_mode %}required{% endif %}></label>
+          {{ startup_document_upload('dpiit_certificate', 'DPIIT recognition certificate') }}
+        </div>
+        <div class="startup-field-pair">
+          <label>Company contact email{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="email" name="company_email" maxlength="254" value="{{ startup.company_email }}" placeholder="company@example.com" {% if founder_mode %}required{% endif %}></label>
+          <label>Company mobile number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="tel" name="company_mobile" maxlength="30" value="{{ startup.company_mobile }}" placeholder="Include country code" {% if founder_mode %}required{% endif %}></label>
+        </div>
+        <div class="startup-field-pair">
+          <label>Startup stage{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<select name="stage" {% if founder_mode %}required{% endif %}><option value="">Select current stage</option>{% for stage in ['Idea','Validation','Prototype','MVP','Pilot','Revenue','Growth'] %}<option value="{{ stage }}" {% if startup.stage == stage %}selected{% endif %}>{{ stage }}</option>{% endfor %}</select></label>
+          <label>Innovation type{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="innovation_type" value="{{ startup.innovation_type }}" placeholder="e.g. Service Innovation" {% if founder_mode %}required{% endif %}></label>
+        </div>
+        <div class="startup-field-pair">
+          <label>Funding / grants received{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="funding_grants" value="{{ startup.funding_grants }}" placeholder="e.g. Bootstrapped, grant-funded or venture-backed" {% if founder_mode %}required{% endif %}></label>
+          <label>Startup website URL{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="url" name="website_url" value="{{ startup.website_url }}" placeholder="https://yourstartup.in" {% if founder_mode %}required{% endif %}></label>
+        </div>
+        <div class="startup-field-pair startup-field-pair-documents">
+          <div class="startup-field-description"><span class="startup-field-label">Pitch deck</span><p>Upload the latest investor or programme presentation for the startup.</p></div>
+          {{ startup_document_upload('pitch_deck', 'Pitch deck') }}
+        </div>
+        <label>Brief on the business concept{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<textarea name="business_concept" rows="5" maxlength="8000" placeholder="Describe the problem, target users, solution and business model." {% if founder_mode %}required{% endif %}>{{ startup.business_concept or startup.summary }}</textarea><small class="startup-field-help">Explain what the business does, who it serves and the value it creates.</small></label>
+        <label>Explain the innovation model{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<textarea name="innovation_model" rows="5" maxlength="8000" placeholder="Explain what is new or differentiated in the product, service or delivery model." {% if founder_mode %}required{% endif %}>{{ startup.innovation_model }}</textarea></label>
+      </div>
+      <div class="startup-step-actions"><span class="startup-step-footnote">Your entries are submitted together on the final step.</span><button type="button" class="btn btn-primary" data-step-next>Save &amp; Next <span aria-hidden="true">→</span></button></div>
+    </section>
+
+    <!-- STEP 2: Startup Details - 2 -->
+    <section class="startup-step-panel" id="startup-step-2" data-step-panel="1" role="tabpanel" aria-labelledby="startup-step-tab-2" hidden>
+      <div class="startup-section-heading"><div><span class="startup-section-overline">SECTION 02</span><h2>Startup details - 2</h2><p>Industry classification, legal form and intellectual property status.</p></div><span class="startup-section-index">02</span></div>
+      <div class="startup-profile-fields">
+        <div class="startup-field-pair">
+          <label>Industry group{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="industry_group" value="{{ startup.industry_group }}" placeholder="Choose or enter industry group" {% if founder_mode %}required{% endif %}></label>
+          <label>Sector{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="sector" value="{{ startup.sector }}" placeholder="e.g. Online Learning Platforms" {% if founder_mode %}required{% endif %}></label>
+        </div>
+        <div class="startup-field-pair">
+          <label>Sub-sector{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="sub_sector" value="{{ startup.sub_sector }}" placeholder="Enter sub-sector or Not Applicable" {% if founder_mode %}required{% endif %}></label>
+          <label>Nature of entity{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="nature_of_entity" value="{{ startup.nature_of_entity }}" placeholder="e.g. Private Limited Company / LLP" {% if founder_mode %}required{% endif %}></label>
+        </div>
+        <div class="startup-field-pair">
+          <label>Brand name{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="brand_name" maxlength="160" value="{{ startup.brand_name }}" placeholder="Public-facing startup or product name" {% if founder_mode %}required{% endif %}></label>
+          <label>Has the startup applied for IPR?{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<select name="ipr_applied" {% if founder_mode %}required{% endif %}><option value="">Select an option</option><option value="Yes" {% if startup.ipr_applied == 'Yes' %}selected{% endif %}>Yes</option><option value="No" {% if startup.ipr_applied == 'No' %}selected{% endif %}>No</option></select></label>
+        </div>
+        <div class="startup-field-pair startup-field-pair-documents">
+          <label>Udyog Aadhaar / Udyam number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="udyog_aadhaar_number" value="{{ startup.udyog_aadhaar_number }}" placeholder="Enter registration number or NA" {% if founder_mode %}required{% endif %}></label>
+          {{ startup_document_upload('udyog_aadhaar', 'Udyog Aadhaar / Udyam certificate') }}
+        </div>
+        <div class="startup-upload-pair">
+          {{ startup_document_upload('aoa', 'Articles of Association (AoA)') }}
+          {{ startup_document_upload('moa', 'Memorandum of Association (MoA)') }}
+        </div>
+      </div>
+      <div class="startup-step-actions"><button type="button" class="btn btn-outline" data-step-prev><span aria-hidden="true">←</span> Back</button><span class="startup-step-footnote">Section 2 of 4 · Industry and entity details</span><button type="button" class="btn btn-primary" data-step-next>Save &amp; Next <span aria-hidden="true">→</span></button></div>
+    </section>
+
+    <!-- STEP 3: Company Registration Details -->
+    <section class="startup-step-panel" id="startup-step-3" data-step-panel="2" role="tabpanel" aria-labelledby="startup-step-tab-3" hidden>
+      <div class="startup-section-heading"><div><span class="startup-section-overline">SECTION 03</span><h2>Company registration details</h2><p>Enter the company’s incorporation, registered-office and statutory identification details.</p></div><span class="startup-section-index">03</span></div>
+      <div class="startup-profile-fields">
+        <div class="startup-field-pair startup-field-pair-documents">
+          <label>Company incorporation / registration number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="incorporation_number" value="{{ startup.incorporation_number }}" placeholder="Enter CIN / LLPIN / registration number" {% if founder_mode %}required{% endif %}></label>
+          {{ startup_document_upload('incorporation_certificate', 'Company incorporation / registration certificate') }}
+        </div>
+        <label>Company incorporation / registration date{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="date" name="incorporation_date" value="{{ startup.incorporation_date }}" {% if founder_mode %}required{% endif %}></label>
+        <label>Registered address{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<textarea name="registered_address" rows="3" placeholder="Building, floor, street, area and locality" {% if founder_mode %}required{% endif %}>{{ startup.registered_address }}</textarea></label>
+        <div class="startup-field-pair startup-field-pair-third">
+          <label>State{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="registered_state" value="{{ startup.registered_state }}" placeholder="State / Union Territory" {% if founder_mode %}required{% endif %}></label>
+          <label>City / district{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="registered_city" value="{{ startup.registered_city }}" placeholder="City or district" {% if founder_mode %}required{% endif %}></label>
+          <label>Tehsil / sub-district{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="registered_tehsil" value="{{ startup.registered_tehsil }}" placeholder="Tehsil" {% if founder_mode %}required{% endif %}></label>
+        </div>
+        <div class="startup-field-pair">
+          <label>PIN code{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input inputmode="numeric" maxlength="6" pattern="[0-9]{6}" name="pincode" value="{{ startup.pincode }}" placeholder="6-digit PIN code" {% if founder_mode %}required{% endif %}></label>
+          <div class="startup-field-description"><span class="startup-field-label">Registered-office address</span><p>Use the address on the company’s incorporation or registration records.</p></div>
+        </div>
+        <div class="startup-field-pair startup-field-pair-documents">
+          <label>Company PAN number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="entity_pan" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_entity_pan else 'Enter company PAN' }}" {% if founder_mode and not startup.has_entity_pan %}required{% endif %}></label>
+          {{ startup_document_upload('entity_pan', 'Company PAN card') }}
+        </div>
+        <div class="startup-field-pair startup-field-pair-documents">
+          <label>GST number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="gst_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_gst_number else 'Enter GST number' }}" {% if founder_mode and not startup.has_gst_number %}required{% endif %}></label>
+          {{ startup_document_upload('entity_gst', 'Company GST certificate') }}
+        </div>
+        <div class="startup-field-pair startup-field-pair-documents">
+          <label>TAN number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="tan_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if startup.has_tan_number else 'Enter TAN or NA / Not Applicable' }}" {% if founder_mode and not startup.has_tan_number %}required{% endif %}></label>
+          {{ startup_document_upload('entity_tan', 'Company TAN certificate (when applicable)') }}
+        </div>
+      </div>
+      <div class="startup-sensitive-note"><span aria-hidden="true">▣</span><p><strong>Sensitive information</strong> Company PAN, GST/TAN and founder identity numbers are encrypted before being stored. Saved values are not displayed again. Keep the application’s <code>SECRET_KEY</code> unchanged.</p></div>
+      <div class="startup-step-actions"><button type="button" class="btn btn-outline" data-step-prev><span aria-hidden="true">←</span> Back</button><span class="startup-step-footnote">Section 3 of 4 · Registration and compliance</span><button type="button" class="btn btn-primary" data-step-next>Save &amp; Next <span aria-hidden="true">→</span></button></div>
+    </section>
+
+    <!-- STEP 4: Founder Details -->
+    <section class="startup-step-panel" id="startup-step-4" data-step-panel="3" role="tabpanel" aria-labelledby="startup-step-tab-4" hidden>
+      <div class="startup-section-heading"><div><span class="startup-section-overline">SECTION 04</span><h2>Founder details</h2><p>Record each founder’s contact, identity and ownership information separately.</p></div><span class="startup-section-index">04</span></div>
+      <div class="startup-founder-shared-note"><span class="startup-founder-shared-icon" aria-hidden="true">♧</span><p><strong>One shared Founder login</strong> Both founders use the same username and password to maintain this profile. OfficeFlow stores one shared portal identity and cannot distinguish which co-founder performs an action.</p></div>
+      <label class="startup-single-founder-toggle"><input type="checkbox" id="single-founder-toggle" name="single_founder" value="1" {% if startup.single_founder %}checked{% endif %}><span><strong>This is a single-founder startup</strong><small>Select this only when the company has no co-founder. For a two-founder profile, both people’s details are required.</small></span></label>
+      <div class="startup-founders-grid">
+        {% for founder in founders %}
+          {% set n = loop.index %}
+          <fieldset class="startup-founder-card" data-founder-order="{{ n }}" {% if n == 2 and startup.single_founder %}hidden{% endif %}>
+            <legend><span class="startup-founder-legend-index">0{{ n }}</span><span>{{ 'Founder' if n == 1 else 'Co-founder' }}</span><small>{{ 'Primary promoter / founder' if n == 1 else 'Second founder / director' }}</small></legend>
+            <div class="startup-profile-fields">
+              <div class="startup-field-pair">
+                <label>Full name{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="founder{{ n }}_full_name" value="{{ founder.full_name or '' }}" placeholder="As per identity document" {% if founder_mode %}required{% endif %}></label>
+                <label>Designation / role{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input name="founder{{ n }}_designation" value="{{ founder.designation or '' }}" placeholder="Founder / Director" {% if founder_mode %}required{% endif %}></label>
+              </div>
+              <div class="startup-field-pair startup-field-pair-third">
+                <label>Gender{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<select name="founder{{ n }}_gender" {% if founder_mode %}required{% endif %}><option value="">Select</option>{% for gender in ['Male','Female','Other','Prefer not to say'] %}<option value="{{ gender }}" {% if founder.gender == gender %}selected{% endif %}>{{ gender }}</option>{% endfor %}</select></label>
+                <label>Mobile number{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="tel" name="founder{{ n }}_mobile" value="{{ founder.mobile or '' }}" placeholder="Include country code" {% if founder_mode %}required{% endif %}></label>
+                <label>Email ID{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="email" name="founder{{ n }}_email" value="{{ founder.email or '' }}" placeholder="name@example.com" {% if founder_mode %}required{% endif %}></label>
+              </div>
+              <label>Residential address{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<textarea name="founder{{ n }}_address" rows="2" placeholder="Current residential address" {% if founder_mode %}required{% endif %}>{{ founder.address or '' }}</textarea></label>
+              <div class="startup-field-pair startup-field-pair-documents">
+                <label>PAN number{% if founder_mode and not founder.has_pan_number %}<span class="field-required">Required</span>{% endif %}<input name="founder{{ n }}_pan_number" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if founder.has_pan_number else 'Enter PAN number' }}" {% if founder_mode and not founder.has_pan_number %}required{% endif %}></label>
+                {{ startup_document_upload('founder' ~ n ~ '_pan', ('Founder' if n == 1 else 'Co-founder') ~ ' PAN card') }}
+              </div>
+              <div class="startup-field-pair startup-field-pair-documents">
+                <label>Aadhaar number{% if founder_mode and not founder.has_aadhaar_number %}<span class="field-required">Required</span>{% endif %}<input name="founder{{ n }}_aadhaar_number" inputmode="numeric" autocomplete="off" value="" placeholder="{{ 'Already saved securely · re-enter only to replace' if founder.has_aadhaar_number else 'Enter 12-digit Aadhaar number' }}" {% if founder_mode and not founder.has_aadhaar_number %}required{% endif %}></label>
+                {{ startup_document_upload('founder' ~ n ~ '_aadhaar', ('Founder' if n == 1 else 'Co-founder') ~ ' Aadhaar card') }}
+              </div>
+              <div class="startup-field-pair startup-field-pair-documents">
+                <label>Equity percentage{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input class="startup-equity-input" type="number" name="founder{{ n }}_equity_percent" min="0" max="100" step="0.01" value="{{ founder.equity_percent if founder.equity_percent is not none else '' }}" placeholder="e.g. 90" {% if founder_mode %}required{% endif %}></label>
+                {{ startup_document_upload('founder' ~ n ~ '_share', ('Founder' if n == 1 else 'Co-founder') ~ ' share certificate') }}
+              </div>
+            </div>
+          </fieldset>
+        {% endfor %}
+      </div>
+      <div class="startup-equity-summary" aria-live="polite"><span class="startup-equity-summary-icon" aria-hidden="true">%</span><div><strong>Ownership distribution</strong><small id="startup-equity-message">The equity percentages for all listed founders should total 100%.</small></div><b id="startup-equity-total">0.00%</b></div>
+      <div class="startup-step-actions"><button type="button" class="btn btn-outline" data-step-prev><span aria-hidden="true">←</span> Back</button><span class="startup-step-footnote">Section 4 of 4 · Founder and ownership details</span><div class="startup-final-actions"><button class="btn btn-primary" type="submit">{% if founder_mode %}Save profile &amp; check completion{% else %}Save optional startup details{% endif %} <span aria-hidden="true">✓</span></button>{% if founder_mode and startup.profile_completed_at %}<a class="btn btn-outline" href="{{ url_for('founder_dashboard') }}">Cancel</a>{% elif not founder_mode %}<a class="btn btn-outline" href="{{ url_for('startup_detail', startup_id=startup.id) }}">Cancel</a>{% endif %}</div></div>
+    </section>
   </form>
+
+  <div class="startup-profile-footer-note"><span aria-hidden="true">▣</span><span>Information submitted here is associated with <strong>{{ startup.name }}</strong>. Sensitive identity numbers are encrypted and supporting documents are accessible only to authorized startup and NFED staff.</span></div>
 </div>
 <script>
 (() => {
-  const toggle = document.getElementById('single-founder-toggle');
-  const second = document.querySelector('[data-founder-order="2"]');
-  if (!toggle || !second) return;
-  const sync = () => {
-    const solo = toggle.checked;
-    second.hidden = solo;
-    second.querySelectorAll('input, select, textarea').forEach(input => {
-      if (solo) input.required = false;
-      else if ({{ 'true' if founder_mode else 'false' }}) input.required = true;
+  const form = document.getElementById('startup-profile-form');
+  if (!form) return;
+  const founderMode = form.dataset.founderMode === 'true';
+  const tabs = Array.from(form.parentElement.querySelectorAll('[data-step-tab]'));
+  const panels = Array.from(form.querySelectorAll('[data-step-panel]'));
+  const currentLabel = document.getElementById('startup-current-step');
+  const currentTitle = document.getElementById('startup-current-step-title');
+  const titles = ['Startup details 1', 'Startup details 2', 'Company registration', 'Founder details'];
+  let currentStep = 0;
+
+  function setStep(index, focusHeading = false) {
+    currentStep = Math.max(0, Math.min(panels.length - 1, index));
+    panels.forEach((panel, panelIndex) => {
+      const active = panelIndex === currentStep;
+      panel.hidden = !active;
+      panel.classList.toggle('is-active', active);
     });
-    document.querySelectorAll('[data-document-type^="founder2_"]').forEach(field => {
-      field.hidden = solo;
-      const input = field.querySelector('input[type="file"]');
-      if (input && solo) input.required = false;
-      if (input) input.required = !solo && field.dataset.required === 'true';
+    tabs.forEach((tab, tabIndex) => {
+      const active = tabIndex === currentStep;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.tabIndex = active ? 0 : -1;
     });
-  };
-  toggle.addEventListener('change', sync);
-  sync();
+    if (currentLabel) currentLabel.textContent = `STEP 0${currentStep + 1} OF 04`;
+    if (currentTitle) currentTitle.textContent = titles[currentStep];
+    if (focusHeading) {
+      const heading = panels[currentStep].querySelector('h2');
+      if (heading) {
+        heading.setAttribute('tabindex', '-1');
+        heading.focus({preventScroll:true});
+      }
+      window.scrollTo({top:form.getBoundingClientRect().top + window.scrollY - 118, behavior:'smooth'});
+    }
+  }
+
+  function validatePanel(panel) {
+    if (!founderMode) return true;
+    const controls = Array.from(panel.querySelectorAll('input,select,textarea')).filter(el => el.required && !el.disabled && el.type !== 'hidden');
+    const invalid = controls.find(el => !el.checkValidity());
+    if (invalid) {
+      invalid.reportValidity();
+      invalid.focus({preventScroll:true});
+      return false;
+    }
+    return true;
+  }
+
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => {
+      const target = Number(tab.dataset.stepTab);
+      setStep(target, true);
+    });
+    tab.addEventListener('keydown', event => {
+      if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const target = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+        : Math.max(0, Math.min(tabs.length - 1, Number(tab.dataset.stepTab) + (event.key === 'ArrowRight' ? 1 : -1)));
+      setStep(target);
+      tabs[target].focus();
+    });
+  });
+  form.querySelectorAll('[data-step-next]').forEach(button => button.addEventListener('click', () => {
+    if (validatePanel(panels[currentStep])) setStep(currentStep + 1, true);
+  }));
+  form.querySelectorAll('[data-step-prev]').forEach(button => button.addEventListener('click', () => setStep(currentStep - 1, true)));
+
+  form.addEventListener('submit', event => {
+    if (!founderMode) return;
+    for (let stepIndex = 0; stepIndex < panels.length; stepIndex++) {
+      const panel = panels[stepIndex];
+      const invalid = Array.from(panel.querySelectorAll('input,select,textarea')).find(el => el.required && !el.disabled && el.type !== 'hidden' && !el.checkValidity());
+      if (invalid) {
+        event.preventDefault();
+        setStep(stepIndex, true);
+        window.setTimeout(() => { invalid.reportValidity(); invalid.focus({preventScroll:true}); }, 80);
+        return;
+      }
+    }
+  });
+
+  // Keep one shared founder record option in sync with second-founder inputs and documents.
+  const singleToggle = document.getElementById('single-founder-toggle');
+  const secondFounder = form.querySelector('[data-founder-order="2"]');
+  function syncFounderCount() {
+    if (!singleToggle || !secondFounder) return;
+    const solo = singleToggle.checked;
+    secondFounder.hidden = solo;
+    secondFounder.querySelectorAll('input,select,textarea').forEach(input => {
+      if (!input.hasAttribute('data-original-required')) input.dataset.originalRequired = input.required ? 'true' : 'false';
+      input.required = !solo && input.dataset.originalRequired === 'true';
+    });
+    form.querySelectorAll('[data-document-type^="founder2_"]').forEach(card => {
+      card.hidden = solo;
+      const input = card.querySelector('input[type="file"]');
+      if (input) input.required = !solo && card.dataset.required === 'true';
+    });
+    updateEquity();
+  }
+  if (singleToggle) singleToggle.addEventListener('change', syncFounderCount);
+
+  // Show a clear ownership total before the final save.
+  const equityInputs = Array.from(form.querySelectorAll('.startup-equity-input'));
+  const equityTotal = document.getElementById('startup-equity-total');
+  const equityMessage = document.getElementById('startup-equity-message');
+  function updateEquity() {
+    const visibleInputs = equityInputs.filter(input => {
+      const founderCard = input.closest('[data-founder-order]');
+      return founderCard && !founderCard.hidden;
+    });
+    const values = visibleInputs.map(input => input.value.trim()).filter(Boolean);
+    const total = values.reduce((sum, value) => sum + (Number(value) || 0), 0);
+    if (equityTotal) equityTotal.textContent = `${total.toFixed(2)}%`;
+    const complete = values.length === visibleInputs.length && visibleInputs.length > 0;
+    if (equityMessage) equityMessage.textContent = complete && Math.abs(total - 100) < 0.01
+      ? 'Ownership allocation totals 100%. You are ready to submit this section.'
+      : 'The equity percentages for all listed founders should total 100%.';
+    const summary = document.querySelector('.startup-equity-summary');
+    if (summary) summary.classList.toggle('is-balanced', complete && Math.abs(total - 100) < 0.01);
+  }
+  equityInputs.forEach(input => input.addEventListener('input', updateEquity));
+  syncFounderCount();
+
+  // Show the chosen filename in the upload field without changing the stored document flow.
+  form.querySelectorAll('input[type="file"]').forEach(input => input.addEventListener('change', () => {
+    const hint = input.closest('.startup-upload-card')?.querySelector('[data-file-name]');
+    if (hint) hint.textContent = input.files && input.files[0] ? input.files[0].name : 'No file selected';
+  }));
+  setStep(0);
 })();
 </script>
 {% endblock %}

@@ -45,9 +45,17 @@
 
 No database records were edited by preparing this source package. New indexes are additive and are created by the existing schema initialization on the next application start.
 
-## 2.12.14 — 2026-12-22
+## 2.12.15 — 2026-12-22
 - Moved every startup supporting-document upload control beside its related company registration or founder field.
 - Kept document inputs in the same sequence as the startup profile checklist and document metadata keys.
 - Preserved required-document validation, saved-document download links, and single-founder/co-founder visibility.
 - Added responsive two-column desktop rows that stack on narrow screens.
 - No database migration required.
+
+
+## 2.12.15 — 2026-12-22
+- Rebuilt the detailed startup profile editor as a four-step registration workflow: Startup Details 1, Startup Details 2, Company Registration, and Founder Details.
+- Used a structured step navigation, section introductions, clearer field hierarchy, consistent supporting-document upload cards, and a responsive layout.
+- Kept the DPIIT number beside its certificate upload and all company/founder documents beside their related fields.
+- Added client-side step validation, direct step navigation, co-founder visibility handling, and a live equity-total indicator while preserving the existing server-side completion checks.
+- Retained the NFED visual identity; no affiliation with the government portal is implied. No database migration required.
