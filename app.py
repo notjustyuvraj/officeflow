@@ -461,7 +461,18 @@ CREATE TABLE IF NOT EXISTS startup_requirements (
     status TEXT NOT NULL DEFAULT 'New',
     admin_response TEXT DEFAULT '',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    request_type TEXT NOT NULL DEFAULT 'support',
+    social_platforms TEXT NOT NULL DEFAULT '',
+    preferred_publish_date TEXT DEFAULT '',
+    draft_caption TEXT DEFAULT '',
+    hashtags TEXT DEFAULT '',
+    asset_link TEXT DEFAULT '',
+    auto_approve_at TEXT DEFAULT NULL,
+    last_reminder_at TEXT DEFAULT NULL,
+    approved_at TEXT DEFAULT NULL,
+    approval_method TEXT NOT NULL DEFAULT '',
+    approved_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
 CREATE TABLE IF NOT EXISTS startup_meeting_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -494,7 +505,18 @@ CREATE TABLE IF NOT EXISTS startup_requirements (
     status TEXT NOT NULL DEFAULT 'New',
     admin_response TEXT DEFAULT '',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    request_type TEXT NOT NULL DEFAULT 'support',
+    social_platforms TEXT NOT NULL DEFAULT '',
+    preferred_publish_date TEXT DEFAULT '',
+    draft_caption TEXT DEFAULT '',
+    hashtags TEXT DEFAULT '',
+    asset_link TEXT DEFAULT '',
+    auto_approve_at TEXT DEFAULT NULL,
+    last_reminder_at TEXT DEFAULT NULL,
+    approved_at TEXT DEFAULT NULL,
+    approval_method TEXT NOT NULL DEFAULT '',
+    approved_by_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL
 );
 CREATE TABLE IF NOT EXISTS startup_meeting_requests (
     id BIGSERIAL PRIMARY KEY,
@@ -899,7 +921,7 @@ def ensure_office_schema(db) -> None:
 
 
 def ensure_startup_collaboration_schema(db) -> None:
-    """Add mentor assignment, founder requirements and meeting requests to existing databases."""
+    """Add startup collaboration and social-post approval fields to existing databases."""
     if DATABASE_URL:
         startup_columns = {row["column_name"] for row in db.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='startups'"
@@ -907,11 +929,48 @@ def ensure_startup_collaboration_schema(db) -> None:
         if "mentor_id" not in startup_columns:
             db.execute("ALTER TABLE startups ADD COLUMN mentor_id BIGINT REFERENCES users(id) ON DELETE SET NULL")
         db.executescript(POSTGRES_COLLABORATION_TABLES)
+        requirement_columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='startup_requirements'"
+        ).fetchall()}
+        additions = {
+            "request_type": "TEXT NOT NULL DEFAULT 'support'",
+            "social_platforms": "TEXT NOT NULL DEFAULT ''",
+            "preferred_publish_date": "TEXT DEFAULT ''",
+            "draft_caption": "TEXT DEFAULT ''",
+            "hashtags": "TEXT DEFAULT ''",
+            "asset_link": "TEXT DEFAULT ''",
+            "auto_approve_at": "TEXT DEFAULT NULL",
+            "last_reminder_at": "TEXT DEFAULT NULL",
+            "approved_at": "TEXT DEFAULT NULL",
+            "approval_method": "TEXT NOT NULL DEFAULT ''",
+            "approved_by_user_id": "BIGINT REFERENCES users(id) ON DELETE SET NULL",
+        }
+        for name, definition in additions.items():
+            if name not in requirement_columns:
+                db.execute(f"ALTER TABLE startup_requirements ADD COLUMN {name} {definition}")
     else:
         startup_columns = {row[1] for row in db.execute("PRAGMA table_info(startups)").fetchall()}
         if "mentor_id" not in startup_columns:
             db.execute("ALTER TABLE startups ADD COLUMN mentor_id INTEGER REFERENCES users(id) ON DELETE SET NULL")
         db.executescript(SQLITE_COLLABORATION_TABLES)
+        requirement_columns = {row[1] for row in db.execute("PRAGMA table_info(startup_requirements)").fetchall()}
+        additions = {
+            "request_type": "TEXT NOT NULL DEFAULT 'support'",
+            "social_platforms": "TEXT NOT NULL DEFAULT ''",
+            "preferred_publish_date": "TEXT DEFAULT ''",
+            "draft_caption": "TEXT DEFAULT ''",
+            "hashtags": "TEXT DEFAULT ''",
+            "asset_link": "TEXT DEFAULT ''",
+            "auto_approve_at": "TEXT DEFAULT NULL",
+            "last_reminder_at": "TEXT DEFAULT NULL",
+            "approved_at": "TEXT DEFAULT NULL",
+            "approval_method": "TEXT NOT NULL DEFAULT ''",
+            "approved_by_user_id": "INTEGER REFERENCES users(id) ON DELETE SET NULL",
+        }
+        for name, definition in additions.items():
+            if name not in requirement_columns:
+                db.execute(f"ALTER TABLE startup_requirements ADD COLUMN {name} {definition}")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_startup_social_approval ON startup_requirements(request_type, status, auto_approve_at)")
 
 
 
@@ -2439,7 +2498,7 @@ def enforce_founder_profile_completion():
 def record_page_view():
     if not env_flag("ENABLE_PAGE_VIEW_ANALYTICS", False):
         return
-    if request.method != "GET" or not getattr(g, "user", None) or request.endpoint in {"static", "health", "profile_photo", "report_attachment", "meeting_attachment_download", "document_download"}:
+    if request.method != "GET" or not getattr(g, "user", None) or request.endpoint in {"static", "health", "profile_photo", "report_attachment", "meeting_attachment_download", "document_download", "notification_poll"}:
         return
     route_name = request.url_rule.rule if request.url_rule else request.path[:160]
     log_analytics("page_view", route_name)
@@ -3227,6 +3286,29 @@ def notifications_page():
     return render_template("notifications.html", notifications=rows)
 
 
+@app.get("/api/notifications/poll")
+@login_required
+def notification_poll():
+    """Return new in-app notifications for the lightweight top-bar toast poller."""
+    baseline = request.args.get("baseline", "0") == "1"
+    try:
+        after_id = max(0, int(request.args.get("after_id", "0")))
+    except (TypeError, ValueError):
+        abort(400)
+    with db_session() as db:
+        if baseline:
+            latest_id = db.execute("SELECT COALESCE(MAX(id), 0) AS latest_id FROM user_notifications WHERE user_id=?", (g.user["id"],)).fetchone()["latest_id"]
+            rows = []
+        else:
+            rows = db.execute(
+                "SELECT id, title, message, link, created_at FROM user_notifications WHERE user_id=? AND id>? ORDER BY id LIMIT 20",
+                (g.user["id"], after_id),
+            ).fetchall()
+            latest_id = rows[-1]["id"] if rows else after_id
+        unread_count = db.execute("SELECT COUNT(*) AS n FROM user_notifications WHERE user_id=? AND is_read=0", (g.user["id"],)).fetchone()["n"]
+    return {"notifications": [dict(row) for row in rows], "latest_id": latest_id, "unread_count": unread_count}
+
+
 @app.post("/notifications/<int:notification_id>/read")
 @login_required
 def notification_mark_read(notification_id: int):
@@ -3565,7 +3647,9 @@ def admin_dashboard():
             "(SELECT COUNT(*) FROM tasks) AS total_tasks, "
             "(SELECT COUNT(*) FROM startups WHERE status='Active') AS active_startups, "
             "(SELECT COUNT(*) FROM startup_milestones WHERE due_date<>'' AND due_date<? AND status<>'Completed') AS overdue_milestones, "
-            "(SELECT COUNT(*) FROM startup_requirements WHERE status IN ('New','In Review')) AS pending_startup_requirements, "
+            "(SELECT COUNT(*) FROM startup_requirements WHERE "
+            "(COALESCE(request_type,'support')<>'social_media_post' AND status IN ('New','In Review')) "
+            "OR (request_type='social_media_post' AND status IN ('Pending Approval','In Review'))) AS pending_startup_requirements, "
             "(SELECT COUNT(*) FROM startup_meeting_requests WHERE status='Pending') AS pending_meeting_requests, "
             "(SELECT COUNT(*) FROM users WHERE role='mentor' AND active=1) AS active_mentors, "
             "(SELECT COUNT(*) FROM startups WHERE status='Active' AND mentor_id IS NOT NULL) AS mentored_startups, "
@@ -4046,9 +4130,85 @@ def mentor_dashboard():
     return render_template("mentor_dashboard.html", startups=startups)
 
 
+SOCIAL_MEDIA_APPROVAL_HOURS = 72
+SOCIAL_MEDIA_REMINDER_START_HOURS = 48
+SOCIAL_MEDIA_REMINDER_INTERVAL_HOURS = 12
+
+
+def process_social_media_post_requests(current_time: datetime | None = None) -> dict[str, int]:
+    """Send day-two reminders and auto-approve untouched social requests after 72 hours.
+
+    Safe to run repeatedly from Vercel Schedules and from the approval page.
+    Conditional updates make duplicate schedule deliveries harmless.
+    """
+    current_time = current_time or now_dt()
+    current_stamp = current_time.strftime("%Y-%m-%d %H:%M:%S")
+    reminder_start = (current_time - timedelta(hours=SOCIAL_MEDIA_REMINDER_START_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
+    reminder_repeat_before = (current_time - timedelta(hours=SOCIAL_MEDIA_REMINDER_INTERVAL_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
+    stats = {"reminders_sent": 0, "auto_approved": 0}
+
+    with db_session() as db:
+        due_requests = db.execute(
+            "SELECT id, startup_id, submitted_by, title FROM startup_requirements "
+            "WHERE request_type='social_media_post' AND status IN ('Pending Approval','In Review') "
+            "AND auto_approve_at IS NOT NULL AND auto_approve_at<=? ORDER BY auto_approve_at, id LIMIT 200",
+            (current_stamp,),
+        ).fetchall()
+        for item in due_requests:
+            changed = db.execute(
+                "UPDATE startup_requirements SET status='Auto-approved', approved_at=?, approval_method='automatic', "
+                "approved_by_user_id=NULL, admin_response=CASE WHEN COALESCE(admin_response,'')='' "
+                "THEN 'Automatically approved after 72 hours without a decision.' ELSE admin_response END, updated_at=? "
+                "WHERE id=? AND request_type='social_media_post' AND status IN ('Pending Approval','In Review') AND auto_approve_at<=?",
+                (current_stamp, current_stamp, item["id"], current_stamp),
+            )
+            if changed.rowcount != 1:
+                continue
+            db.execute(
+                "INSERT INTO audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, details, ip_address, created_at) "
+                "VALUES (NULL, 'system', 'social_media_post_auto_approved', 'startup_requirement', ?, ?, '', ?)",
+                (str(item["id"]), json.dumps({"startup_id": item["startup_id"], "approval_method": "automatic", "deadline": current_stamp}), current_stamp),
+            )
+            insert_notification(db, item["submitted_by"], "Social media post request auto-approved",
+                                f"Your request '{item['title']}' was automatically approved after 72 hours without a decision. This approves the request only; it does not publish the post.",
+                                url_for("founder_dashboard"))
+            approvers = db.execute("SELECT id FROM users WHERE active=1 AND role IN ('admin','executive')").fetchall()
+            for approver in approvers:
+                insert_notification(db, approver["id"], "Social media request auto-approved",
+                                    f"'{item['title']}' was automatically approved after its 72-hour review window.",
+                                    url_for("startup_requests_page"))
+            stats["auto_approved"] += 1
+
+        reminder_requests = db.execute(
+            "SELECT id, startup_id, submitted_by, title FROM startup_requirements "
+            "WHERE request_type='social_media_post' AND status IN ('Pending Approval','In Review') "
+            "AND created_at<=? AND auto_approve_at>? AND (last_reminder_at IS NULL OR last_reminder_at<=?) "
+            "ORDER BY created_at, id LIMIT 200",
+            (reminder_start, current_stamp, reminder_repeat_before),
+        ).fetchall()
+        for item in reminder_requests:
+            changed = db.execute(
+                "UPDATE startup_requirements SET last_reminder_at=?, updated_at=? "
+                "WHERE id=? AND request_type='social_media_post' AND status IN ('Pending Approval','In Review') "
+                "AND auto_approve_at>? AND (last_reminder_at IS NULL OR last_reminder_at<=?)",
+                (current_stamp, current_stamp, item["id"], current_stamp, reminder_repeat_before),
+            )
+            if changed.rowcount != 1:
+                continue
+            approvers = db.execute("SELECT id FROM users WHERE active=1 AND role IN ('admin','executive')").fetchall()
+            for approver in approvers:
+                insert_notification(db, approver["id"], "Reminder: social media post awaiting approval",
+                                    f"'{item['title']}' has been waiting for 48+ hours. Please approve or decline it before the automatic approval deadline.",
+                                    url_for("startup_requests_page"))
+            stats["reminders_sent"] += len(approvers)
+    return stats
+
+
 @app.route("/admin/startup-requests", methods=["GET", "POST"])
-@admin_required
+@admin_or_executive_required
 def startup_requests_page():
+    if request.method == "GET":
+        process_social_media_post_requests()
     if request.method == "POST":
         action = request.form.get("action", "")
         response_text = request.form.get("admin_response", "").strip()[:2000]
@@ -4061,10 +4221,10 @@ def startup_requests_page():
                 status = request.form.get("status", "New")
                 if status not in {"New", "In Review", "Resolved", "Declined"}:
                     abort(400)
-                existing = db.execute("SELECT id, submitted_by, status, startup_id FROM startup_requirements WHERE id=?", (request_id,)).fetchone()
+                existing = db.execute("SELECT id, submitted_by, status, startup_id FROM startup_requirements WHERE id=? AND COALESCE(request_type,'support')<>'social_media_post'", (request_id,)).fetchone()
                 if not existing:
                     abort(404)
-                result = db.execute("UPDATE startup_requirements SET status=?, admin_response=?, updated_at=? WHERE id=?",
+                result = db.execute("UPDATE startup_requirements SET status=?, admin_response=?, updated_at=? WHERE id=? AND COALESCE(request_type,'support')<>'social_media_post'",
                                     (status, response_text, now_text(), request_id))
                 if result.rowcount == 0:
                     abort(404)
@@ -4072,6 +4232,45 @@ def startup_requests_page():
                              {"old_status": existing["status"], "new_status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
                 insert_notification(db, existing["submitted_by"], "Startup requirement updated",
                                     f"Your requirement status is now {status}. {response_text}".strip(), url_for("founder_dashboard"))
+            elif action == "social_media_post":
+                status = request.form.get("status", "In Review")
+                if status not in {"In Review", "Approved", "Declined"}:
+                    abort(400)
+                existing = db.execute(
+                    "SELECT id, submitted_by, status, startup_id, title FROM startup_requirements WHERE id=? AND request_type='social_media_post'",
+                    (request_id,),
+                ).fetchone()
+                if not existing:
+                    abort(404)
+                if existing["status"] not in {"Pending Approval", "In Review"}:
+                    flash("This social media request has already been decided.", "warning")
+                    return redirect(url_for("startup_requests_page"))
+                decision_time = now_text()
+                approval_method = "manual" if status == "Approved" else ""
+                approved_by = g.user["id"] if status == "Approved" else None
+                approved_at = decision_time if status == "Approved" else None
+                result = db.execute(
+                    "UPDATE startup_requirements SET status=?, admin_response=?, updated_at=?, approved_at=?, approval_method=?, approved_by_user_id=? "
+                    "WHERE id=? AND request_type='social_media_post' AND status IN ('Pending Approval','In Review')",
+                    (status, response_text, decision_time, approved_at, approval_method, approved_by, request_id),
+                )
+                if result.rowcount != 1:
+                    flash("Another approver has already handled this request.", "warning")
+                    return redirect(url_for("startup_requests_page"))
+                insert_audit(db, "social_media_post_reviewed", "startup_requirement", request_id,
+                             {"old_status": existing["status"], "new_status": status, "approval_method": approval_method},
+                             actor_id=g.user["id"], actor_role=g.user["role"])
+                insert_notification(db, existing["submitted_by"], f"Social media post request {status.lower()}",
+                                    f"Your request '{existing['title']}' was {status.lower()} by the incubation team. {response_text}".strip(),
+                                    url_for("founder_dashboard"))
+                if status in {"Approved", "Declined"}:
+                    other_approvers = db.execute(
+                        "SELECT id FROM users WHERE active=1 AND role IN ('admin','executive') AND id<>?", (g.user["id"],)
+                    ).fetchall()
+                    for approver in other_approvers:
+                        insert_notification(db, approver["id"], f"Social media request {status.lower()}",
+                                            f"'{existing['title']}' was {status.lower()} by {g.user['full_name']}.",
+                                            url_for("startup_requests_page"))
             elif action == "meeting":
                 status = request.form.get("status", "Pending")
                 if status not in {"Pending", "Reviewed", "Approved", "Declined"}:
@@ -4093,16 +4292,23 @@ def startup_requests_page():
         return redirect(url_for("startup_requests_page"))
     with db_session() as db:
         requirements = db.execute(
-            "SELECT r.*, s.name AS startup_name, u.full_name AS founder_name "
-            "FROM startup_requirements r JOIN startups s ON s.id=r.startup_id "
-            "JOIN users u ON u.id=r.submitted_by ORDER BY CASE r.status WHEN 'New' THEN 0 WHEN 'In Review' THEN 1 ELSE 2 END, r.created_at DESC"
+            "SELECT r.*, s.name AS startup_name, u.full_name AS founder_name FROM startup_requirements r "
+            "JOIN startups s ON s.id=r.startup_id JOIN users u ON u.id=r.submitted_by "
+            "WHERE COALESCE(r.request_type,'support')<>'social_media_post' "
+            "ORDER BY CASE r.status WHEN 'New' THEN 0 WHEN 'In Review' THEN 1 ELSE 2 END, r.created_at DESC"
+        ).fetchall()
+        social_media_requests = db.execute(
+            "SELECT r.*, s.name AS startup_name, u.full_name AS founder_name FROM startup_requirements r "
+            "JOIN startups s ON s.id=r.startup_id JOIN users u ON u.id=r.submitted_by "
+            "WHERE r.request_type='social_media_post' "
+            "ORDER BY CASE r.status WHEN 'Pending Approval' THEN 0 WHEN 'In Review' THEN 1 ELSE 2 END, r.created_at DESC"
         ).fetchall()
         meeting_requests = db.execute(
-            "SELECT r.*, s.name AS startup_name, u.full_name AS founder_name "
-            "FROM startup_meeting_requests r JOIN startups s ON s.id=r.startup_id "
-            "JOIN users u ON u.id=r.requested_by ORDER BY CASE r.status WHEN 'Pending' THEN 0 WHEN 'Reviewed' THEN 1 ELSE 2 END, r.preferred_date, r.created_at DESC"
+            "SELECT r.*, s.name AS startup_name, u.full_name AS founder_name FROM startup_meeting_requests r "
+            "JOIN startups s ON s.id=r.startup_id JOIN users u ON u.id=r.requested_by "
+            "ORDER BY CASE r.status WHEN 'Pending' THEN 0 WHEN 'Reviewed' THEN 1 ELSE 2 END, r.preferred_date, r.created_at DESC"
         ).fetchall()
-    return render_template("startup_requests.html", requirements=requirements, meeting_requests=meeting_requests)
+    return render_template("startup_requests.html", requirements=requirements, social_media_requests=social_media_requests, meeting_requests=meeting_requests)
 
 
 @app.route("/founder")
@@ -4124,35 +4330,76 @@ def founder_dashboard():
             "SELECT t.title, t.due_date, t.status, t.priority, u.full_name AS assignee_name FROM tasks t JOIN users u ON u.id=t.assignee_id WHERE t.startup_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, t.due_date LIMIT 8",
             (startup["id"],),
         ).fetchall()
-        requirements = db.execute("SELECT * FROM startup_requirements WHERE startup_id=? ORDER BY created_at DESC LIMIT 10", (startup["id"],)).fetchall()
+        requirements = db.execute("SELECT * FROM startup_requirements WHERE startup_id=? AND COALESCE(request_type,'support')<>'social_media_post' ORDER BY created_at DESC LIMIT 10", (startup["id"],)).fetchall()
+        social_media_requests = db.execute("SELECT * FROM startup_requirements WHERE startup_id=? AND request_type='social_media_post' ORDER BY created_at DESC LIMIT 10", (startup["id"],)).fetchall()
         meeting_requests = db.execute("SELECT * FROM startup_meeting_requests WHERE startup_id=? ORDER BY created_at DESC LIMIT 10", (startup["id"],)).fetchall()
         mentor = db.execute("SELECT full_name FROM users WHERE id=? AND role='mentor' AND active=1", (startup["mentor_id"],)).fetchone() if startup["mentor_id"] else None
         completed = sum(1 for row in milestones if row["status"] == "Completed")
     journey_stages = ["Idea", "Validation", "Prototype", "MVP", "Pilot", "Revenue", "Growth"]
     return render_template("founder_dashboard.html", startup=startup, milestones=milestones, meetings=meetings, tasks=tasks, completed=completed,
-                           requirements=requirements, meeting_requests=meeting_requests, mentor=mentor, journey_stages=journey_stages)
+                           requirements=requirements, social_media_requests=social_media_requests, meeting_requests=meeting_requests, mentor=mentor, journey_stages=journey_stages)
 
 
 @app.post("/founder/requirements")
 @founder_required
 def founder_submit_requirement():
-    category = request.form.get("category", "General").strip()
-    title = request.form.get("title", "").strip()[:160]
-    description = request.form.get("description", "").strip()[:4000]
-    priority = request.form.get("priority", "Normal")
-    if category not in {"Technical", "Marketing", "Funding", "Legal", "Mentorship", "Infrastructure", "General"}:
-        category = "General"
-    if priority not in {"Low", "Normal", "High"}:
-        priority = "Normal"
-    if not title or not description:
-        flash("Enter a requirement title and describe what support your startup needs.", "error")
+    request_type = request.form.get("request_type", "support").strip()
+    if request_type == "social_media_post":
+        title = request.form.get("title", "").strip()[:160]
+        description = request.form.get("description", "").strip()[:4000]
+        platforms = request.form.getlist("social_platforms")
+        allowed_platforms = {"Instagram", "Facebook", "LinkedIn", "X", "YouTube"}
+        platforms = list(dict.fromkeys(platform for platform in platforms if platform in allowed_platforms))
+        preferred_date = request.form.get("preferred_publish_date", "").strip()
+        draft_caption = request.form.get("draft_caption", "").strip()[:4000]
+        hashtags = request.form.get("hashtags", "").strip()[:1000]
+        asset_link = request.form.get("asset_link", "").strip()[:500]
+        valid_date = not preferred_date or (_is_valid_iso_date(preferred_date) and preferred_date >= today_text())
+        valid_asset = True
+        if asset_link:
+            parsed_asset = urlparse(asset_link)
+            valid_asset = parsed_asset.scheme in {"http", "https"} and bool(parsed_asset.netloc)
+        if not title or not description or not platforms or not valid_date or not valid_asset:
+            flash("Enter a campaign title, post brief, at least one platform, and valid optional date/asset link.", "error")
+        else:
+            created = now_dt()
+            created_text = created.strftime("%Y-%m-%d %H:%M:%S")
+            approval_deadline = (created + timedelta(hours=SOCIAL_MEDIA_APPROVAL_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
+            with db_session() as db:
+                cursor = db.execute(
+                    "INSERT INTO startup_requirements (startup_id, submitted_by, category, title, description, priority, status, admin_response, created_at, updated_at, request_type, social_platforms, preferred_publish_date, draft_caption, hashtags, asset_link, auto_approve_at) "
+                    "VALUES (?, ?, 'Social Media', ?, ?, 'Normal', 'Pending Approval', '', ?, ?, 'social_media_post', ?, ?, ?, ?, ?, ?) RETURNING id",
+                    (g.user["startup_id"], g.user["id"], title, description, created_text, created_text,
+                     ", ".join(platforms), preferred_date, draft_caption, hashtags, asset_link, approval_deadline),
+                )
+                request_id = cursor.fetchone()["id"]
+                insert_audit(db, "social_media_post_requested", "startup_requirement", request_id,
+                             {"startup_id": g.user["startup_id"], "platforms": platforms, "auto_approve_at": approval_deadline},
+                             actor_id=g.user["id"], actor_role=g.user["role"])
+                approvers = db.execute("SELECT id FROM users WHERE active=1 AND role IN ('admin','executive')").fetchall()
+                for approver in approvers:
+                    insert_notification(db, approver["id"], "New social media post approval request",
+                                        f"{g.user['full_name']} submitted '{title}' for {', '.join(platforms)}. Please review within 72 hours.",
+                                        url_for("startup_requests_page"))
+            flash("Social media post request submitted. The Admin or Executive team has 72 hours to review it; reminders begin after 48 hours.", "success")
     else:
-        with db_session() as db:
-            db.execute("INSERT INTO startup_requirements (startup_id, submitted_by, category, title, description, priority, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'New', ?, ?)",
-                       (g.user["startup_id"], g.user["id"], category, title, description, priority, now_text(), now_text()))
-        write_audit("startup_requirement_submitted", "startup", g.user["startup_id"], {"title": title}, actor_id=g.user["id"], actor_role=g.user["role"])
-        notify_roles({"admin", "executive"}, "New startup requirement", f"{g.user['full_name']} submitted: {title}", url_for("startup_requests_page"))
-        flash("Your requirement was sent to the incubation team.", "success")
+        category = request.form.get("category", "General").strip()
+        title = request.form.get("title", "").strip()[:160]
+        description = request.form.get("description", "").strip()[:4000]
+        priority = request.form.get("priority", "Normal")
+        if category not in {"Technical", "Marketing", "Funding", "Legal", "Mentorship", "Infrastructure", "General"}:
+            category = "General"
+        if priority not in {"Low", "Normal", "High"}:
+            priority = "Normal"
+        if not title or not description:
+            flash("Enter a requirement title and describe what support your startup needs.", "error")
+        else:
+            with db_session() as db:
+                db.execute("INSERT INTO startup_requirements (startup_id, submitted_by, category, title, description, priority, status, created_at, updated_at, request_type) VALUES (?, ?, ?, ?, ?, ?, 'New', ?, ?, 'support')",
+                           (g.user["startup_id"], g.user["id"], category, title, description, priority, now_text(), now_text()))
+            write_audit("startup_requirement_submitted", "startup", g.user["startup_id"], {"title": title}, actor_id=g.user["id"], actor_role=g.user["role"])
+            notify_roles({"admin", "executive"}, "New startup requirement", f"{g.user['full_name']} submitted: {title}", url_for("startup_requests_page"))
+            flash("Your requirement was sent to the incubation team.", "success")
     return redirect(url_for("founder_dashboard"))
 
 
@@ -6163,6 +6410,19 @@ def vercel_daily_operations():
         "backup_bytes": backup_row["size_bytes"],
         "emails_sent": emails_sent,
     }
+
+
+@app.get("/api/cron/social-media-post-approvals")
+def vercel_social_media_post_approvals():
+    """Reconcile social-post reminders and 72-hour automatic approvals."""
+    expected = os.environ.get("CRON_SECRET", "").strip()
+    supplied = request.headers.get("Authorization", "")
+    if not expected or not hmac.compare_digest(supplied, f"Bearer {expected}"):
+        abort(401)
+    g.user = {"id": None, "role": "admin"}
+    result = process_social_media_post_requests()
+    emails_sent = dispatch_notification_emails()
+    return {"status": "ok", **result, "emails_sent": emails_sent}
 
 
 @app.errorhandler(400)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.12.17 — Social media post request approvals
+
+- Added a dedicated social media post request type to the Founder Portal, with platform selection, campaign title, brief, optional publish date, draft caption, hashtags and creative/reference link.
+- Added a separate Social Media Post Requests queue to Admin and Executive Requests. Both roles can move a request into review, approve it or decline it.
+- Set a 72-hour approval deadline. Requests still Pending Approval or In Review are automatically marked Auto-approved after the deadline; automatic approval does not publish content.
+- Sent in-app notifications to active Admins and Executives when a request is submitted. Starting at 48 hours, reminder notifications repeat every 12 hours until the request is decided or auto-approved.
+- Added live in-app toast notifications for newly created notifications, with the notification bell count updated while a user has OfficeFlow open. Email copies are queued when SMTP is configured.
+- Added an idempotent secured Vercel Schedule endpoint running every 15 minutes, and an additive Supabase migration for social-post fields and approval metadata.
+- Updated the Admin dashboard pending-request count to include social media requests awaiting approval.
+
 ## 2.12.16 — StartInUP certificate and startup profile sequence
 
 - Added StartInUP registration / recognition certificate number and private document upload as an optional matched pair. It remains optional while an application is awaiting StartInUP verification; if either item is supplied, the matching item is requested.

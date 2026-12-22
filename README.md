@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.16
+# NFED OfficeFlow 2.12.17
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
 
@@ -40,3 +40,15 @@ The detailed startup profile follows this four-section workflow: Startup Details
 ## StartInUP certificate (2.12.16)
 
 The form includes a separate StartInUP registration / recognition certificate number and document upload, distinct from the DPIIT recognition number and certificate. The pair is optional until StartInUP issues the certificate; if one part is supplied, the matching part is requested. For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261222_startinup_certificate.sql` once after the startup profile completion migration.
+
+
+## Social media post request approvals (2.12.17)
+
+- Founders can submit a social media post request with platform(s), campaign title, brief, preferred date, caption, hashtags and creative/reference link.
+- Admin and Executive can review, approve or decline the request from Requests.
+- The review window is 72 hours. Reminders start after 48 hours and repeat every 12 hours while the request remains undecided.
+- A request still pending after 72 hours is marked Auto-approved. This does not publish the post to social media.
+- Apply `migrations/20261223_social_media_post_requests.sql` once in Supabase before deploying when `OFFICEFLOW_SKIP_DB_INIT=true`.
+- Vercel Schedules calls `/api/cron/social-media-post-approvals` every 15 minutes using the existing `CRON_SECRET`.
+
+See [SOCIAL_MEDIA_POST_REQUESTS.md](SOCIAL_MEDIA_POST_REQUESTS.md) for timing, notifications and deployment details.

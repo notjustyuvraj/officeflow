@@ -1,6 +1,6 @@
-# NFED OfficeFlow 2.12.16 — Vercel deployment package
+# NFED OfficeFlow 2.12.17 — Vercel deployment package
 
-This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter and the 2.12.16 startup-profile workflow.
+This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, and the 2.12.17 social media post approval workflow.
 
 ## Important safety properties
 
@@ -17,7 +17,7 @@ This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 
 - Function region: `lhr1` (London), matching the current Supabase `eu-west-2` Session Pooler region. Vercel recommends placing functions close to their data source.
 - Static assets are copied to `public/static` for Vercel CDN delivery. Original `static/` remains for Flask template URL compatibility.
 - Database schema initialization is skipped at runtime only when `OFFICEFLOW_SKIP_DB_INIT=true`; run the one-time schema/index initialization against the existing database first.
-- Daily backup/email/retention work is moved out of Admin page requests to a secured daily Vercel Cron endpoint at `/api/cron/daily-operations`.
+- Daily backup/email/retention work is handled by a secured Vercel Schedule at `/api/cron/daily-operations`. Social media request reminders and 72-hour auto-approval are handled by a separate secured 15-minute Vercel Schedule at `/api/cron/social-media-post-approvals`.
 
 ## Environment variables
 
@@ -55,6 +55,18 @@ py -3 -c "import app; print('OfficeFlow schema/index initialization completed')"
 This imports the app and executes the idempotent `init_db()` routine, including the performance indexes. It modifies schema/index metadata but is intended to preserve existing rows. Do this only after a fresh backup. Do not run the command from a Vercel runtime.
 
 After it succeeds, set `OFFICEFLOW_SKIP_DB_INIT=true` in Vercel so each serverless cold start does not repeat DDL.
+
+## Social media post approval workflow (2.12.17)
+
+For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_social_media_post_requests.sql` once in Supabase SQL Editor before deploying 2.12.17. This migration is additive and adds request-type, platform, content, deadline, reminder and approval metadata to `public.startup_requirements`. Existing support and meeting requests are retained.
+
+Founders can submit a social media post request with one or more platforms, a title, post brief, optional preferred publishing date, optional draft caption, hashtags and a creative/reference link. Active Admin and Executive accounts receive an in-app notification when a request is submitted and can review, approve or decline it from Requests → Social media post requests.
+
+The decision window is 72 hours from submission. At 48 hours, reminders begin and repeat every 12 hours for requests still awaiting a decision. If still Pending Approval or In Review at the 72-hour deadline, the request becomes `Auto-approved`; this is approval of the request only and **does not publish** anything to a social platform. Manual approval/decline stops reminders.
+
+Vercel Schedules invokes the secured endpoint every 15 minutes. On Hobby, Schedules have a 15-minute jitter window, so the action may run up to roughly 15 minutes after its 72-hour eligibility time. The schedule uses the existing `CRON_SECRET` environment variable. Vercel sends it as `Authorization: Bearer <CRON_SECRET>` for path targets. The notification bell/toast poller displays newly-arrived notifications while a user has OfficeFlow open; queued email copies are attempted only when SMTP is configured.
+
+No new environment variable is required beyond the existing `CRON_SECRET`. Keep it configured in Vercel Production.
 
 ## Deploy as a parallel preview first
 

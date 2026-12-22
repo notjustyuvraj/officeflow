@@ -28,7 +28,7 @@
 </section>
 <div class="ecosystem-grid">
   <section class="panel ecosystem-notices"><div class="panel-heading"><div><div class="eyebrow">ANNOUNCEMENTS &amp; NOTICES · ACTION CENTER</div><h2>Items needing attention</h2></div><a class="text-link" href="{{ url_for('startup_requests_page') }}">Open request desk →</a></div>
-    <a class="notice-row" href="{{ url_for('startup_requests_page') }}"><span class="notice-icon">✦</span><span><b>Founder support requirements</b><small>Mentoring, technical, funding or infrastructure requests</small></span><strong>{{ pending_startup_requirements }}</strong></a>
+    <a class="notice-row" href="{{ url_for('startup_requests_page') }}"><span class="notice-icon">✦</span><span><b>Founder and social media requests</b><small>Support and content requests awaiting review</small></span><strong>{{ pending_startup_requirements }}</strong></a>
     <a class="notice-row" href="{{ url_for('startup_requests_page') }}"><span class="notice-icon">▦</span><span><b>Startup meeting requests</b><small>Review preferred dates and schedule discussions</small></span><strong>{{ pending_meeting_requests }}</strong></a>
     <a class="notice-row" href="{{ url_for('admin_leave_requests') }}"><span class="notice-icon">▤</span><span><b>Leave requests</b><small>Review intern and executive time-off requests</small></span><strong>{{ pending_leave_requests }}</strong></a>
     <a class="notice-row" href="{{ url_for('startups_page') }}"><span class="notice-icon">⚑</span><span><b>Overdue milestones</b><small>Follow up with startups whose target dates passed</small></span><strong>{{ overdue_milestones }}</strong></a>

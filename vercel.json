@@ -9,10 +9,18 @@
       "excludeFiles": "{tests/**,docs/**,instance/**,uploads/**,**/*.db,**/*.sqlite,**/*.sqlite3,**/*.zip,**/*.log}"
     }
   },
-  "crons": [
-    {
+  "schedules": {
+    "daily-operations": {
+      "schedule": "0 2 * * *",
+      "timezone": "Asia/Kolkata",
       "path": "/api/cron/daily-operations",
-      "schedule": "30 20 * * *"
+      "requestMethod": "GET"
+    },
+    "social-media-post-approvals": {
+      "schedule": "*/15 * * * *",
+      "timezone": "Asia/Kolkata",
+      "path": "/api/cron/social-media-post-approvals",
+      "requestMethod": "GET"
     }
-  ]
+  }
 }

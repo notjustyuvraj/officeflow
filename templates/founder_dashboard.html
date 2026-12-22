@@ -53,4 +53,23 @@
     {% for item in meeting_requests %}<div class="request-row"><div class="list-main"><b>{{ item.topic }}</b><span>Preferred: {{ item.preferred_date }}{% if item.preferred_time %} · {{ item.preferred_time }}{% endif %}</span>{% if item.message %}<p class="pre-line">{{ item.message }}</p>{% endif %}{% if item.admin_response %}<p class="help-text"><b>Incubation team:</b> {{ item.admin_response }}</p>{% endif %}{% if item.scheduled_meeting_id %}<a class="text-link" href="{{ url_for('meeting_detail', meeting_id=item.scheduled_meeting_id) }}">Open scheduled meeting →</a>{% endif %}</div><span class="status status-{{ item.status|lower|replace(' ', '-') }}">{{ item.status }}</span></div>{% else %}<div class="empty-state">No meeting requests yet.</div>{% endfor %}
   </section>
 </div>
+
+<section class="panel top-space social-post-request-panel">
+  <div class="panel-heading"><div><div class="eyebrow">CONTENT &amp; OUTREACH</div><h2>Request a social media post</h2><p class="muted">Send a post brief to the NFED team for review and approval.</p></div><span class="type-label">72-hour review</span></div>
+  <div class="flash flash-info">An Admin or Executive can approve or decline the request. If nobody takes action within 72 hours, it is automatically approved. Reminders begin after 48 hours. Approval does not publish the post.</div>
+  <form method="post" action="{{ url_for('founder_submit_requirement') }}" class="form-stack top-space">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="request_type" value="social_media_post">
+    <label>Campaign / post title<input name="title" maxlength="160" required placeholder="e.g. Student talent showcase announcement"></label>
+    <fieldset class="social-platform-fieldset"><legend>Platforms <span class="required-mark">*</span></legend><div class="social-platform-options">
+      {% for platform in ['Instagram','Facebook','LinkedIn','X','YouTube'] %}<label class="social-platform-option"><input type="checkbox" name="social_platforms" value="{{ platform }}"><span>{{ platform }}</span></label>{% endfor %}
+    </div></fieldset>
+    <div class="form-grid"><label>Preferred publishing date (optional)<input type="date" name="preferred_publish_date" min="{{ today }}"></label><label>Creative / reference link (optional)<input type="url" name="asset_link" placeholder="https://drive.google.com/…"></label></div>
+    <label>Post brief and objective<textarea name="description" rows="4" maxlength="4000" required placeholder="What should the post communicate? Include the audience, event/product details, key message and call to action."></textarea></label>
+    <label>Draft caption (optional)<textarea name="draft_caption" rows="3" maxlength="4000" placeholder="Paste a draft caption or key wording…"></textarea></label>
+    <label>Hashtags (optional)<input name="hashtags" maxlength="1000" placeholder="#NFED #StartupIndia"></label>
+    <div class="social-post-submit-row"><p class="help-text">You will receive a notification when the team makes a decision or the request is automatically approved.</p><button class="btn btn-primary" type="submit">Submit social media request</button></div>
+  </form>
+  <div class="divider"></div><div class="panel-heading"><h3>My social media requests</h3><span class="status">{{ social_media_requests|length }} total</span></div>
+  {% for item in social_media_requests %}<div class="request-row social-request-history-row"><div class="list-main"><b>{{ item.title }}</b><span>{{ item.social_platforms }} · Submitted {{ item.created_at[:16] }}</span>{% if item.auto_approve_at and item.status in ['Pending Approval','In Review'] %}<span class="help-text">Auto-approval deadline: {{ item.auto_approve_at[:16] }}</span>{% endif %}{% if item.admin_response %}<p class="pre-line">{{ item.admin_response }}</p>{% endif %}</div><span class="status status-{{ item.status|lower|replace(' ', '-') }}">{{ item.status }}</span></div>{% else %}<div class="empty-state">You have not submitted a social media post request yet.</div>{% endfor %}
+</section>
 {% endblock %}
