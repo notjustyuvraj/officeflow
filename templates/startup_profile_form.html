@@ -124,7 +124,7 @@
     <section class="panel">
       <div class="eyebrow">04 · SUPPORTING DOCUMENTS</div><h2>Certificates and uploads</h2>
       <p class="muted">Documents are stored in the private OfficeFlow Supabase Storage bucket and are downloaded through permission-checked routes. Each file must be 10 MB or smaller. Keep the bucket private in Supabase.</p>
-      <div class="form-grid">
+      <div class="form-grid startup-documents-grid">
       {% for key, label in document_fields %}
         <label class="startup-document-field" data-document-type="{{ key }}" data-required="{{ 'true' if founder_mode and key in required_document_types and not docs.get(key) else 'false' }}">{{ label }}{% if founder_mode and key in required_document_types %}<span class="field-required">Required</span>{% endif %}
           <input type="file" name="{{ key }}" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip" {% if founder_mode and key in required_document_types and not docs.get(key) %}required{% endif %}>

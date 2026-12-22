@@ -1,6 +1,6 @@
-# NFED OfficeFlow 2.12.12 — Vercel deployment package
+# NFED OfficeFlow 2.12.13 — Vercel deployment package
 
-This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter and the 2.12.12 startup-profile workflow.
+This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter and the 2.12.13 startup-profile workflow.
 
 ## Important safety properties
 
@@ -97,9 +97,9 @@ Before deploying 2.12.11 to a Vercel project that has `OFFICEFLOW_SKIP_DB_INIT=t
 Leave attachments use the existing `officeflow-uploads` Supabase Storage bucket in cloud mode. No new bucket or environment variable is required.
 
 
-## Startup profile completion update (2.12.12)
+## Startup profile completion update (2.12.13)
 
-For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, open Supabase → SQL Editor and run `migrations/20261221_startup_profile_completion.sql` once before deploying 2.12.12. The migration is additive and creates the detailed startup fields, structured founder records and startup-document metadata table. It does not delete existing startup or user records.
+For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, open Supabase → SQL Editor and run `migrations/20261221_startup_profile_completion.sql` once before deploying 2.12.13. The migration is additive and creates the detailed startup fields, structured founder records and startup-document metadata table. It does not delete existing startup or user records.
 
 Admins and Executives can optionally fill the expanded company profile and upload supporting documents from Startup Portfolio → Add startup / Detailed profile. The shared Founder account must complete the required company, registration, founder/co-founder ownership and document checklist before the Founder Portal is unlocked. Both founders use the same one Founder username/password for that startup; actions are attributed to this shared account, not to a particular co-founder.
 

@@ -1,4 +1,4 @@
-"""Dependency-light tests for the 2.12.12 startup-profile workflow."""
+"""Dependency-light tests for the 2.12.13 startup-profile workflow."""
 from __future__ import annotations
 
 import ast
@@ -195,6 +195,13 @@ class StartupProfileAccessAndTemplateTests(unittest.TestCase):
         migrate_text = (ROOT / "migrate_to_cloud.py").read_text(encoding="utf-8")
         self.assertIn('"startup_founders", "startup_documents"', migrate_text)
         self.assertTrue((ROOT / "migrations" / "20261221_startup_profile_completion.sql").is_file())
+
+    def test_document_upload_controls_are_two_columns_on_desktop_and_stack_on_mobile(self):
+        template = (ROOT / "templates" / "startup_profile_form.html").read_text(encoding="utf-8")
+        css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn('class="form-grid startup-documents-grid"', template)
+        self.assertIn('.startup-documents-grid { grid-template-columns: repeat(2, minmax(0, 1fr))', css)
+        self.assertIn('@media (max-width: 700px) { .startup-documents-grid { grid-template-columns: 1fr; } }', css)
 
     def test_profile_templates_compile(self):
         env = Environment(loader=FileSystemLoader(str(ROOT / "templates")))

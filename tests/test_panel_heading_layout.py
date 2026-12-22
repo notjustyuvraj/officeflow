@@ -25,7 +25,7 @@ class TablePanelHeadingLayoutTests(unittest.TestCase):
 
     def test_stylesheet_url_is_versioned_to_avoid_stale_browser_cache(self):
         base = (Path(__file__).resolve().parents[1] / "templates" / "base.html").read_text(encoding="utf-8")
-        self.assertIn("filename='style.css', v='2.12.12'", base)
+        self.assertIn("filename='style.css', v='2.12.13'", base)
 
 
 if __name__ == "__main__":

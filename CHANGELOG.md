@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.12.13 — Side-by-side startup document uploads
+
+- Arranged startup profile document upload controls in two columns on desktop and tablet layouts.
+- Stacked upload controls into one column on narrow/mobile screens for comfortable tapping.
+- Kept existing required-document validation, current-file links and upload handling unchanged.
+- Bumped versioned static asset URLs to refresh cached stylesheets.
+
+
 ## 2.12.12 — Complete startup profiles and shared founder login
 
 - Added optional extended startup information for Admins and Executives: registered company identity, brand, DPIIT, business/innovation model, funding, website, industry/sub-sector, Udyam, incorporation, tax identifiers and registered address.
