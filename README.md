@@ -1,5 +1,5 @@
 
-# NFED OfficeFlow 2.12.20
+# NFED OfficeFlow 2.12.21
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
 
@@ -70,3 +70,8 @@ Interns must save their Class 10, Class 12 and latest completed semester result 
 The startup profile now records full-time employees, part-time employees and freelancers separately. Founders must enter all three current headcounts before the Founder Portal completion gate is satisfied; zero is valid for a category with no current people. The form calculates the total immediately. Admins and Executives can view and update the figures in the detailed startup profile, and the assigned Mentor can view the breakdown on the Mentor dashboard. Existing company details and documents are preserved. Existing completed Founder profiles are prompted once to confirm the three new counts before their portal unlocks again.
 
 For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_startup_team_strength.sql` once in Supabase SQL Editor before deploying.
+
+
+## Intern bank details (2.12.21)
+
+Interns now enter their account holder name, bank, account number, account type and IFSC in the existing profile-completion page; branch is optional. The account number is encrypted at rest, not prefilled back into the form, and displayed only as its last four digits to the Intern. Full details are accessible to Admin only through an audited route. Bank details are required before a new Intern can request final Admin verification. Previously verified Interns only need to add payment details; their existing identity approval is retained and their workspace unlocks when the bank details are saved. Apply `migrations/20261223_intern_bank_details.sql` once in Supabase before deploying when `OFFICEFLOW_SKIP_DB_INIT=true`. See [INTERN_BANK_DETAILS_SETUP.md](INTERN_BANK_DETAILS_SETUP.md) for deployment and acceptance checks. Academic records and identity-verification history are preserved.

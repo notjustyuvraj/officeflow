@@ -436,6 +436,12 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 .intern-verification-academics > div { border: 1px solid var(--line, #e5e7eb); border-radius: 10px; padding: 12px; display: grid; gap: 5px; }
 .intern-verification-academics span { color: var(--muted, #687386); font-size: .82rem; }
 .profile-academic-link { margin-bottom: 18px; }
+.intern-bank-summary { margin: 12px 0 16px; padding: 12px 14px; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; background: #f8fafc; }
+.intern-bank-summary > div { display: grid; gap: 5px; }
+.intern-bank-summary b { color: var(--navy, #2d3755); font-size: 13px; }
+.intern-bank-summary .text-link { width: fit-content; font-size: 12px; font-weight: 750; }
+.account-number-display { display: inline-block; padding: 9px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 9px; background: #f8fafc; letter-spacing: .08em; font-size: 16px; overflow-wrap: anywhere; }
+
 @media (max-width: 700px) { .intern-verification-academics { grid-template-columns: 1fr; } .intern-score-card { padding: 13px; } .intern-completion-page .form-grid { grid-template-columns: 1fr; } .intern-verification-heading { align-items: flex-start; flex-direction: column; } }
 
 /* NFED OfficeFlow 2.12.19 — Procurement and purchase register. */

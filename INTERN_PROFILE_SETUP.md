@@ -64,3 +64,8 @@ git push
 - Admin cannot approve without confirming the in-person check.
 - Approval unlocks the Intern dashboard. Requesting another check keeps the workspace locked and notifies the Intern.
 - No Aadhaar number or card image is stored in the database or Supabase Storage.
+
+
+## Version 2.12.21 — bank details
+
+Run `migrations/20261223_intern_bank_details.sql` once in Supabase SQL Editor after `migrations/20261223_intern_academic_profiles.sql` and before deploying if `OFFICEFLOW_SKIP_DB_INIT=true`. Interns must add account holder name, bank name, account number, account type and IFSC (branch optional). New Interns need complete bank details before they can request final identity verification. Previously verified Interns are prompted to submit bank details once; their existing identity approval is retained and they do not need to repeat the Aadhaar check. Their intern workspace unlocks after the bank details are saved. The app encrypts account numbers at rest and never puts the full number back into the Intern form. Admin-only full-detail views are audit logged. Academic data and identity-check records are retained. See `INTERN_BANK_DETAILS_SETUP.md` for deployment and acceptance checks.

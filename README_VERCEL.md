@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.20 — Vercel deployment package
+# NFED OfficeFlow 2.12.21 — Vercel deployment package
 
 This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile and identity verification workflow, and the 2.12.19 inventory procurement module.
 
@@ -160,3 +160,10 @@ Intern profile academic details are visible to the Intern and Admin verification
 ## Startup team strength (2.12.20)
 
 Before deploying this update with `OFFICEFLOW_SKIP_DB_INIT=true`, apply `migrations/20261223_startup_team_strength.sql` once in Supabase SQL Editor. The migration adds three nullable, non-negative integer fields to `public.startups`; it preserves existing company details and documents. It clears existing Founder profile-completion markers so founders confirm the new counts once before their portal unlocks again. `NULL` means not reported yet, and `0` is a valid reported count. Founders must enter Full-time employees, Part-time employees and Freelancers to complete the profile. The form calculates total team strength. Admins and Executives can see and edit the breakdown on the startup detail/profile pages; assigned Mentors can see it on their dashboard.
+
+
+## Intern bank details (2.12.21)
+
+For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, take a fresh database backup and run `migrations/20261223_intern_bank_details.sql` once in Supabase SQL Editor before deploying. This adds bank-detail columns to `public.intern_profiles` and reopens previously completed Intern profiles that do not yet have an account number so each Intern can enter payment details once. Previously verified Interns keep their existing identity approval and do not repeat the Aadhaar check; their workspace unlocks after the required bank fields are saved. Academic results and identity-check history are preserved.
+
+The account number is encrypted at rest using the existing `SECRET_KEY`; do not rotate that key without a planned data re-encryption. Interns see only the masked last four digits after saving. Full details are visible only to Admin through an audited page; Executive and other roles cannot access that route. No bank proof document is uploaded or retained by this feature. See `INTERN_BANK_DETAILS_SETUP.md` for the full rollout sequence and acceptance checks.

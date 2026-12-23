@@ -1329,11 +1329,11 @@ def ensure_startup_profile_schema(db) -> None:
 
 
 def ensure_intern_profile_schema(db) -> None:
-    """Create intern academic-profile and consent-based identity-verification records.
+    """Create intern academic, bank-account and consent-based identity records.
 
-    Aadhaar numbers and card images are deliberately not stored. Admins verify the
-    intern's Aadhaar Secure QR / UIDAI verifiable credential in person and store
-    only the verification status and reviewer metadata.
+    Bank account numbers are encrypted at rest and never returned to the intern
+    form after saving. Only Admin can open the full bank-details view. Aadhaar
+    numbers and card images are deliberately not stored.
     """
     if DATABASE_URL:
         db.execute("""CREATE TABLE IF NOT EXISTS intern_profiles (
@@ -1345,6 +1345,14 @@ def ensure_intern_profile_schema(db) -> None:
             latest_semester TEXT NOT NULL DEFAULT '',
             latest_semester_score_type TEXT NOT NULL DEFAULT '',
             latest_semester_score TEXT NOT NULL DEFAULT '',
+            bank_account_holder TEXT NOT NULL DEFAULT '',
+            bank_name TEXT NOT NULL DEFAULT '',
+            bank_account_number_encrypted TEXT NOT NULL DEFAULT '',
+            bank_account_last4 TEXT NOT NULL DEFAULT '',
+            bank_ifsc TEXT NOT NULL DEFAULT '',
+            bank_branch TEXT NOT NULL DEFAULT '',
+            bank_account_type TEXT NOT NULL DEFAULT '',
+            bank_details_updated_at TEXT DEFAULT NULL,
             identity_status TEXT NOT NULL DEFAULT 'Not Submitted'
                 CHECK(identity_status IN ('Not Submitted','Pending Verification','Verified','Needs Resubmission')),
             identity_method TEXT NOT NULL DEFAULT 'Aadhaar Secure QR (in-person)',
@@ -1357,6 +1365,22 @@ def ensure_intern_profile_schema(db) -> None:
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )""")
+        profile_columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='intern_profiles'"
+        ).fetchall()}
+        bank_definitions = {
+            "bank_account_holder": "TEXT NOT NULL DEFAULT ''",
+            "bank_name": "TEXT NOT NULL DEFAULT ''",
+            "bank_account_number_encrypted": "TEXT NOT NULL DEFAULT ''",
+            "bank_account_last4": "TEXT NOT NULL DEFAULT ''",
+            "bank_ifsc": "TEXT NOT NULL DEFAULT ''",
+            "bank_branch": "TEXT NOT NULL DEFAULT ''",
+            "bank_account_type": "TEXT NOT NULL DEFAULT ''",
+            "bank_details_updated_at": "TEXT DEFAULT NULL",
+        }
+        for name, definition in bank_definitions.items():
+            if name not in profile_columns:
+                db.execute(f"ALTER TABLE intern_profiles ADD COLUMN {name} {definition}")
     else:
         db.execute("""CREATE TABLE IF NOT EXISTS intern_profiles (
             user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -1367,6 +1391,14 @@ def ensure_intern_profile_schema(db) -> None:
             latest_semester TEXT NOT NULL DEFAULT '',
             latest_semester_score_type TEXT NOT NULL DEFAULT '',
             latest_semester_score TEXT NOT NULL DEFAULT '',
+            bank_account_holder TEXT NOT NULL DEFAULT '',
+            bank_name TEXT NOT NULL DEFAULT '',
+            bank_account_number_encrypted TEXT NOT NULL DEFAULT '',
+            bank_account_last4 TEXT NOT NULL DEFAULT '',
+            bank_ifsc TEXT NOT NULL DEFAULT '',
+            bank_branch TEXT NOT NULL DEFAULT '',
+            bank_account_type TEXT NOT NULL DEFAULT '',
+            bank_details_updated_at TEXT DEFAULT NULL,
             identity_status TEXT NOT NULL DEFAULT 'Not Submitted'
                 CHECK(identity_status IN ('Not Submitted','Pending Verification','Verified','Needs Resubmission')),
             identity_method TEXT NOT NULL DEFAULT 'Aadhaar Secure QR (in-person)',
@@ -1379,6 +1411,27 @@ def ensure_intern_profile_schema(db) -> None:
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )""")
+        profile_columns = {row[1] for row in db.execute("PRAGMA table_info(intern_profiles)").fetchall()}
+        bank_definitions = {
+            "bank_account_holder": "TEXT NOT NULL DEFAULT ''",
+            "bank_name": "TEXT NOT NULL DEFAULT ''",
+            "bank_account_number_encrypted": "TEXT NOT NULL DEFAULT ''",
+            "bank_account_last4": "TEXT NOT NULL DEFAULT ''",
+            "bank_ifsc": "TEXT NOT NULL DEFAULT ''",
+            "bank_branch": "TEXT NOT NULL DEFAULT ''",
+            "bank_account_type": "TEXT NOT NULL DEFAULT ''",
+            "bank_details_updated_at": "TEXT DEFAULT NULL",
+        }
+        for name, definition in bank_definitions.items():
+            if name not in profile_columns:
+                db.execute(f"ALTER TABLE intern_profiles ADD COLUMN {name} {definition}")
+    # Existing completed interns must add bank details once. Keep their academic
+    # records and identity-check history, but re-open the onboarding gate.
+    db.execute("""UPDATE intern_profiles
+        SET identity_admin_note='Please add your bank account details for stipend/payment processing, then save your profile.',
+            profile_completed_at=NULL, updated_at=?
+        WHERE profile_completed_at IS NOT NULL
+          AND COALESCE(bank_account_number_encrypted, '')=''""", (now_text(),))
     db.execute("CREATE INDEX IF NOT EXISTS idx_intern_profiles_identity_status ON intern_profiles(identity_status, updated_at)")
 
 
@@ -3315,10 +3368,26 @@ def _valid_academic_score(raw_value: str, score_type: str, label: str) -> str:
     return f"{parsed:g}"
 
 
+def _valid_intern_bank_account_number(raw_value: str) -> str:
+    """Normalize and validate a numeric Indian bank account number."""
+    value = re.sub(r"[\s-]", "", (raw_value or "").strip())
+    if not re.fullmatch(r"[0-9]{6,20}", value):
+        raise ValueError("Enter a valid bank account number containing 6 to 20 digits.")
+    return value
+
+
+def _valid_intern_ifsc(raw_value: str) -> str:
+    """Normalize and validate the 11-character Indian IFSC format."""
+    value = (raw_value or "").strip().upper()
+    if not re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", value):
+        raise ValueError("Enter a valid 11-character IFSC code, for example SBIN0001234.")
+    return value
+
+
 @app.route("/intern/complete-profile", methods=["GET", "POST"])
 @intern_required
 def intern_complete_profile():
-    """Collect academic results and request in-person Aadhaar QR verification."""
+    """Collect academic and stipend-bank details, then request in-person identity verification."""
     if g.user["role"] != "intern":
         abort(403)
     if request.method == "POST":
@@ -3345,14 +3414,47 @@ def intern_complete_profile():
 
         with db_session() as db:
             existing = db.execute("SELECT * FROM intern_profiles WHERE user_id=?", (g.user["id"],)).fetchone()
+            old = dict(existing) if existing else {}
+            try:
+                bank_account_holder = (request.form.get("bank_account_holder", "").strip() or old.get("bank_account_holder", ""))[:160]
+                bank_name = (request.form.get("bank_name", "").strip() or old.get("bank_name", ""))[:160]
+                bank_ifsc_raw = request.form.get("bank_ifsc", "").strip() or old.get("bank_ifsc", "")
+                bank_ifsc = _valid_intern_ifsc(bank_ifsc_raw) if bank_ifsc_raw else ""
+                bank_branch = (request.form.get("bank_branch", "").strip() or old.get("bank_branch", ""))[:160]
+                bank_account_type = request.form.get("bank_account_type", "").strip() or old.get("bank_account_type", "")
+                if bank_account_type and bank_account_type not in {"Savings", "Salary", "Current", "Other"}:
+                    raise ValueError("Choose a valid bank account type.")
+                bank_account_encrypted = old.get("bank_account_number_encrypted", "")
+                bank_account_last4 = old.get("bank_account_last4", "")
+                account_number_raw = request.form.get("bank_account_number", "").strip()
+                account_confirm = request.form.get("bank_account_number_confirm", "").strip()
+                if account_number_raw:
+                    account_number = _valid_intern_bank_account_number(account_number_raw)
+                    account_confirmation = _valid_intern_bank_account_number(account_confirm)
+                    if account_number != account_confirmation:
+                        raise ValueError("Bank account numbers do not match. Enter and confirm the same account number.")
+                    bank_account_encrypted = encrypt_startup_identifier(account_number)
+                    bank_account_last4 = account_number[-4:]
+                elif account_confirm:
+                    raise ValueError("Enter the bank account number before confirming it.")
+                bank_details_complete = bool(
+                    bank_account_holder and bank_name and bank_account_encrypted and bank_ifsc
+                    and bank_account_type in {"Savings", "Salary", "Current", "Other"}
+                )
+                if request_verification and not bank_details_complete:
+                    raise ValueError("Complete all required bank details (account holder, bank, account number, account type and IFSC) before requesting Admin verification.")
+            except ValueError as exc:
+                flash(str(exc), "error")
+                return redirect(url_for("intern_complete_profile"))
+
             now = now_text()
-            status = existing["identity_status"] if existing else "Not Submitted"
-            consent_at = existing["identity_consent_at"] if existing else None
-            requested_at = existing["identity_requested_at"] if existing else None
-            verified_by = existing["identity_verified_by"] if existing else None
-            verified_at = existing["identity_verified_at"] if existing else None
-            admin_note = existing["identity_admin_note"] if existing else ""
-            completed_at = existing["profile_completed_at"] if existing else None
+            status = old.get("identity_status", "Not Submitted")
+            consent_at = old.get("identity_consent_at")
+            requested_at = old.get("identity_requested_at")
+            verified_by = old.get("identity_verified_by")
+            verified_at = old.get("identity_verified_at")
+            admin_note = old.get("identity_admin_note", "")
+            completed_at = old.get("profile_completed_at")
             if request_verification:
                 if status != "Verified":
                     status = "Pending Verification"
@@ -3361,27 +3463,41 @@ def intern_complete_profile():
                     verified_by = None
                     verified_at = None
                     admin_note = ""
-                # If previously verified, retain approval while the intern updates academic data.
+            bank_profile_completed_now = bool(status == "Verified" and bank_details_complete and not completed_at)
+            if bank_profile_completed_now:
+                # Existing interns whose identity was already verified only need to
+                # add payment details; do not force a second Aadhaar identity check.
+                completed_at = now
+                admin_note = ""
             db.execute(
-                "INSERT INTO intern_profiles (user_id, class_10_score_type, class_10_score, class_12_score_type, class_12_score, latest_semester, latest_semester_score_type, latest_semester_score, identity_status, identity_method, identity_consent_at, identity_requested_at, identity_verified_by, identity_verified_at, identity_admin_note, profile_completed_at, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Aadhaar Secure QR (in-person)', ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(user_id) DO UPDATE SET class_10_score_type=excluded.class_10_score_type, class_10_score=excluded.class_10_score, class_12_score_type=excluded.class_12_score_type, class_12_score=excluded.class_12_score, latest_semester=excluded.latest_semester, latest_semester_score_type=excluded.latest_semester_score_type, latest_semester_score=excluded.latest_semester_score, identity_status=excluded.identity_status, identity_method=excluded.identity_method, identity_consent_at=excluded.identity_consent_at, identity_requested_at=excluded.identity_requested_at, identity_verified_by=excluded.identity_verified_by, identity_verified_at=excluded.identity_verified_at, identity_admin_note=excluded.identity_admin_note, profile_completed_at=excluded.profile_completed_at, updated_at=excluded.updated_at",
+                "INSERT INTO intern_profiles (user_id, class_10_score_type, class_10_score, class_12_score_type, class_12_score, latest_semester, latest_semester_score_type, latest_semester_score, bank_account_holder, bank_name, bank_account_number_encrypted, bank_account_last4, bank_ifsc, bank_branch, bank_account_type, bank_details_updated_at, identity_status, identity_method, identity_consent_at, identity_requested_at, identity_verified_by, identity_verified_at, identity_admin_note, profile_completed_at, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Aadhaar Secure QR (in-person)', ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET class_10_score_type=excluded.class_10_score_type, class_10_score=excluded.class_10_score, class_12_score_type=excluded.class_12_score_type, class_12_score=excluded.class_12_score, latest_semester=excluded.latest_semester, latest_semester_score_type=excluded.latest_semester_score_type, latest_semester_score=excluded.latest_semester_score, bank_account_holder=excluded.bank_account_holder, bank_name=excluded.bank_name, bank_account_number_encrypted=excluded.bank_account_number_encrypted, bank_account_last4=excluded.bank_account_last4, bank_ifsc=excluded.bank_ifsc, bank_branch=excluded.bank_branch, bank_account_type=excluded.bank_account_type, bank_details_updated_at=excluded.bank_details_updated_at, identity_status=excluded.identity_status, identity_method=excluded.identity_method, identity_consent_at=excluded.identity_consent_at, identity_requested_at=excluded.identity_requested_at, identity_verified_by=excluded.identity_verified_by, identity_verified_at=excluded.identity_verified_at, identity_admin_note=excluded.identity_admin_note, profile_completed_at=excluded.profile_completed_at, updated_at=excluded.updated_at",
                 (g.user["id"], class_10_type, class_10_score, class_12_type, class_12_score, latest_semester,
-                 latest_semester_type, latest_semester_score, status, consent_at, requested_at, verified_by,
-                 verified_at, admin_note, completed_at, existing["created_at"] if existing else now, now),
+                 latest_semester_type, latest_semester_score, bank_account_holder, bank_name, bank_account_encrypted,
+                 bank_account_last4, bank_ifsc, bank_branch, bank_account_type,
+                 now if (account_number_raw or bank_account_holder != old.get("bank_account_holder", "") or bank_name != old.get("bank_name", "") or bank_ifsc != old.get("bank_ifsc", "") or bank_branch != old.get("bank_branch", "") or bank_account_type != old.get("bank_account_type", "")) else old.get("bank_details_updated_at"),
+                 status, consent_at, requested_at, verified_by, verified_at, admin_note, completed_at,
+                 old.get("created_at", now), now),
             )
-            insert_audit(db, "intern_academic_profile_saved", "intern_profile", g.user["id"],
-                         {"fields": ["class_10_score", "class_12_score", "latest_semester_score"], "verification_requested": request_verification},
+            insert_audit(db, "intern_profile_saved", "intern_profile", g.user["id"],
+                         {"fields": ["class_10_score", "class_12_score", "latest_semester_score", "bank_details"],
+                          "bank_account_last4": bank_account_last4, "verification_requested": request_verification},
                          actor_id=g.user["id"], actor_role="intern")
         if request_verification and status == "Pending Verification":
             notify_roles({"admin"}, "Intern identity verification requested",
-                         f"{g.user['full_name']} has completed academic details and requested in-person Aadhaar Secure QR verification.",
+                         f"{g.user['full_name']} has completed academic and bank details and requested in-person Aadhaar Secure QR verification.",
                          url_for("admin_intern_verifications"))
-            flash("Academic details saved. Your identity verification request has been sent to Admin. Your profile unlocks after Admin verifies you in person.", "success")
-        elif status == "Verified":
-            flash("Academic details saved. Your profile is complete.", "success")
+            flash("Academic and bank details saved. Your verification request has been sent to Admin. Your intern workspace unlocks after Admin verifies you in person.", "success")
+        elif bank_profile_completed_now:
+            notify_roles({"admin"}, "Intern bank details submitted",
+                         f"{g.user['full_name']} added bank details (account ending {bank_account_last4}). Review them from the Intern verification page.",
+                         url_for("admin_intern_verifications"))
+            flash("Bank details saved. Your previously verified identity is retained and your intern workspace is now unlocked.", "success")
+        elif status == "Verified" and completed_at:
+            flash("Academic and bank details saved. Your profile is complete.", "success")
         else:
-            flash("Academic details saved. Request identity verification when you are ready.", "success")
+            flash("Academic and bank details saved. Request identity verification when you are ready.", "success")
         return redirect(url_for("intern_complete_profile"))
 
     with db_session() as db:
@@ -3392,8 +3508,12 @@ def intern_complete_profile():
         profile = {
             "class_10_score_type": "", "class_10_score": "", "class_12_score_type": "", "class_12_score": "",
             "latest_semester": "", "latest_semester_score_type": "", "latest_semester_score": "",
+            "bank_account_holder": "", "bank_name": "", "bank_account_number_encrypted": "", "bank_account_last4": "",
+            "bank_ifsc": "", "bank_branch": "", "bank_account_type": "", "bank_details_updated_at": "",
             "identity_status": "Not Submitted", "identity_admin_note": "", "profile_completed_at": "",
         }
+    # Never pass the encrypted or clear account number to the template.
+    profile.pop("bank_account_number_encrypted", None)
     return render_template("intern_profile_completion.html", profile=profile)
 
 
@@ -3406,11 +3526,11 @@ def admin_intern_verifications():
             "SELECT u.id, u.full_name, u.username, u.email, u.phone, ip.class_10_score_type, ip.class_10_score, "
             "ip.class_12_score_type, ip.class_12_score, ip.latest_semester, ip.latest_semester_score_type, "
             "ip.latest_semester_score, ip.identity_status, ip.identity_method, ip.identity_requested_at, "
-            "ip.identity_verified_at, ip.identity_admin_note "
+            "ip.identity_verified_at, ip.identity_admin_note, ip.bank_name, ip.bank_ifsc, ip.bank_account_last4, ip.profile_completed_at "
             "FROM intern_profiles ip JOIN users u ON u.id=ip.user_id "
             "WHERE u.role='intern' AND u.active=1 ORDER BY CASE ip.identity_status WHEN 'Pending Verification' THEN 0 WHEN 'Needs Resubmission' THEN 1 WHEN 'Verified' THEN 2 ELSE 3 END, ip.updated_at DESC"
         ).fetchall()
-    pending_count = sum(1 for row in profiles if row["identity_status"] in {"Pending Verification", "Needs Resubmission"})
+    pending_count = sum(1 for row in profiles if row["identity_status"] in {"Pending Verification", "Needs Resubmission"} or not row["bank_account_last4"] or not row["profile_completed_at"])
     return render_template("intern_verifications.html", profiles=profiles, pending_count=pending_count)
 
 
@@ -3439,6 +3559,14 @@ def admin_intern_verification_action(user_id: int):
             flash("This intern does not have a pending identity verification request.", "error")
             return redirect(url_for("admin_intern_verifications"))
         if action == "verify":
+            try:
+                _valid_intern_ifsc(profile["bank_ifsc"])
+            except ValueError:
+                flash("This intern must complete valid bank details before identity/profile approval can be completed.", "error")
+                return redirect(url_for("admin_intern_verifications"))
+            if not (profile["bank_account_holder"] and profile["bank_name"] and profile["bank_account_number_encrypted"] and profile["bank_account_type"] in {"Savings", "Salary", "Current", "Other"}):
+                flash("This intern must complete account holder, bank name, account number and account type before approval.", "error")
+                return redirect(url_for("admin_intern_verifications"))
             db.execute(
                 "UPDATE intern_profiles SET identity_status='Verified', identity_verified_by=?, identity_verified_at=?, identity_admin_note='', profile_completed_at=?, updated_at=? WHERE user_id=?",
                 (g.user["id"], now_text(), now_text(), now_text(), user_id),
@@ -3458,6 +3586,31 @@ def admin_intern_verification_action(user_id: int):
             notify_user(user_id, "Identity verification needs another check", f"Admin has asked you to revisit identity verification: {note}", url_for("intern_complete_profile"))
             flash(f"Resubmission requested for {profile['full_name']}.", "success")
     return redirect(url_for("admin_intern_verifications"))
+
+
+@app.get("/admin/interns/<int:user_id>/bank-details")
+@admin_required
+def admin_intern_bank_details(user_id: int):
+    """Show decrypted stipend bank details to Admin only and audit the access."""
+    with db_session() as db:
+        row = db.execute(
+            "SELECT ip.*, u.full_name, u.username FROM intern_profiles ip "
+            "JOIN users u ON u.id=ip.user_id WHERE ip.user_id=? AND u.role='intern' AND u.active=1",
+            (user_id,),
+        ).fetchone()
+        if not row:
+            abort(404)
+        profile = dict(row)
+        account_number = decrypt_startup_identifier(profile.get("bank_account_number_encrypted", ""))
+        if not account_number:
+            abort(404)
+        insert_audit(db, "intern_bank_details_viewed", "intern_profile", user_id,
+                     {"bank_name": profile.get("bank_name", ""), "ifsc": profile.get("bank_ifsc", ""),
+                      "account_last4": profile.get("bank_account_last4", "")},
+                     actor_id=g.user["id"], actor_role="admin")
+    profile["bank_account_number_display"] = account_number
+    profile.pop("bank_account_number_encrypted", None)
+    return render_template("intern_bank_details.html", profile=profile)
 
 
 @app.get("/my-activity")
@@ -7458,7 +7611,7 @@ def backup_restore():
                 db.execute(f"DELETE FROM {table}")
             field_order = {
                 "users": ["id", "username", "full_name", "password_hash", "role", "active", "created_at", "startup_id", "email", "phone", "address", "designation", "joining_date", "profile_photo", "totp_secret", "totp_enabled", "session_version"],
-                "intern_profiles": ["user_id", "class_10_score_type", "class_10_score", "class_12_score_type", "class_12_score", "latest_semester", "latest_semester_score_type", "latest_semester_score", "identity_status", "identity_method", "identity_consent_at", "identity_requested_at", "identity_verified_by", "identity_verified_at", "identity_admin_note", "profile_completed_at", "created_at", "updated_at"],
+                "intern_profiles": ["user_id", "class_10_score_type", "class_10_score", "class_12_score_type", "class_12_score", "latest_semester", "latest_semester_score_type", "latest_semester_score", "bank_account_holder", "bank_name", "bank_account_number_encrypted", "bank_account_last4", "bank_ifsc", "bank_branch", "bank_account_type", "bank_details_updated_at", "identity_status", "identity_method", "identity_consent_at", "identity_requested_at", "identity_verified_by", "identity_verified_at", "identity_admin_note", "profile_completed_at", "created_at", "updated_at"],
                 "leave_requests": ["id", "requester_id", "leave_type", "start_date", "end_date", "day_part", "reason", "status", "decision_comment", "attachment_name", "attachment_path", "attachment_type", "created_at", "updated_at", "reviewed_by", "reviewed_at"],
                 "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "active", "created_at", "updated_at"],
                 "inventory_requests": ["id", "item_id", "requester_id", "quantity", "reason", "status", "reviewed_by", "admin_note", "created_at", "updated_at"],

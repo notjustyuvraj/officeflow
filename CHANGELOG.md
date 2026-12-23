@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.12.21 — Intern bank details for stipend and payments
+
+- Added bank account holder, bank name, account number, account type, IFSC and optional branch to the Intern profile completion workflow.
+- Validated numeric account numbers, confirmation match and Indian IFSC format on the server. Bank account numbers are encrypted at rest and never prefilled or exposed in the Intern profile form.
+- Restricted full bank-detail viewing to Admin accounts. Viewing full details creates an audit event; Executive, Mentor and Founder roles do not receive the full account number.
+- Required complete bank details before interns can request final profile verification, and blocked Admin approval if bank fields are missing or invalid.
+- Added an additive Supabase migration. Previously completed Intern profiles are reopened once to collect payment details; academic results and identity-check history are preserved.
+- Included the new fields in schema initialization, backup/restore and the Intern migration workflow.
+
 ## 2.12.20 — Startup team strength
 
 - Added Full-time employees, Part-time employees and Freelancers to the Startup Details 2 section of the profile wizard.

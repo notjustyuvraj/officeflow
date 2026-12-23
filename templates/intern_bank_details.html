@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}Intern bank details · OfficeFlow{% endblock %}
+{% block content %}
+<div class="content-narrow">
+  <div class="page-heading"><div><div class="eyebrow">RESTRICTED FINANCE INFORMATION</div><h1>Intern bank details</h1><p class="muted">Full account details are visible to Admin only. This access is recorded in the audit log.</p></div><a class="btn btn-outline" href="{{ url_for('admin_intern_verifications') }}">← Back to intern verification</a></div>
+  <section class="panel">
+    <div class="panel-heading"><div><h2>{{ profile.full_name }}</h2><p class="muted">{{ profile.username }} · Stipend / approved payment account</p></div><span class="status status-reviewed">Admin-only</span></div>
+    <div class="detail-grid">
+      <div><span class="field-label">Account holder</span><p>{{ profile.bank_account_holder }}</p></div>
+      <div><span class="field-label">Bank name</span><p>{{ profile.bank_name }}</p></div>
+      <div><span class="field-label">Account number</span><p><strong class="account-number-display">{{ profile.bank_account_number_display }}</strong></p></div>
+      <div><span class="field-label">IFSC</span><p>{{ profile.bank_ifsc }}</p></div>
+      <div><span class="field-label">Account type</span><p>{{ profile.bank_account_type }}</p></div>
+      <div><span class="field-label">Branch</span><p>{{ profile.bank_branch or 'Not provided' }}</p></div>
+      <div><span class="field-label">Last updated</span><p>{{ profile.bank_details_updated_at or 'Not recorded' }}</p></div>
+    </div>
+    <div class="identity-privacy-notice top-space"><b>Handle as confidential financial information.</b><p>Use these details only for authorised stipend or payment processing. Do not copy them into general notes, support tickets or meeting records. Access has been logged.</p></div>
+  </section>
+</div>
+{% endblock %}

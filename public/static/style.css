@@ -436,4 +436,81 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 .intern-verification-academics > div { border: 1px solid var(--line, #e5e7eb); border-radius: 10px; padding: 12px; display: grid; gap: 5px; }
 .intern-verification-academics span { color: var(--muted, #687386); font-size: .82rem; }
 .profile-academic-link { margin-bottom: 18px; }
+.intern-bank-summary { margin: 12px 0 16px; padding: 12px 14px; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; background: #f8fafc; }
+.intern-bank-summary > div { display: grid; gap: 5px; }
+.intern-bank-summary b { color: var(--navy, #2d3755); font-size: 13px; }
+.intern-bank-summary .text-link { width: fit-content; font-size: 12px; font-weight: 750; }
+.account-number-display { display: inline-block; padding: 9px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 9px; background: #f8fafc; letter-spacing: .08em; font-size: 16px; overflow-wrap: anywhere; }
+
 @media (max-width: 700px) { .intern-verification-academics { grid-template-columns: 1fr; } .intern-score-card { padding: 13px; } .intern-completion-page .form-grid { grid-template-columns: 1fr; } .intern-verification-heading { align-items: flex-start; flex-direction: column; } }
+
+/* NFED OfficeFlow 2.12.19 — Procurement and purchase register. */
+.procurement-page-heading{align-items:flex-start}
+.procurement-stat-grid{margin-top:8px}
+.procurement-anchor-nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.procurement-anchor-nav a{padding:7px 11px;border-radius:8px;color:var(--navy);font-size:11px;font-weight:850;text-decoration:none;background:#f4f6fa}
+.procurement-anchor-nav a:hover{background:var(--brand-tint)}
+.procurement-two-column{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.procurement-panel{min-width:0;margin:0}
+.procurement-section{margin-top:18px;scroll-margin-top:90px}
+.procurement-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.procurement-form-grid label,.procurement-create-form>label{min-width:0}
+.procurement-span-2{grid-column:span 2}
+.procurement-supplier-list{display:grid;gap:0}
+.procurement-supplier-row{padding:12px 0;border-bottom:1px solid var(--line)}
+.procurement-supplier-row:last-child{border-bottom:0}
+.procurement-supplier-row strong,.procurement-supplier-row small{display:block}
+.procurement-supplier-row small{margin-top:4px;color:var(--muted);font-size:10px}
+.procurement-count{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 8px;border-radius:999px;background:#edf1f7;color:var(--navy);font-size:11px;font-weight:900}
+.procurement-table-heading{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin:24px 0 10px}
+.procurement-table-heading h3{margin:4px 0 0;color:var(--navy);font-size:16px}
+.procurement-table-heading p{margin:5px 0 0;font-size:11px}
+.procurement-table{min-width:760px}
+.procurement-table td{vertical-align:top}
+.procurement-table td small{display:block;margin-top:4px;color:var(--muted);font-size:10px;line-height:1.5}
+.procurement-table td a:not(.btn){color:var(--navy);font-weight:800}
+.procurement-action-stack{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.procurement-action-stack form{margin:0}
+.procurement-action-stack .btn{white-space:nowrap}
+.po-entry-table{min-width:850px}
+.po-entry-table input,.po-entry-table select{min-width:74px;width:100%;padding:8px 7px;border:1px solid #d2dceb;border-radius:7px;background:#fff;color:var(--ink);font:inherit;font-size:11px}
+.po-entry-table td:first-child select{min-width:160px}
+.procurement-note{padding:12px 14px;border:1px solid #dbe4f3;border-left:3px solid var(--brand-black);border-radius:9px;background:#f5f7fb;color:#4b5b77;font-size:11px;line-height:1.6}
+.procurement-heading-actions{display:flex;gap:8px;flex-wrap:wrap}
+.procurement-detail-top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.procurement-detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:18px 0}
+.procurement-detail-grid>div{min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe}
+.procurement-detail-grid span,.procurement-detail-grid strong,.procurement-detail-grid small{display:block}
+.procurement-detail-grid span{margin-bottom:6px;color:var(--muted);font-size:9px;font-weight:850;text-transform:uppercase;letter-spacing:.5px}
+.procurement-detail-grid strong{font-size:12px;overflow-wrap:anywhere}
+.procurement-detail-grid small{margin-top:5px;color:var(--muted);font-size:10px;line-height:1.5}
+.procurement-totals{width:min(340px,100%);margin:14px 0 0 auto;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe}
+.procurement-totals>div{display:flex;justify-content:space-between;gap:14px;padding:6px 0;color:var(--muted);font-size:11px}
+.procurement-totals strong{color:var(--ink);font-variant-numeric:tabular-nums}
+.procurement-totals .procurement-grand-total{margin-top:5px;padding-top:10px;border-top:1px solid var(--line);color:var(--navy);font-size:13px;font-weight:900}
+.procurement-totals .procurement-grand-total strong{color:var(--navy);font-size:15px}
+.procurement-terms{margin-top:18px;padding:12px 14px;border-radius:10px;background:#f7f8fb;font-size:11px;line-height:1.6}
+.procurement-terms p{margin:4px 0 12px;white-space:pre-wrap}
+.procurement-attachments{display:flex;gap:14px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:11px}
+.procurement-attachments strong{margin-right:6px}
+.procurement-attachments a{color:var(--navy);font-weight:800}
+.procurement-qty-input{width:88px;min-width:68px;padding:8px;border:1px solid #d2dceb;border-radius:7px;font:inherit;font-size:11px}
+.procurement-receipt-breakdown{display:grid;gap:8px;margin-top:14px}
+.procurement-receipt-breakdown>div{display:grid;gap:4px;padding:10px 12px;border-radius:9px;background:#f6f8fb;font-size:10px}
+.procurement-receipt-breakdown span{color:var(--muted);line-height:1.5}
+@media(max-width:900px){.procurement-two-column{grid-template-columns:1fr}.procurement-detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.procurement-form-grid,.procurement-detail-grid{grid-template-columns:1fr}.procurement-span-2{grid-column:auto}.procurement-detail-top{align-items:flex-start;flex-direction:column}.procurement-heading-actions{width:100%}.procurement-heading-actions .btn{flex:1}.procurement-table-heading{align-items:flex-start}.procurement-anchor-nav{gap:5px}.procurement-anchor-nav a{font-size:10px}}
+
+
+/* Inventory procurement register tools */
+.procurement-register-tools{display:flex;align-items:end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:14px 0 18px;padding:14px 16px;border:1px solid var(--border-color,#e4e7ee);border-radius:12px;background:var(--surface,#fff)}
+.procurement-search{display:grid;gap:6px;min-width:min(100%,300px);font-size:12px;font-weight:700;color:var(--text-secondary,#586174)}
+.procurement-search input{min-width:260px}
+.procurement-export-links{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}
+.procurement-export-links a{font-weight:700;color:var(--primary,#2D3755);text-decoration:none}
+.procurement-export-links a:hover{text-decoration:underline}
+.procurement-page table tbody tr[hidden],.procurement-page .procurement-supplier-row[hidden]{display:none!important}
+@media(max-width:640px){.procurement-register-tools{align-items:stretch}.procurement-search input{min-width:0;width:100%}.procurement-export-links{gap:8px 12px}}
+
+/* Startup team-strength fields and calculated total. */
+.startup-team-strength{padding:14px;border:1px solid #e0e6ee;border-radius:12px;background:#fafbfd}.startup-team-heading{margin-bottom:12px}.startup-team-heading h3{margin:4px 0;color:var(--navy);font-size:14px}.startup-team-heading p{margin:3px 0 0;color:#7b8798;font-size:10px}.startup-team-total{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 13px;margin-top:13px;border-radius:9px;background:#eef3f9}.startup-team-total>span{display:flex;flex-direction:column;gap:3px}.startup-team-total b{color:var(--navy);font-size:11px}.startup-team-total small{color:#7b8798;font-size:9px}.startup-team-total strong{color:var(--navy);font-size:20px;font-variant-numeric:tabular-nums}.startup-team-card{display:flex;flex-direction:column;gap:4px;padding:9px 10px;margin-top:10px;border:1px solid #e4e9f0;border-radius:8px;background:#fafbfd}.startup-team-card b{color:var(--navy);font-size:10px}.startup-team-card span,.startup-team-card small{color:#68758a;font-size:9px;line-height:1.5}
