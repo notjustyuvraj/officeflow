@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.12.20 — Startup team strength
+
+- Added Full-time employees, Part-time employees and Freelancers to the Startup Details 2 section of the profile wizard.
+- Added live total team-strength calculation; zero is valid and each category must be explicitly reported by the Founder before profile completion.
+- Added Admin / Executive visibility and editing on startup profiles, Founder visibility in the Founder dashboard, and assigned Mentor visibility on Mentor dashboard cards.
+- Added bounded non-negative integer validation and an additive Supabase migration. Existing startup details and documents are retained; unreported values remain NULL until supplied. Previously completed Founder profiles are prompted once to confirm team strength before the Founder Portal unlocks again.
+
 ## 2.12.19 — Inventory procurement and document registers
 
 - Added an Admin / Executive-only Procurement & Orders workspace inside Inventory, retaining Intern request-only access.

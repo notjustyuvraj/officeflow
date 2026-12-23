@@ -192,8 +192,19 @@
           {{ startup_document_upload('aoa', 'Articles of Association (AoA)') }}
           {{ startup_document_upload('moa', 'Memorandum of Association (MoA)') }}
         </div>
+        <div class="startup-team-strength top-space">
+          <div class="startup-section-heading startup-team-heading">
+            <div><span class="startup-section-overline">CURRENT WORKFORCE</span><h3>Team strength</h3><p>Enter how many people currently work with your startup. Enter 0 when a category does not apply.</p></div>
+          </div>
+          <div class="startup-field-pair startup-field-pair-third">
+            <label>Full-time employees{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="number" name="full_time_employees" min="0" max="100000" step="1" inputmode="numeric" value="{{ startup.full_time_employees if startup.full_time_employees is not none else '' }}" placeholder="e.g. 5" {% if founder_mode %}required{% endif %}></label>
+            <label>Part-time employees{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="number" name="part_time_employees" min="0" max="100000" step="1" inputmode="numeric" value="{{ startup.part_time_employees if startup.part_time_employees is not none else '' }}" placeholder="e.g. 2" {% if founder_mode %}required{% endif %}></label>
+            <label>Freelancers{% if founder_mode %}<span class="field-required">Required</span>{% endif %}<input type="number" name="freelancers" min="0" max="100000" step="1" inputmode="numeric" value="{{ startup.freelancers if startup.freelancers is not none else '' }}" placeholder="e.g. 3" {% if founder_mode %}required{% endif %}></label>
+          </div>
+          <div class="startup-team-total"><span><b>Total team strength</b><small>Employees and freelancers shown separately above.</small></span><strong id="startup-team-total">—</strong></div>
+        </div>
       </div>
-      <div class="startup-step-actions"><button type="button" class="btn btn-outline" data-step-prev><span aria-hidden="true">←</span> Back</button><span class="startup-step-footnote">Section 3 of 4 · Industry and entity details</span><button type="button" class="btn btn-primary" data-step-next>Save &amp; Next <span aria-hidden="true">→</span></button></div>
+      <div class="startup-step-actions"><button type="button" class="btn btn-outline" data-step-prev><span aria-hidden="true">←</span> Back</button><span class="startup-step-footnote">Section 3 of 4 · Industry, entity and team details</span><button type="button" class="btn btn-primary" data-step-next>Save &amp; Next <span aria-hidden="true">→</span></button></div>
     </section>
 
     <!-- STEP 4: Founder Details -->
@@ -321,6 +332,21 @@
       }
     }
   });
+
+  // Calculate team strength live. All three values must be entered by founders;
+  // zero is valid for a category with no current team members.
+  const teamCountInputs = ['full_time_employees', 'part_time_employees', 'freelancers']
+    .map(name => form.querySelector(`[name="${name}"]`)).filter(Boolean);
+  const teamTotal = document.getElementById('startup-team-total');
+  function updateTeamTotal() {
+    const values = teamCountInputs.map(input => input.value.trim());
+    const complete = values.length === 3 && values.every(value => /^\d+$/.test(value));
+    if (teamTotal) teamTotal.textContent = complete
+      ? values.reduce((sum, value) => sum + Number(value), 0).toLocaleString('en-IN')
+      : '—';
+  }
+  teamCountInputs.forEach(input => input.addEventListener('input', updateTeamTotal));
+  updateTeamTotal();
 
   // Keep one shared founder record option in sync with second-founder inputs and documents.
   const singleToggle = document.getElementById('single-founder-toggle');

@@ -1251,12 +1251,18 @@ def ensure_startup_profile_schema(db) -> None:
         "gst_number_encrypted": "TEXT NOT NULL DEFAULT ''",
         "tan_number_encrypted": "TEXT NOT NULL DEFAULT ''",
         "single_founder": "INTEGER NOT NULL DEFAULT 0",
+        "full_time_employees": "INTEGER DEFAULT NULL CHECK(full_time_employees IS NULL OR full_time_employees BETWEEN 0 AND 100000)",
+        "part_time_employees": "INTEGER DEFAULT NULL CHECK(part_time_employees IS NULL OR part_time_employees BETWEEN 0 AND 100000)",
+        "freelancers": "INTEGER DEFAULT NULL CHECK(freelancers IS NULL OR freelancers BETWEEN 0 AND 100000)",
         "profile_completed_at": "TEXT DEFAULT NULL",
     }
     if DATABASE_URL:
         columns = {row["column_name"] for row in db.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='startups'"
         ).fetchall()}
+        team_strength_schema_was_added = any(name not in columns for name in (
+            "full_time_employees", "part_time_employees", "freelancers"
+        ))
         for name, definition in definitions.items():
             if name not in columns:
                 db.execute(f"ALTER TABLE startups ADD COLUMN {name} {definition}")
@@ -1285,6 +1291,9 @@ def ensure_startup_profile_schema(db) -> None:
         )""")
     else:
         columns = {row[1] for row in db.execute("PRAGMA table_info(startups)").fetchall()}
+        team_strength_schema_was_added = any(name not in columns for name in (
+            "full_time_employees", "part_time_employees", "freelancers"
+        ))
         for name, definition in definitions.items():
             if name not in columns:
                 db.execute(f"ALTER TABLE startups ADD COLUMN {name} {definition}")
@@ -1311,6 +1320,10 @@ def ensure_startup_profile_schema(db) -> None:
             created_at TEXT NOT NULL,
             UNIQUE(startup_id, document_type)
         )""")
+    if team_strength_schema_was_added:
+        # Existing founders need to confirm the new workforce fields once.
+        # Their saved company details and documents are retained.
+        db.execute("UPDATE startups SET profile_completed_at=NULL WHERE profile_completed_at IS NOT NULL")
     db.execute("CREATE INDEX IF NOT EXISTS idx_startup_founders_startup ON startup_founders(startup_id, founder_order)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_startup_documents_startup ON startup_documents(startup_id, document_type)")
 
@@ -1801,7 +1814,25 @@ STARTUP_PROFILE_TEXT_FIELDS = (
     "incorporation_number", "incorporation_date", "registered_address", "registered_state",
     "registered_city", "registered_tehsil", "pincode",
 )
+STARTUP_TEAM_COUNT_FIELDS = (
+    ("full_time_employees", "Full-time employee count"),
+    ("part_time_employees", "Part-time employee count"),
+    ("freelancers", "Freelancer count"),
+)
 STARTUP_PROFILE_SENSITIVE_FIELDS = ("entity_pan", "gst_number", "tan_number")
+
+
+def parse_startup_team_count(raw_value: str, label: str) -> int | None:
+    """Accept whole-number headcounts from 0 to 100,000; blank means not supplied."""
+    value = str(raw_value or "").strip()
+    if not value:
+        return None
+    if not re.fullmatch(r"\d{1,6}", value):
+        raise ValueError(f"{label} must be a whole number between 0 and 100,000.")
+    count = int(value)
+    if count > 100000:
+        raise ValueError(f"{label} must be a whole number between 0 and 100,000.")
+    return count
 STARTUP_DOCUMENT_FIELDS = (
     ("startup_logo", "Startup logo"),
     ("dpiit_certificate", "DPIIT recognition certificate"),
@@ -1884,6 +1915,16 @@ def startup_profile_missing_fields(startup, founders, documents) -> list[str]:
     for key, label in required.items():
         if not str(startup.get(key) or "").strip():
             missing.append(label)
+    for key, label in STARTUP_TEAM_COUNT_FIELDS:
+        if startup.get(key) is None or str(startup.get(key)).strip() == "":
+            missing.append(label)
+        else:
+            try:
+                count = int(startup.get(key))
+                if count < 0 or count > 100000:
+                    missing.append(label + " (enter a whole number from 0 to 100,000)")
+            except (TypeError, ValueError):
+                missing.append(label + " (enter a whole number from 0 to 100,000)")
     startinup_certificate_number = str(startup.get("startinup_certificate_number") or "").strip()
     has_startinup_certificate = bool(documents.get("startinup_certificate"))
     if startinup_certificate_number and not has_startinup_certificate:
@@ -2038,6 +2079,15 @@ def save_startup_profile(db, startup_id: int, actor_id: int, actor_role: str, fo
         abort(404)
     current = dict(startup_row)
     updates = {}
+    # Validate headcounts before writing any profile data. Admin/Executive blank
+    # values mean "not supplied" and preserve the existing count; founders must
+    # explicitly report all three categories (zero is a valid answer).
+    for field, label in STARTUP_TEAM_COUNT_FIELDS:
+        raw_count = request.form.get(field, "").strip()
+        if raw_count:
+            updates[field] = parse_startup_team_count(raw_count, label)
+        elif founder_required:
+            updates[field] = None
     for field in STARTUP_PROFILE_TEXT_FIELDS:
         value = request.form.get(field, "").strip()[:8000]
         if founder_required or value:

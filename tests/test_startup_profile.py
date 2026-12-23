@@ -63,10 +63,34 @@ class StartupProfileSchemaTests(unittest.TestCase):
         self.assertTrue({
             "registered_name", "brand_name", "company_email", "dpiit_recognition_number", "startinup_certificate_number",
             "business_concept", "innovation_model", "incorporation_number", "entity_pan_encrypted",
-            "gst_number_encrypted", "tan_number_encrypted", "profile_completed_at", "single_founder",
+            "gst_number_encrypted", "tan_number_encrypted", "profile_completed_at", "single_founder", "full_time_employees", "part_time_employees", "freelancers",
         }.issubset(startup_columns))
         tables = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({"startup_founders", "startup_documents"}.issubset(tables))
+
+    def test_team_strength_schema_upgrade_reopens_completed_founder_profiles_once(self):
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+        db.execute("CREATE TABLE startups (id INTEGER PRIMARY KEY, name TEXT NOT NULL, sector TEXT DEFAULT '', stage TEXT DEFAULT '', founder_name TEXT DEFAULT '', founder_email TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'Active', summary TEXT DEFAULT '', created_by INTEGER, created_at TEXT NOT NULL, mentor_id INTEGER, profile_completed_at TEXT DEFAULT NULL)")
+        db.execute("INSERT INTO startups (id, name, created_at, profile_completed_at) VALUES (1, 'Existing', 'now', '2026-01-01 10:00:00')")
+        schema = exec_functions("ensure_startup_profile_schema", extra={"DATABASE_URL": False})["ensure_startup_profile_schema"]
+        schema(db)
+        self.assertIsNone(db.execute("SELECT profile_completed_at FROM startups WHERE id=1").fetchone()[0])
+        db.execute("UPDATE startups SET profile_completed_at='2026-01-02 10:00:00' WHERE id=1")
+        schema(db)
+        self.assertEqual(db.execute("SELECT profile_completed_at FROM startups WHERE id=1").fetchone()[0], "2026-01-02 10:00:00")
+        db.close()
+
+    def test_team_strength_database_constraints_reject_negative_and_excessive_counts(self):
+        self.db.execute("INSERT INTO startups (id, name, created_at) VALUES (2, 'Team Demo', 'now')")
+        for field in ("full_time_employees", "part_time_employees", "freelancers"):
+            for invalid in (-1, 100001):
+                with self.subTest(field=field, invalid=invalid), self.assertRaises(sqlite3.IntegrityError):
+                    self.db.execute(f"UPDATE startups SET {field}=? WHERE id=2", (invalid,))
+        self.db.execute("UPDATE startups SET full_time_employees=0, part_time_employees=0, freelancers=0 WHERE id=2")
+        row = self.db.execute("SELECT full_time_employees, part_time_employees, freelancers FROM startups WHERE id=2").fetchone()
+        self.assertEqual(tuple(row), (0, 0, 0))
 
     def test_two_founder_records_are_unique_and_cascade_with_startup(self):
         self.db.execute("INSERT INTO startups (id, name, created_at) VALUES (1, 'Demo', 'now')")
@@ -80,10 +104,15 @@ class StartupProfileSchemaTests(unittest.TestCase):
 
 class StartupProfileValidationTests(unittest.TestCase):
     def setUp(self):
-        names = ("startup_profile_required_documents", "startup_profile_missing_fields")
+        names = ("startup_profile_required_documents", "startup_profile_missing_fields", "parse_startup_team_count")
         self.ns = exec_functions(
             *names,
             extra={
+                "STARTUP_TEAM_COUNT_FIELDS": (
+                    ("full_time_employees", "Full-time employee count"),
+                    ("part_time_employees", "Part-time employee count"),
+                    ("freelancers", "Freelancer count"),
+                ),
                 "STARTUP_DOCUMENT_FIELDS": (
                     ("startup_logo", "Startup logo"), ("dpiit_certificate", "DPIIT certificate"),
                     ("startinup_certificate", "StartInUP certificate"), ("pitch_deck", "Pitch deck"), ("aoa", "AoA"), ("moa", "MoA"),
@@ -99,6 +128,7 @@ class StartupProfileValidationTests(unittest.TestCase):
         )
         self.required_docs = self.ns["startup_profile_required_documents"]
         self.missing = self.ns["startup_profile_missing_fields"]
+        self.parse_team_count = self.ns["parse_startup_team_count"]
 
     def complete_startup(self):
         return {
@@ -110,7 +140,8 @@ class StartupProfileValidationTests(unittest.TestCase):
             "website_url": "https://example.com", "nature_of_entity": "Private Limited Company", "ipr_applied": "No",
             "incorporation_number": "U12345UP2026PTC123456", "incorporation_date": "2026-01-01",
             "registered_address": "Business address", "registered_state": "Uttar Pradesh", "registered_city": "Noida",
-            "registered_tehsil": "Gautam Buddha Nagar", "pincode": "201301", "entity_pan_encrypted": "enc:ABCDE1234F",
+            "registered_tehsil": "Gautam Buddha Nagar", "pincode": "201301", "full_time_employees": 5,
+            "part_time_employees": 2, "freelancers": 3, "entity_pan_encrypted": "enc:ABCDE1234F",
             "gst_number_encrypted": "enc:09ABCDE1234F1Z5", "tan_number_encrypted": "enc:NA", "single_founder": 0,
         }
 
@@ -125,6 +156,25 @@ class StartupProfileValidationTests(unittest.TestCase):
         founders = [self.founder(1, "Founder One", 90), self.founder(2, "Founder Two", 10)]
         docs = {name: {"id": index} for index, name in enumerate(self.required_docs(False, "NA", "NA"), start=1)}
         self.assertEqual(self.missing(startup, founders, docs), [])
+
+    def test_team_strength_requires_all_three_headcounts_but_accepts_zero(self):
+        startup = self.complete_startup()
+        founders = [self.founder(1, "Founder One", 90), self.founder(2, "Founder Two", 10)]
+        docs = {name: {"id": index} for index, name in enumerate(self.required_docs(False, "NA", "NA"), start=1)}
+        startup["part_time_employees"] = None
+        self.assertIn("Part-time employee count", self.missing(startup, founders, docs))
+        startup["part_time_employees"] = 0
+        startup["full_time_employees"] = 0
+        startup["freelancers"] = 0
+        self.assertEqual(self.missing(startup, founders, docs), [])
+
+    def test_team_count_parser_accepts_zero_and_rejects_invalid_values(self):
+        self.assertEqual(self.parse_team_count("0", "Full-time employee count"), 0)
+        self.assertEqual(self.parse_team_count("25", "Full-time employee count"), 25)
+        self.assertIsNone(self.parse_team_count("", "Full-time employee count"))
+        for invalid in ("-1", "1.5", "abc", "100001"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.parse_team_count(invalid, "Full-time employee count")
 
     def test_startinup_certificate_is_optional_until_it_has_been_issued(self):
         startup = self.complete_startup()
@@ -273,12 +323,30 @@ class StartupProfileAccessAndTemplateTests(unittest.TestCase):
         for name in ("base.html", "startup_form.html", "startup_profile_form.html", "startup_detail.html", "founder_dashboard.html", "startups.html"):
             env.get_template(name)
 
+    def test_team_strength_fields_and_role_views_are_present(self):
+        form = (ROOT / "templates" / "startup_profile_form.html").read_text(encoding="utf-8")
+        detail = (ROOT / "templates" / "startup_detail.html").read_text(encoding="utf-8")
+        founder = (ROOT / "templates" / "founder_dashboard.html").read_text(encoding="utf-8")
+        mentor = (ROOT / "templates" / "mentor_dashboard.html").read_text(encoding="utf-8")
+        for field in ("full_time_employees", "part_time_employees", "freelancers"):
+            self.assertIn(f'name="{field}"', form)
+            self.assertIn(field, detail)
+            self.assertIn(field, founder)
+            self.assertIn(field, mentor)
+        self.assertIn("startup-team-total", form)
+        self.assertIn("Team strength", mentor)
+
     def test_migration_contains_company_founder_and_document_schema(self):
         sql = (ROOT / "migrations" / "20261221_startup_profile_completion.sql").read_text(encoding="utf-8")
         for token in ("registered_name", "entity_pan_encrypted", "profile_completed_at", "startup_founders", "startup_documents"):
             self.assertIn(token, sql)
         new_migration = (ROOT / "migrations" / "20261222_startinup_certificate.sql").read_text(encoding="utf-8")
         self.assertIn("startinup_certificate_number", new_migration)
+        team_migration = (ROOT / "migrations" / "20261223_startup_team_strength.sql").read_text(encoding="utf-8")
+        for field in ("full_time_employees", "part_time_employees", "freelancers"):
+            self.assertIn(field, team_migration)
+        self.assertIn("UPDATE public.startups", team_migration)
+        self.assertIn("SET profile_completed_at = NULL", team_migration)
 
 
 if __name__ == "__main__":

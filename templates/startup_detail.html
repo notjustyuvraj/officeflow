@@ -13,6 +13,14 @@
     <div><span class="field-label">Website</span><p>{% if startup.website_url %}<a class="text-link" href="{{ startup.website_url if '://' in startup.website_url else 'https://' ~ startup.website_url }}" target="_blank" rel="noopener noreferrer">{{ startup.website_url }} ↗</a>{% else %}Not added{% endif %}</p></div>
     <div><span class="field-label">Registered city / state</span><p>{{ startup.registered_city or '—' }}{% if startup.registered_state %}, {{ startup.registered_state }}{% endif %}</p></div>
   </div>
+  <div class="divider"></div>
+  <h3>Current team strength</h3>
+  <div class="detail-grid top-space">
+    <div><span class="field-label">Full-time employees</span><p>{{ startup.full_time_employees if startup.full_time_employees is not none else 'Not reported' }}</p></div>
+    <div><span class="field-label">Part-time employees</span><p>{{ startup.part_time_employees if startup.part_time_employees is not none else 'Not reported' }}</p></div>
+    <div><span class="field-label">Freelancers</span><p>{{ startup.freelancers if startup.freelancers is not none else 'Not reported' }}</p></div>
+    <div><span class="field-label">Total team strength</span><p><b>{% if startup.full_time_employees is not none and startup.part_time_employees is not none and startup.freelancers is not none %}{{ startup.full_time_employees + startup.part_time_employees + startup.freelancers }}{% else %}Not reported{% endif %}</b></p></div>
+  </div>
   <div class="divider"></div><h3>Founders and ownership</h3>
   {% if profile_founders %}<div class="table-wrap top-space"><table><thead><tr><th>Person</th><th>Role</th><th>Email</th><th>Equity</th></tr></thead><tbody>{% for person in profile_founders %}{% if person.full_name and (person.founder_order == 1 or not startup.single_founder) %}<tr><td><b>{{ person.full_name }}</b></td><td>{{ person.designation or '—' }}</td><td>{{ person.email or '—' }}</td><td>{{ ('%.2f'|format(person.equity_percent)) ~ '%' if person.equity_percent is not none else '—' }}</td></tr>{% endif %}{% endfor %}</tbody></table></div>{% else %}<p class="muted">Founder details have not been submitted yet.</p>{% endif %}
   {% if profile_docs %}<div class="divider"></div><h3>Uploaded documents</h3><div class="simple-list">{% for key, document in profile_docs.items() %}<div class="list-row"><span class="list-main">{{ key|replace('_',' ')|title }}</span><a class="text-link" href="{{ url_for('startup_profile_document_download', startup_id=startup.id, document_id=document.id) }}">{{ document.upload_name }} ↗</a></div>{% endfor %}</div>{% endif %}

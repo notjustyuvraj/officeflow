@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.19 — Vercel deployment package
+# NFED OfficeFlow 2.12.20 — Vercel deployment package
 
 This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile and identity verification workflow, and the 2.12.19 inventory procurement module.
 
@@ -156,3 +156,7 @@ Admin reviews requests at Admin → Intern verification. Admin must meet the Int
 **Aadhaar privacy:** This workflow intentionally does not provide an Aadhaar card upload or full Aadhaar-number field. UIDAI guidance favours consent-based offline verification (for example, Secure QR / e-Aadhaar) and avoiding retention of Aadhaar photocopies/full numbers. OfficeFlow stores only the verification status, consent/request timestamp, approving Admin and verification timestamp. Do not photograph, upload or retain a copy in OfficeFlow. The Admin must follow applicable UIDAI requirements and the organisation's lawful basis and process. If NFED has a specific authorization and legal requirement to collect/store Aadhaar, obtain compliance advice and design a separate authorized process rather than enabling a general upload field.
 
 Intern profile academic details are visible to the Intern and Admin verification queue; they are not added to the general teammate directory. Existing intern accounts will be asked to complete this profile after deployment.
+
+## Startup team strength (2.12.20)
+
+Before deploying this update with `OFFICEFLOW_SKIP_DB_INIT=true`, apply `migrations/20261223_startup_team_strength.sql` once in Supabase SQL Editor. The migration adds three nullable, non-negative integer fields to `public.startups`; it preserves existing company details and documents. It clears existing Founder profile-completion markers so founders confirm the new counts once before their portal unlocks again. `NULL` means not reported yet, and `0` is a valid reported count. Founders must enter Full-time employees, Part-time employees and Freelancers to complete the profile. The form calculates total team strength. Admins and Executives can see and edit the breakdown on the startup detail/profile pages; assigned Mentors can see it on their dashboard.

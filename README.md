@@ -1,5 +1,5 @@
 
-# NFED OfficeFlow 2.12.19
+# NFED OfficeFlow 2.12.20
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
 
@@ -64,3 +64,9 @@ See [SOCIAL_MEDIA_POST_REQUESTS.md](SOCIAL_MEDIA_POST_REQUESTS.md) for timing, n
 ## Intern academic profile (2.12.18)
 
 Interns must save their Class 10, Class 12 and latest completed semester result (Percentage or CGPA) and obtain Admin identity-verification approval before their normal Intern workspace unlocks. See `INTERN_PROFILE_SETUP.md` for the migration and privacy-aware verification procedure.
+
+## Startup team strength (2.12.20)
+
+The startup profile now records full-time employees, part-time employees and freelancers separately. Founders must enter all three current headcounts before the Founder Portal completion gate is satisfied; zero is valid for a category with no current people. The form calculates the total immediately. Admins and Executives can view and update the figures in the detailed startup profile, and the assigned Mentor can view the breakdown on the Mentor dashboard. Existing company details and documents are preserved. Existing completed Founder profiles are prompted once to confirm the three new counts before their portal unlocks again.
+
+For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_startup_team_strength.sql` once in Supabase SQL Editor before deploying.

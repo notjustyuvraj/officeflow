@@ -44,3 +44,10 @@ If the startup already has more than one active Founder account from an earlier 
 ## Version 2.12.16 update
 
 Run `migrations/20261222_startinup_certificate.sql` once in Supabase before deployment if `OFFICEFLOW_SKIP_DB_INIT=true`. The StartInUP registration/recognition certificate number and upload are optional until the certificate is issued. The profile wizard order is now: Startup Details 1 → Company Registration → Startup Details 2 → Founder Details.
+
+
+## Version 2.12.20 — Current startup team strength
+
+The Startup Details 2 section now asks for three whole-number headcounts: full-time employees, part-time employees and freelancers. All three must be explicitly reported by the shared Founder account before the Founder Portal unlocks. Enter `0` when a category has no current members. The form displays a live total. Admins and Executives can view/edit the figures from the startup's detailed profile; assigned Mentors can view the breakdown on their dashboard.
+
+For Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`, take a fresh backup and apply `migrations/20261223_startup_team_strength.sql` once in Supabase SQL Editor before deploying 2.12.20. The migration adds nullable, non-negative integer columns; existing startup records, details and documents are preserved. Existing completed Founder profiles are prompted once to confirm the three new headcounts before their portal unlocks again; the migration clears their completion markers.
