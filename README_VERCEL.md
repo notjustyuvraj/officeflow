@@ -1,6 +1,6 @@
-# NFED OfficeFlow 2.12.21 — Vercel deployment package
+# NFED OfficeFlow 2.12.22 — Vercel deployment package
 
-This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile and identity verification workflow, and the 2.12.19 inventory procurement module.
+This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile (with the former in-person identity approval now retired), and the 2.12.19 inventory procurement module.
 
 ## Important safety properties
 
@@ -145,17 +145,10 @@ The profile wizard order is Startup Details 1 → Company Registration → Start
 For a Vercel deployment where `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261222_startinup_certificate.sql` once in Supabase SQL Editor **after** `migrations/20261221_startup_profile_completion.sql` has been applied. This adds one column to `public.startups`; it does not modify existing profile values or uploaded documents.
 
 
-## Intern academic profile and identity verification (2.12.18)
+## Intern academic profile and bank details (2.12.18–2.12.21)
 
-Before deploying 2.12.18 to Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, execute `migrations/20261223_intern_academic_profiles.sql` once in Supabase SQL Editor after taking a fresh backup. This creates the additive `public.intern_profiles` table and index; it does not alter existing users or attendance records. No environment-variable change is required.
+For older deployments that have not yet applied the profile migrations, apply `migrations/20261223_intern_academic_profiles.sql` and `migrations/20261223_intern_bank_details.sql` once in Supabase SQL Editor after a fresh backup. These migrations create the Intern academic and bank profile fields. The former in-person Aadhaar-verification queue described in the 2.12.18 release has been retired in 2.12.22; do not use that older approval flow.
 
-On first sign-in after the migration, an Intern with no completed profile is redirected to My Academic Profile. The Intern must enter Class 10 score type and result, Class 12 score type and result, and latest completed semester name, score type and result. Percentage values must be from 0 to 100; CGPA values must be from 0 to 10. The Intern then consents to an in-person identity check and requests Admin verification.
-
-Admin reviews requests at Admin → Intern verification. Admin must meet the Intern, obtain consent, and check the Aadhaar Secure QR / UIDAI verifiable credential using an appropriate official UIDAI-supported process before selecting Approve. Admin may instead request another check with a note. Only Admin can approve this identity check. Once approved, the intern profile is marked complete and the normal Intern workspace unlocks.
-
-**Aadhaar privacy:** This workflow intentionally does not provide an Aadhaar card upload or full Aadhaar-number field. UIDAI guidance favours consent-based offline verification (for example, Secure QR / e-Aadhaar) and avoiding retention of Aadhaar photocopies/full numbers. OfficeFlow stores only the verification status, consent/request timestamp, approving Admin and verification timestamp. Do not photograph, upload or retain a copy in OfficeFlow. The Admin must follow applicable UIDAI requirements and the organisation's lawful basis and process. If NFED has a specific authorization and legal requirement to collect/store Aadhaar, obtain compliance advice and design a separate authorized process rather than enabling a general upload field.
-
-Intern profile academic details are visible to the Intern and Admin verification queue; they are not added to the general teammate directory. Existing intern accounts will be asked to complete this profile after deployment.
 
 ## Startup team strength (2.12.20)
 
@@ -164,6 +157,11 @@ Before deploying this update with `OFFICEFLOW_SKIP_DB_INIT=true`, apply `migrati
 
 ## Intern bank details (2.12.21)
 
-For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, take a fresh database backup and run `migrations/20261223_intern_bank_details.sql` once in Supabase SQL Editor before deploying. This adds bank-detail columns to `public.intern_profiles` and reopens previously completed Intern profiles that do not yet have an account number so each Intern can enter payment details once. Previously verified Interns keep their existing identity approval and do not repeat the Aadhaar check; their workspace unlocks after the required bank fields are saved. Academic results and identity-check history are preserved.
+For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, take a fresh database backup and run `migrations/20261223_intern_bank_details.sql` once in Supabase SQL Editor before deploying. This adds bank-detail columns to `public.intern_profiles` and reopens previously completed Intern profiles that do not yet have an account number so each Intern can enter payment details once. The 2.12.22 staff-document migration separately reopens Intern onboarding for the Aadhaar document upload; the legacy approval fields remain only as historical data and are no longer used to gate access. Academic results and bank details are preserved.
 
 The account number is encrypted at rest using the existing `SECRET_KEY`; do not rotate that key without a planned data re-encryption. Interns see only the masked last four digits after saving. Full details are visible only to Admin through an audited page; Executive and other roles cannot access that route. No bank proof document is uploaded or retained by this feature. See `INTERN_BANK_DETAILS_SETUP.md` for the full rollout sequence and acceptance checks.
+
+
+## Staff identity documents (2.12.22)
+
+For existing Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_staff_identity_documents.sql` once in Supabase before deploying. The previous in-person identity-review queue is retired. Interns now complete academics + bank details + Aadhaar document upload; Executives submit the document from My Profile before opening the Executive workspace. Masked Aadhaar is preferred; the upload form offers Masked Aadhaar or Full Aadhaar only. Uploaded files are application-encrypted before being written to the private `officeflow-uploads` bucket; only Admin can download them and each download is audit-logged. Preserve `SECRET_KEY`. Review `INTERN_PROFILE_SETUP.md` for consent, purpose, access and retention safeguards.

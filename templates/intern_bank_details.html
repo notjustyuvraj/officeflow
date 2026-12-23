@@ -2,7 +2,7 @@
 {% block title %}Intern bank details · OfficeFlow{% endblock %}
 {% block content %}
 <div class="content-narrow">
-  <div class="page-heading"><div><div class="eyebrow">RESTRICTED FINANCE INFORMATION</div><h1>Intern bank details</h1><p class="muted">Full account details are visible to Admin only. This access is recorded in the audit log.</p></div><a class="btn btn-outline" href="{{ url_for('admin_intern_verifications') }}">← Back to intern verification</a></div>
+  <div class="page-heading"><div><div class="eyebrow">RESTRICTED FINANCE INFORMATION</div><h1>Intern bank details</h1><p class="muted">Full account details are visible to Admin only. This access is recorded in the audit log.</p></div><a class="btn btn-outline" href="{{ url_for('admin_staff_identity_documents') }}">← Back to staff identity documents</a></div>
   <section class="panel">
     <div class="panel-heading"><div><h2>{{ profile.full_name }}</h2><p class="muted">{{ profile.username }} · Stipend / approved payment account</p></div><span class="status status-reviewed">Admin-only</span></div>
     <div class="detail-grid">

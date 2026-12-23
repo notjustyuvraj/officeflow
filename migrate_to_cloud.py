@@ -16,7 +16,7 @@ import app as officeflow
 # password-reset tokens are deliberately not migrated; outstanding reset links
 # should be invalidated when moving to a new environment.
 TABLES = [
-    "users", "intern_profiles", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings",
+    "users", "intern_profiles", "staff_identity_documents", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings",
     "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments",
     "startup_milestones", "startup_requirements", "startup_meeting_requests",
     "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "notification_email_outbox",
@@ -124,6 +124,16 @@ def main() -> int:
                     else:
                         print(f"Warning: attachment missing in {table} record {row.get('id')}; migrating record without its attachment.")
                         row["stored_name"] = ""
+                if table == "staff_identity_documents" and row.get("stored_name"):
+                    local_file = officeflow.UPLOAD_DIR / Path(row["stored_name"]).name
+                    if local_file.exists():
+                        key = f"staff_identity/{row.get('user_id', 'unknown')}/{Path(row['stored_name']).name}"
+                        # Identity files are already encrypted by OfficeFlow; migrate bytes unchanged.
+                        officeflow.storage_upload(key, local_file.read_bytes(), "application/octet-stream")
+                        row["stored_name"] = key
+                    else:
+                        print(f"Warning: staff identity document missing for user {row.get('user_id')}; migrating without it.")
+                        row["stored_name"] = ""
                 if table == "leave_requests" and row.get("attachment_path"):
                     local_file = officeflow.UPLOAD_DIR / Path(row["attachment_path"]).name
                     if local_file.exists():
@@ -160,7 +170,7 @@ def main() -> int:
                 if table == "office_settings":
                     sql = (f"INSERT INTO {table} ({','.join(fields)}) VALUES ({placeholders}) "
                            "ON CONFLICT (id) DO UPDATE SET " + ",".join(f"{field}=EXCLUDED.{field}" for field in fields if field != "id"))
-                elif table == "intern_profiles":
+                elif table in {"intern_profiles", "staff_identity_documents"}:
                     sql = f"INSERT INTO {table} ({','.join(fields)}) VALUES ({placeholders}) ON CONFLICT (user_id) DO NOTHING"
                 else:
                     sql = f"INSERT INTO {table} ({','.join(fields)}) VALUES ({placeholders}) ON CONFLICT (id) DO NOTHING"
@@ -175,7 +185,7 @@ def main() -> int:
             print(f"  {table}: {len(data[table])} record(s)")
 
         for table in TABLES:
-            if table in {"office_settings", "intern_profiles"}:
+            if table in {"office_settings", "intern_profiles", "staff_identity_documents"}:
                 continue
             target.execute(
                 f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM {table}"

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.12.22 — Staff Aadhaar document uploads
+
+- Retired the previous in-person Aadhaar Secure QR / UIDAI credential approval queue and removed the approval gate.
+- Intern onboarding now requires academic results, stipend bank details and an Aadhaar document upload; Executive accounts submit their own document from My Profile before their workspace unlocks.
+- Added masked Aadhaar (recommended) and full Aadhaar (only where there is a lawful, documented need) document types.
+- Added explicit purpose/consent confirmation, PDF/JPG/PNG validation and a 3 MB upload limit.
+- Encrypts uploaded file bytes at application level before private Supabase Storage/local upload storage; retains no original filename.
+- Added Admin-only staff identity-document register and download route; each download is audit-logged. No approve/reject or authenticity-verification action is provided.
+- Added backup/restore and local-to-Supabase migration support for encrypted identity files. Existing Intern academic and bank values are retained; profiles without a document reopen only for the new upload step.
+- Added additive Supabase migration `migrations/20261223_staff_identity_documents.sql`.
+
+
 ## 2.12.21 — Intern bank details for stipend and payments
 
 - Added bank account holder, bank name, account number, account type, IFSC and optional branch to the Intern profile completion workflow.

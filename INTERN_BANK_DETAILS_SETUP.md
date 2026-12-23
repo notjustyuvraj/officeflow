@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.21 — Intern bank details setup
+# NFED OfficeFlow 2.12.22 — Intern bank details setup
 
 ## What is included
 
@@ -21,9 +21,9 @@ For Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`:
 2. Confirm that `migrations/20261223_intern_academic_profiles.sql` has already been applied and `public.intern_profiles` exists.
 3. Open Supabase → SQL Editor.
 4. Run `migrations/20261223_intern_bank_details.sql` once.
-5. Deploy the 2.12.21 source. Keep `OFFICEFLOW_SKIP_DB_INIT=true` after the migration.
+5. Deploy the 2.12.22 source. Keep `OFFICEFLOW_SKIP_DB_INIT=true` after the migration.
 
-The migration is additive. It keeps academic results and identity-check history. Existing completed Intern profiles without bank details are reopened once so they can add payment information. An Intern whose identity was already verified does **not** need to repeat the Aadhaar Secure QR check; saving complete bank details completes that profile. New Interns still need the normal in-person Admin identity verification.
+The migration is additive. It keeps academic results and bank details. In OfficeFlow 2.12.22, Interns upload a masked Aadhaar copy (preferred) or a full copy only where NFED has a documented lawful need. There is no Admin approval or in-person identity verification step. Executives upload the same type of document from My Profile. See `INTERN_PROFILE_SETUP.md` for the document migration and safeguards.
 
 ## Security notes
 
@@ -34,11 +34,11 @@ The migration is additive. It keeps academic results and identity-check history.
 
 ## Acceptance checks
 
-- A new Intern can save academics and bank information, but cannot request final identity verification until all required bank fields are complete.
+- A new Intern can save academics and bank information, but the workspace remains locked until required bank fields and the Aadhaar document upload are complete.
 - Account-number confirmation mismatch is rejected.
 - An invalid account number or IFSC is rejected server-side.
 - The Intern sees only the masked last four digits after saving.
 - Admin can open the full account details; non-Admin roles receive no access.
-- Admin approval is blocked if bank details are missing or invalid.
-- A previously identity-verified Intern can add bank details and unlock the workspace without repeating identity verification.
+- Profile completion remains blocked if bank details or the required Aadhaar document are missing.
+- A previously onboarded Intern can add any missing bank details and Aadhaar document and unlock the workspace without in-person identity verification.
 - Admin bank-detail page access creates an audit event.

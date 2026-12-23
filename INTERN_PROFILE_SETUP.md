@@ -1,71 +1,44 @@
-# Intern Academic Profile & Identity Verification — OfficeFlow 2.12.18
+# NFED OfficeFlow — Intern and Executive profile setup (2.12.22)
 
-## What changes
+## What changed
 
-- Interns must enter Class 10 result, Class 12 result and latest completed semester with score type (Percentage or CGPA).
-- Percentage is validated from 0 to 100. CGPA is validated from 0 to 10.
-- Interns request identity verification with consent. The normal Intern workspace stays locked until an Admin approves the in-person identity check.
-- Admin reviews requests from **Admin → Intern verification**. Admin can approve or request another check with a note.
-- Academic information is not shown in the general teammate directory. Admin verification is Admin-only.
-- Intern profile records are included in backup/restore and SQLite-to-Supabase migration.
+- Retired the Admin in-person Aadhaar Secure QR approval queue. There is no longer an identity-verification approval step.
+- Interns still complete Class 10, Class 12 and latest completed-semester results, along with stipend bank details.
+- Interns and Executives submit an Aadhaar document through their profile. Masked Aadhaar is strongly preferred. A full Aadhaar file is available only as an explicit option where NFED has a lawful, documented need. The upload choices are Masked Aadhaar or Full Aadhaar only.
+- New Executive accounts must submit their document before using the Executive workspace. Interns must submit it to complete their existing academic/bank onboarding gate.
+- The upload is a record submission only. It does not authenticate the document or verify the Aadhaar holder.
 
-## Aadhaar handling and privacy
+## Privacy and security
 
-This version deliberately does **not** collect an Aadhaar number, Aadhaar card image, QR payload or biometric data. UIDAI guidance recommends privacy-preserving offline verification with consent and cautions against collecting/retaining Aadhaar photocopies.
+- Staff must be shown the purpose of collection, whether Aadhaar submission is mandatory or voluntary and the legal basis if mandatory, any available alternatives, and the intended access/retention before consent is recorded. Obtain the staff member's explicit consent.
+- Prefer masked Aadhaar. UIDAI describes Masked Aadhaar as hiding the first eight digits and showing only the last four.
+- Uploaded PDF/JPG/PNG bytes are encrypted by OfficeFlow before they are sent to the existing private Supabase Storage bucket. The encrypted file is stored at a random storage path; the original filename is not retained.
+- Only Admin can download submitted files. Each download is recorded in the audit log. Interns and Executives cannot view one another's documents.
+- Keep `SECRET_KEY` unchanged. It is used to derive the application-level encryption key; changing it makes existing identity files unreadable.
+- Maximum upload size is 3 MB. Accepted file formats are PDF, JPG/JPEG and PNG.
+- Do not make Aadhaar collection a condition of employment or onboarding unless NFED has confirmed a lawful basis for that requirement. Full Aadhaar should not be collected merely for convenience. Confirm NFED's lawful purpose, notice, consent, retention period, deletion schedule and any required alternatives with the organisation's compliance/legal adviser before rollout, especially before using the full-copy option.
 
-The Intern is asked to show their Aadhaar Secure QR / UIDAI verifiable credential to an Admin in person. The Admin should use an appropriate official UIDAI-supported verification process, confirm the details match the Intern, and record only the outcome in OfficeFlow. OfficeFlow stores the status, consent/request time, Admin who approved and approval time—not an Aadhaar copy or number. The Admin must obtain consent and follow UIDAI requirements and the organisation's applicable legal/compliance process.
+## Supabase / Vercel migration
 
-If NFED has a specific UIDAI authorization and a lawful need to collect/store Aadhaar, obtain compliance advice and implement a separately authorized workflow. Do not add a general Aadhaar upload field to this application.
+For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`:
 
-## Supabase migration
+1. Take a current database backup.
+2. Confirm the Intern academic-profile and bank-detail migrations have already been applied (`20261223_intern_academic_profiles.sql`, then `20261223_intern_bank_details.sql`).
+3. Run `migrations/20261223_staff_identity_documents.sql` once in Supabase SQL Editor.
+4. Keep the existing private `officeflow-uploads` bucket and `SUPABASE_SERVICE_ROLE_KEY` server-side only.
+5. Deploy the matching OfficeFlow 2.12.22 package.
+6. Test an Intern upload, an Executive upload, Admin-only download, audit-log entry, and missing-document access gate.
 
-The production Vercel project uses `OFFICEFLOW_SKIP_DB_INIT=true`, so apply the new migration before deploying this version.
+The migration is additive. Existing academic results and bank details remain. Existing completed Intern profiles without an uploaded Aadhaar document are reopened for the document step; they do not repeat their academic or bank entry, or undergo in-person verification.
 
-1. Take a fresh Supabase backup.
-2. Open **Supabase → SQL Editor**.
-3. Open and execute `migrations/20261223_intern_academic_profiles.sql` once.
-4. Confirm it completes successfully. It creates `public.intern_profiles` and an index; it does not delete or rewrite existing user records.
+## Admin workflow
 
-Do not re-run the migration unless you are troubleshooting a database issue; it is idempotent, but it is intended to be applied once as part of the deployment.
+Open **Staff ID documents**. The register lists active Interns and Executives, document type, upload date and whether a file is available. Admin may download a submitted file. Downloads are audit-logged. There is no approve/reject identity action.
 
-## Deploy
+## Local development
 
-1. Extract the patch into the existing OfficeFlow repository root, preserving directory structure, or replace the project with the complete source package.
-2. Preserve `.git`, `.env` and the current Vercel environment variables. Do not commit `.env`.
-3. Keep the existing `SECRET_KEY` unchanged.
-4. Commit and push:
+The startup schema initializer creates the same table automatically. Run the relevant tests with:
 
-```bash
-git add .
-git commit -m "Require intern academic profile and Admin identity verification"
-git push
+```powershell
+py -3 -m unittest tests.test_intern_profile_completion -v
 ```
-
-5. Confirm the new Vercel deployment is **Ready**. No new environment variables or Vercel cron schedule are required.
-
-## How the workflow works
-
-1. An Intern signs in and is redirected to **Complete your profile**.
-2. They enter Class 10, Class 12 and latest completed semester marks as Percentage or CGPA.
-3. They check the consent statement and choose **Save & request Admin verification**.
-4. An in-app notification is sent to Admin.
-5. Admin meets the Intern and checks their Aadhaar Secure QR / UIDAI credential in person using the appropriate official process.
-6. Admin checks the confirmation box and chooses **Approve identity verification**, or requests another check with a reason.
-7. When approved, the profile is marked complete and normal Intern workspace routes unlock.
-
-## Acceptance checks
-
-- Existing Intern account is redirected to the profile-completion page.
-- 10th, 12th and latest-semester values are all required.
-- CGPA greater than 10 and percentage greater than 100 are rejected server-side.
-- Saving academic details without consent does not request verification or unlock the workspace.
-- Requesting verification requires consent and creates an Admin notification.
-- Non-Admin users cannot open the Admin verification queue or approve identity.
-- Admin cannot approve without confirming the in-person check.
-- Approval unlocks the Intern dashboard. Requesting another check keeps the workspace locked and notifies the Intern.
-- No Aadhaar number or card image is stored in the database or Supabase Storage.
-
-
-## Version 2.12.21 — bank details
-
-Run `migrations/20261223_intern_bank_details.sql` once in Supabase SQL Editor after `migrations/20261223_intern_academic_profiles.sql` and before deploying if `OFFICEFLOW_SKIP_DB_INIT=true`. Interns must add account holder name, bank name, account number, account type and IFSC (branch optional). New Interns need complete bank details before they can request final identity verification. Previously verified Interns are prompted to submit bank details once; their existing identity approval is retained and they do not need to repeat the Aadhaar check. Their intern workspace unlocks after the bank details are saved. The app encrypts account numbers at rest and never puts the full number back into the Intern form. Admin-only full-detail views are audit logged. Academic data and identity-check records are retained. See `INTERN_BANK_DETAILS_SETUP.md` for deployment and acceptance checks.

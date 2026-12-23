@@ -128,7 +128,7 @@ class LeavePermissionTests(unittest.TestCase):
     def test_backup_and_cloud_migration_include_leave_records(self):
         self.assertIn('"leave_requests"', APP_TEXT[APP_TEXT.index("BACKUP_TABLES ="):APP_TEXT.index("def row_dict")])
         migrate_text = (ROOT / "migrate_to_cloud.py").read_text(encoding="utf-8")
-        self.assertIn('"users", "intern_profiles", "leave_requests"', migrate_text)
+        self.assertIn('"users", "intern_profiles", "staff_identity_documents", "leave_requests"', migrate_text)
         self.assertTrue((ROOT / "migrations" / "20261221_add_leave_management.sql").is_file())
 
     def test_calendar_duration_helper_counts_half_days(self):

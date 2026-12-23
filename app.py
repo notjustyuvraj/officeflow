@@ -1329,11 +1329,10 @@ def ensure_startup_profile_schema(db) -> None:
 
 
 def ensure_intern_profile_schema(db) -> None:
-    """Create intern academic, bank-account and consent-based identity records.
+    """Create intern academic/bank records and encrypted staff identity uploads.
 
-    Bank account numbers are encrypted at rest and never returned to the intern
-    form after saving. Only Admin can open the full bank-details view. Aadhaar
-    numbers and card images are deliberately not stored.
+    Bank account numbers and uploaded Aadhaar files are encrypted at rest.
+    Only Admin can open the corresponding full-detail views, with access logged.
     """
     if DATABASE_URL:
         db.execute("""CREATE TABLE IF NOT EXISTS intern_profiles (
@@ -1425,8 +1424,42 @@ def ensure_intern_profile_schema(db) -> None:
         for name, definition in bank_definitions.items():
             if name not in profile_columns:
                 db.execute(f"ALTER TABLE intern_profiles ADD COLUMN {name} {definition}")
-    # Existing completed interns must add bank details once. Keep their academic
-    # records and identity-check history, but re-open the onboarding gate.
+    # Aadhaar documents are collected for active Intern and Executive staff only.
+    # The uploaded bytes are encrypted by OfficeFlow before they reach storage.
+    if DATABASE_URL:
+        db.execute("""CREATE TABLE IF NOT EXISTS staff_identity_documents (
+            user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            document_type TEXT NOT NULL CHECK(document_type IN ('masked_aadhaar','full_aadhaar','other_id')),
+            upload_name TEXT NOT NULL DEFAULT 'Aadhaar document',
+            stored_name TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            consent_at TEXT NOT NULL,
+            uploaded_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+        # No browser/API client receives direct access to staff identity metadata.
+        # The server connects with the privileged database role and enforces Admin-only routes.
+        db.execute("ALTER TABLE staff_identity_documents ENABLE ROW LEVEL SECURITY")
+    else:
+        db.execute("""CREATE TABLE IF NOT EXISTS staff_identity_documents (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            document_type TEXT NOT NULL CHECK(document_type IN ('masked_aadhaar','full_aadhaar','other_id')),
+            upload_name TEXT NOT NULL DEFAULT 'Aadhaar document',
+            stored_name TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            consent_at TEXT NOT NULL,
+            uploaded_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_staff_identity_documents_updated ON staff_identity_documents(updated_at DESC)")
+    # The previous identity-approval workflow is no longer used. Existing interns
+    # must upload a staff identity document before their profile is considered complete.
+    db.execute("""UPDATE intern_profiles
+        SET identity_admin_note='Please complete your bank details and upload your Aadhaar document to finish your profile.',
+            profile_completed_at=NULL, updated_at=?
+        WHERE profile_completed_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM staff_identity_documents sid WHERE sid.user_id=intern_profiles.user_id)
+    """, (now_text(),))
     db.execute("""UPDATE intern_profiles
         SET identity_admin_note='Please add your bank account details for stipend/payment processing, then save your profile.',
             profile_completed_at=NULL, updated_at=?
@@ -1751,7 +1784,7 @@ DEFAULT_KNOWLEDGE_ARTICLES = [
     ("Inventory item requests", "inventory-requests", "Inventory", "Interns can open Inventory and request an available item with a quantity and reason. Admins and Executives review requests, issue items and record returns. Founders and Mentors do not have inventory access."),
     ("Leave requests and approval", "leave-requests", "Interns and Executives", "Interns and Executives can open My leave to request full-day or half-day time off, provide a reason and optionally attach a supporting document. Pending requests can be cancelled by the requester. Admins review all requests; Executives may review Intern requests only. Admin alone reviews Executive leave. Approved leave is shown separately in the Admin attendance summary. Leave duration currently uses calendar days and does not automatically exclude weekends or public holidays."),
     ("Profile photo and contact details", "profile-photo", "My Profile", "Open My Profile from the top-right profile menu. Update your name and contact details and upload a JPG, PNG or WEBP profile photo up to 2 MB. The photo is reused in the top navigation, sidebar and meeting attendee lists."),
-    ("Intern academic profile and identity verification", "intern-profile-completion", "Interns", "Interns must enter Class 10 and Class 12 scores, plus the latest completed semester and its CGPA or percentage, in Complete Profile. Admin then verifies identity in person using the Aadhaar Secure QR or UIDAI verifiable credential with the intern's consent. Do not upload an Aadhaar photocopy or enter an Aadhaar number in OfficeFlow; only the verification status is recorded."),
+    ("Intern academic, bank and Aadhaar document profile", "intern-profile-completion", "Interns and Executives", "Interns complete their Class 10, Class 12 and latest semester CGPA/percentage, stipend bank details and Aadhaar document upload. Executives upload their Aadhaar document from My Profile. Choose Masked Aadhaar wherever possible; use a full copy only where the organisation has a lawful, documented need and has provided the required notice and obtained consent. Documents are encrypted in private storage and accessible to Admin only through an audit-logged download. This upload is not an Aadhaar authentication or validity check."),
     ("Password reset and account security", "account-security", "Account & Security", "Use Change Password while signed in. If you forget your password, use Forgot password on the sign-in page; email delivery works only when the OfficeFlow administrator has configured SMTP. Reset links expire after 30 minutes and can be used once. You can optionally enable authenticator-app two-factor authentication from Account & Security."),
     ("Submitting and tracking a support request", "support-requests", "Support", "Open Support to create a request with a category, priority and description. Open the request to add comments and follow its status history. Admins and Executives can assign requests and update their status."),
     ("Notifications and email updates", "notifications", "Notifications", "Open Notifications from the sidebar to see in-app updates. Email delivery is optional and depends on SMTP configuration by the OfficeFlow administrator; not every in-app notification is guaranteed to be emailed."),
@@ -2539,6 +2572,45 @@ def storage_delete(path: str) -> None:
     storage_client().storage.from_(STORAGE_BUCKET).remove([path])
 
 
+STAFF_IDENTITY_DOCUMENT_MAX_BYTES = 3 * 1024 * 1024
+STAFF_IDENTITY_DOCUMENT_TYPES = {
+    ".pdf": ("application/pdf", lambda data: data.startswith(b"%PDF-")),
+    ".jpg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".jpeg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".png": ("image/png", lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
+}
+
+
+def _staff_identity_fernet() -> Fernet:
+    """Use a purpose-specific key derived from SECRET_KEY to encrypt identity files."""
+    material = hashlib.sha256((app.config["SECRET_KEY"] + ":staff-identity-document-v1").encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(material))
+
+
+def store_staff_identity_document(file_storage, user_id: int) -> tuple[str, str, str]:
+    """Validate, encrypt and store a staff Aadhaar document in private storage."""
+    original = secure_filename(file_storage.filename or "")
+    suffix = Path(original).suffix.lower()
+    if not original or suffix not in STAFF_IDENTITY_DOCUMENT_TYPES:
+        raise ValueError("Upload a PDF, JPG, JPEG or PNG Aadhaar document.")
+    content = file_storage.read(STAFF_IDENTITY_DOCUMENT_MAX_BYTES + 1)
+    if not content:
+        raise ValueError("The selected Aadhaar document is empty.")
+    if len(content) > STAFF_IDENTITY_DOCUMENT_MAX_BYTES:
+        raise ValueError("Aadhaar documents must be 3 MB or smaller.")
+    content_type, signature_check = STAFF_IDENTITY_DOCUMENT_TYPES[suffix]
+    if not signature_check(content):
+        raise ValueError("The selected file does not match its PDF, JPG or PNG extension.")
+    encrypted_content = _staff_identity_fernet().encrypt(content)
+    storage_key = f"staff_identity/{int(user_id)}/{uuid.uuid4().hex}.enc"
+    if DATABASE_URL:
+        storage_upload(storage_key, encrypted_content, "application/octet-stream")
+    else:
+        (UPLOAD_DIR / Path(storage_key).name).write_bytes(encrypted_content)
+    # Do not retain the original filename; it may contain personal information.
+    return storage_key, content_type, suffix
+
+
 PROFILE_PHOTO_MAX_BYTES = 2 * 1024 * 1024
 PROFILE_PHOTO_TYPES = {
     ".jpg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
@@ -2930,6 +3002,7 @@ def load_user() -> None:
                 "(SELECT COUNT(*) FROM user_notifications n WHERE n.user_id=users.id AND n.is_read=0) AS unread_notification_count, "
                 "(SELECT COALESCE(s.profile_completed_at, '') FROM startups s WHERE s.id=users.startup_id) AS startup_profile_completed_at, "
                 "(SELECT COALESCE(ip.profile_completed_at, '') FROM intern_profiles ip WHERE ip.user_id=users.id) AS intern_profile_completed_at, "
+                "(SELECT COUNT(*) FROM staff_identity_documents sid WHERE sid.user_id=users.id) AS staff_identity_document_uploaded, "
                 "CASE WHEN users.role='founder' THEN (SELECT COUNT(*) FROM users shared_founders WHERE shared_founders.role='founder' AND shared_founders.startup_id=users.startup_id AND shared_founders.active=1) ELSE 0 END AS active_founder_account_count "
                 "FROM users WHERE id = ?",
                 (user_id,),
@@ -2963,7 +3036,7 @@ def enforce_founder_profile_completion():
 
 @app.before_request
 def enforce_intern_profile_completion():
-    """Require academic details and Admin-approved offline identity verification."""
+    """Require academic, bank and Aadhaar-document uploads; no identity approval step."""
     user = getattr(g, "user", None)
     if not user or user["role"] != "intern":
         return
@@ -2977,6 +3050,23 @@ def enforce_intern_profile_completion():
         return
     if not user["intern_profile_completed_at"]:
         return redirect(url_for("intern_complete_profile"))
+
+
+@app.before_request
+def enforce_executive_identity_document_completion():
+    """Require Executives to submit an identity document before opening their workspace."""
+    user = getattr(g, "user", None)
+    if not user or user["role"] != "executive" or int(user["staff_identity_document_uploaded"] or 0) > 0:
+        return
+    allowed = {
+        "static", "health", "my_profile", "staff_identity_document_upload", "profile_photo", "logout",
+        "change_password", "account_security", "my_activity", "my_data_export",
+        "support_page", "notifications_page", "notification_poll", "notification_mark_read",
+        "notifications_mark_all_read",
+    }
+    if request.endpoint in allowed:
+        return
+    return redirect(url_for("my_profile", _anchor="identity-document"))
 
 
 @app.before_request
@@ -3344,10 +3434,17 @@ def my_profile():
             "SELECT id, username, full_name, role, email, phone, address, designation, joining_date, created_at, profile_photo "
             "FROM users WHERE id=? AND active=1", (g.user["id"],)
         ).fetchone()
+        identity_document = None
+        if g.user["role"] in {"intern", "executive"}:
+            identity_document = db.execute(
+                "SELECT document_type, upload_name, uploaded_at FROM staff_identity_documents WHERE user_id=?",
+                (g.user["id"],),
+            ).fetchone()
     if not profile:
         abort(404)
     joining_date = profile["joining_date"] or (profile["created_at"] or "")[:10]
-    return render_template("my_profile.html", profile=profile, joining_date=joining_date)
+    return render_template("my_profile.html", profile=profile, joining_date=joining_date,
+                           identity_document=dict(identity_document) if identity_document else None)
 
 
 
@@ -3384,10 +3481,82 @@ def _valid_intern_ifsc(raw_value: str) -> str:
     return value
 
 
+def _save_staff_identity_document_record(db, user_id: int, storage_key: str, content_type: str,
+                                         suffix: str, document_type: str, consent_at: str) -> str:
+    """Upsert one encrypted staff identity document and return its previous storage key."""
+    old = db.execute("SELECT stored_name FROM staff_identity_documents WHERE user_id=?", (user_id,)).fetchone()
+    old_key = old["stored_name"] if old else ""
+    now = now_text()
+    db.execute(
+        "INSERT INTO staff_identity_documents (user_id, document_type, upload_name, stored_name, content_type, consent_at, uploaded_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET "
+        "document_type=excluded.document_type, upload_name=excluded.upload_name, stored_name=excluded.stored_name, "
+        "content_type=excluded.content_type, consent_at=excluded.consent_at, uploaded_at=excluded.uploaded_at, updated_at=excluded.updated_at",
+        (user_id, document_type, "Aadhaar document" + suffix, storage_key, content_type, consent_at, now, now),
+    )
+    return old_key
+
+
+@app.post("/profile/aadhaar-document")
+@login_required
+def staff_identity_document_upload():
+    """Allow an Executive to submit or replace their own identity document."""
+    if g.user["role"] != "executive":
+        abort(403)
+    upload = request.files.get("aadhaar_document")
+    document_type = request.form.get("aadhaar_document_type", "").strip()
+    consent = request.form.get("aadhaar_consent") == "on"
+    if document_type not in {"masked_aadhaar", "full_aadhaar"}:
+        flash("Choose Masked Aadhaar or Full Aadhaar.", "error")
+        return redirect(url_for("my_profile", _anchor="identity-document"))
+    if not consent:
+        flash("Confirm the Aadhaar document storage consent before uploading.", "error")
+        return redirect(url_for("my_profile", _anchor="identity-document"))
+    if not upload or not upload.filename:
+        flash("Choose an identity document PDF, JPG or PNG file to upload.", "error")
+        return redirect(url_for("my_profile", _anchor="identity-document"))
+    storage_key = ""
+    old_key = ""
+    try:
+        storage_key, content_type, suffix = store_staff_identity_document(upload, g.user["id"])
+        with db_session() as db:
+            old_key = _save_staff_identity_document_record(
+                db, g.user["id"], storage_key, content_type, suffix, document_type, now_text()
+            )
+            insert_audit(db, "staff_aadhaar_document_uploaded", "staff_identity_document", g.user["id"],
+                         {"document_type": document_type, "encrypted_at_application_level": True},
+                         actor_id=g.user["id"], actor_role="executive")
+        if old_key and old_key != storage_key:
+            try:
+                storage_delete(old_key)
+            except Exception:
+                app.logger.warning("Previous staff identity document could not be deleted after replacement.")
+        notify_roles({"admin"}, "Staff identity document uploaded",
+                     f"{g.user['full_name']} submitted a staff identity document.",
+                     url_for("admin_staff_identity_documents"))
+        flash("Identity document uploaded securely. Admin can access it from Staff identity documents.", "success")
+    except ValueError as exc:
+        if storage_key:
+            try:
+                storage_delete(storage_key)
+            except Exception:
+                pass
+        flash(str(exc), "error")
+    except Exception:
+        if storage_key:
+            try:
+                storage_delete(storage_key)
+            except Exception:
+                pass
+        app.logger.exception("Executive Aadhaar document upload failed")
+        flash("The Aadhaar document could not be uploaded. Check the private storage configuration and try again.", "error")
+    return redirect(url_for("my_profile", _anchor="identity-document"))
+
+
 @app.route("/intern/complete-profile", methods=["GET", "POST"])
 @intern_required
 def intern_complete_profile():
-    """Collect academic and stipend-bank details, then request in-person identity verification."""
+    """Collect academic, bank and Aadhaar-document details; no in-person identity approval."""
     if g.user["role"] != "intern":
         abort(403)
     if request.method == "POST":
@@ -3405,103 +3574,113 @@ def intern_complete_profile():
             flash(str(exc), "error")
             return redirect(url_for("intern_complete_profile"))
 
-        action = request.form.get("action", "save")
-        request_verification = action == "request_verification"
-        consent = request.form.get("identity_consent") == "on"
-        if request_verification and not consent:
-            flash("Please confirm that you consent to in-person Aadhaar Secure QR verification before requesting approval.", "error")
-            return redirect(url_for("intern_complete_profile"))
+        upload = request.files.get("aadhaar_document")
+        document_type = request.form.get("aadhaar_document_type", "").strip()
+        consent = request.form.get("aadhaar_consent") == "on"
+        if upload and upload.filename:
+            if document_type not in {"masked_aadhaar", "full_aadhaar"}:
+                flash("Choose Masked Aadhaar or Full Aadhaar.", "error")
+                return redirect(url_for("intern_complete_profile"))
+            if not consent:
+                flash("Confirm the Aadhaar document storage consent before uploading.", "error")
+                return redirect(url_for("intern_complete_profile"))
+        storage_key = ""
+        old_key = ""
+        try:
+            with db_session() as db:
+                existing = db.execute("SELECT * FROM intern_profiles WHERE user_id=?", (g.user["id"],)).fetchone()
+                old = dict(existing) if existing else {}
+                current_document = db.execute("SELECT * FROM staff_identity_documents WHERE user_id=?", (g.user["id"],)).fetchone()
+                try:
+                    bank_account_holder = (request.form.get("bank_account_holder", "").strip() or old.get("bank_account_holder", ""))[:160]
+                    bank_name = (request.form.get("bank_name", "").strip() or old.get("bank_name", ""))[:160]
+                    bank_ifsc_raw = request.form.get("bank_ifsc", "").strip() or old.get("bank_ifsc", "")
+                    bank_ifsc = _valid_intern_ifsc(bank_ifsc_raw) if bank_ifsc_raw else ""
+                    bank_branch = (request.form.get("bank_branch", "").strip() or old.get("bank_branch", ""))[:160]
+                    bank_account_type = request.form.get("bank_account_type", "").strip() or old.get("bank_account_type", "")
+                    if bank_account_type and bank_account_type not in {"Savings", "Salary", "Current", "Other"}:
+                        raise ValueError("Choose a valid bank account type.")
+                    bank_account_encrypted = old.get("bank_account_number_encrypted", "")
+                    bank_account_last4 = old.get("bank_account_last4", "")
+                    account_number_raw = request.form.get("bank_account_number", "").strip()
+                    account_confirm = request.form.get("bank_account_number_confirm", "").strip()
+                    if account_number_raw:
+                        account_number = _valid_intern_bank_account_number(account_number_raw)
+                        account_confirmation = _valid_intern_bank_account_number(account_confirm)
+                        if account_number != account_confirmation:
+                            raise ValueError("Bank account numbers do not match. Enter and confirm the same account number.")
+                        bank_account_encrypted = encrypt_startup_identifier(account_number)
+                        bank_account_last4 = account_number[-4:]
+                    elif account_confirm:
+                        raise ValueError("Enter the bank account number before confirming it.")
+                except ValueError as exc:
+                    flash(str(exc), "error")
+                    return redirect(url_for("intern_complete_profile"))
 
-        with db_session() as db:
-            existing = db.execute("SELECT * FROM intern_profiles WHERE user_id=?", (g.user["id"],)).fetchone()
-            old = dict(existing) if existing else {}
-            try:
-                bank_account_holder = (request.form.get("bank_account_holder", "").strip() or old.get("bank_account_holder", ""))[:160]
-                bank_name = (request.form.get("bank_name", "").strip() or old.get("bank_name", ""))[:160]
-                bank_ifsc_raw = request.form.get("bank_ifsc", "").strip() or old.get("bank_ifsc", "")
-                bank_ifsc = _valid_intern_ifsc(bank_ifsc_raw) if bank_ifsc_raw else ""
-                bank_branch = (request.form.get("bank_branch", "").strip() or old.get("bank_branch", ""))[:160]
-                bank_account_type = request.form.get("bank_account_type", "").strip() or old.get("bank_account_type", "")
-                if bank_account_type and bank_account_type not in {"Savings", "Salary", "Current", "Other"}:
-                    raise ValueError("Choose a valid bank account type.")
-                bank_account_encrypted = old.get("bank_account_number_encrypted", "")
-                bank_account_last4 = old.get("bank_account_last4", "")
-                account_number_raw = request.form.get("bank_account_number", "").strip()
-                account_confirm = request.form.get("bank_account_number_confirm", "").strip()
-                if account_number_raw:
-                    account_number = _valid_intern_bank_account_number(account_number_raw)
-                    account_confirmation = _valid_intern_bank_account_number(account_confirm)
-                    if account_number != account_confirmation:
-                        raise ValueError("Bank account numbers do not match. Enter and confirm the same account number.")
-                    bank_account_encrypted = encrypt_startup_identifier(account_number)
-                    bank_account_last4 = account_number[-4:]
-                elif account_confirm:
-                    raise ValueError("Enter the bank account number before confirming it.")
+                if upload and upload.filename:
+                    storage_key, content_type, suffix = store_staff_identity_document(upload, g.user["id"])
+                    old_key = _save_staff_identity_document_record(
+                        db, g.user["id"], storage_key, content_type, suffix, document_type, now_text()
+                    )
+                    current_document = db.execute("SELECT * FROM staff_identity_documents WHERE user_id=?", (g.user["id"],)).fetchone()
+                document_complete = bool(current_document and current_document["stored_name"])
                 bank_details_complete = bool(
                     bank_account_holder and bank_name and bank_account_encrypted and bank_ifsc
                     and bank_account_type in {"Savings", "Salary", "Current", "Other"}
                 )
-                if request_verification and not bank_details_complete:
-                    raise ValueError("Complete all required bank details (account holder, bank, account number, account type and IFSC) before requesting Admin verification.")
-            except ValueError as exc:
-                flash(str(exc), "error")
-                return redirect(url_for("intern_complete_profile"))
-
-            now = now_text()
-            status = old.get("identity_status", "Not Submitted")
-            consent_at = old.get("identity_consent_at")
-            requested_at = old.get("identity_requested_at")
-            verified_by = old.get("identity_verified_by")
-            verified_at = old.get("identity_verified_at")
-            admin_note = old.get("identity_admin_note", "")
-            completed_at = old.get("profile_completed_at")
-            if request_verification:
-                if status != "Verified":
-                    status = "Pending Verification"
-                    consent_at = now
-                    requested_at = now
-                    verified_by = None
-                    verified_at = None
-                    admin_note = ""
-            bank_profile_completed_now = bool(status == "Verified" and bank_details_complete and not completed_at)
-            if bank_profile_completed_now:
-                # Existing interns whose identity was already verified only need to
-                # add payment details; do not force a second Aadhaar identity check.
-                completed_at = now
-                admin_note = ""
-            db.execute(
-                "INSERT INTO intern_profiles (user_id, class_10_score_type, class_10_score, class_12_score_type, class_12_score, latest_semester, latest_semester_score_type, latest_semester_score, bank_account_holder, bank_name, bank_account_number_encrypted, bank_account_last4, bank_ifsc, bank_branch, bank_account_type, bank_details_updated_at, identity_status, identity_method, identity_consent_at, identity_requested_at, identity_verified_by, identity_verified_at, identity_admin_note, profile_completed_at, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Aadhaar Secure QR (in-person)', ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(user_id) DO UPDATE SET class_10_score_type=excluded.class_10_score_type, class_10_score=excluded.class_10_score, class_12_score_type=excluded.class_12_score_type, class_12_score=excluded.class_12_score, latest_semester=excluded.latest_semester, latest_semester_score_type=excluded.latest_semester_score_type, latest_semester_score=excluded.latest_semester_score, bank_account_holder=excluded.bank_account_holder, bank_name=excluded.bank_name, bank_account_number_encrypted=excluded.bank_account_number_encrypted, bank_account_last4=excluded.bank_account_last4, bank_ifsc=excluded.bank_ifsc, bank_branch=excluded.bank_branch, bank_account_type=excluded.bank_account_type, bank_details_updated_at=excluded.bank_details_updated_at, identity_status=excluded.identity_status, identity_method=excluded.identity_method, identity_consent_at=excluded.identity_consent_at, identity_requested_at=excluded.identity_requested_at, identity_verified_by=excluded.identity_verified_by, identity_verified_at=excluded.identity_verified_at, identity_admin_note=excluded.identity_admin_note, profile_completed_at=excluded.profile_completed_at, updated_at=excluded.updated_at",
-                (g.user["id"], class_10_type, class_10_score, class_12_type, class_12_score, latest_semester,
-                 latest_semester_type, latest_semester_score, bank_account_holder, bank_name, bank_account_encrypted,
-                 bank_account_last4, bank_ifsc, bank_branch, bank_account_type,
-                 now if (account_number_raw or bank_account_holder != old.get("bank_account_holder", "") or bank_name != old.get("bank_name", "") or bank_ifsc != old.get("bank_ifsc", "") or bank_branch != old.get("bank_branch", "") or bank_account_type != old.get("bank_account_type", "")) else old.get("bank_details_updated_at"),
-                 status, consent_at, requested_at, verified_by, verified_at, admin_note, completed_at,
-                 old.get("created_at", now), now),
-            )
-            insert_audit(db, "intern_profile_saved", "intern_profile", g.user["id"],
-                         {"fields": ["class_10_score", "class_12_score", "latest_semester_score", "bank_details"],
-                          "bank_account_last4": bank_account_last4, "verification_requested": request_verification},
-                         actor_id=g.user["id"], actor_role="intern")
-        if request_verification and status == "Pending Verification":
-            notify_roles({"admin"}, "Intern identity verification requested",
-                         f"{g.user['full_name']} has completed academic and bank details and requested in-person Aadhaar Secure QR verification.",
-                         url_for("admin_intern_verifications"))
-            flash("Academic and bank details saved. Your verification request has been sent to Admin. Your intern workspace unlocks after Admin verifies you in person.", "success")
-        elif bank_profile_completed_now:
-            notify_roles({"admin"}, "Intern bank details submitted",
-                         f"{g.user['full_name']} added bank details (account ending {bank_account_last4}). Review them from the Intern verification page.",
-                         url_for("admin_intern_verifications"))
-            flash("Bank details saved. Your previously verified identity is retained and your intern workspace is now unlocked.", "success")
-        elif status == "Verified" and completed_at:
-            flash("Academic and bank details saved. Your profile is complete.", "success")
-        else:
-            flash("Academic and bank details saved. Request identity verification when you are ready.", "success")
+                profile_complete = bool(document_complete and bank_details_complete)
+                now = now_text()
+                completed_at = (old.get("profile_completed_at") or now) if profile_complete else None
+                db.execute(
+                    "INSERT INTO intern_profiles (user_id, class_10_score_type, class_10_score, class_12_score_type, class_12_score, latest_semester, latest_semester_score_type, latest_semester_score, bank_account_holder, bank_name, bank_account_number_encrypted, bank_account_last4, bank_ifsc, bank_branch, bank_account_type, bank_details_updated_at, profile_completed_at, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(user_id) DO UPDATE SET class_10_score_type=excluded.class_10_score_type, class_10_score=excluded.class_10_score, class_12_score_type=excluded.class_12_score_type, class_12_score=excluded.class_12_score, latest_semester=excluded.latest_semester, latest_semester_score_type=excluded.latest_semester_score_type, latest_semester_score=excluded.latest_semester_score, bank_account_holder=excluded.bank_account_holder, bank_name=excluded.bank_name, bank_account_number_encrypted=excluded.bank_account_number_encrypted, bank_account_last4=excluded.bank_account_last4, bank_ifsc=excluded.bank_ifsc, bank_branch=excluded.bank_branch, bank_account_type=excluded.bank_account_type, bank_details_updated_at=excluded.bank_details_updated_at, profile_completed_at=excluded.profile_completed_at, updated_at=excluded.updated_at",
+                    (g.user["id"], class_10_type, class_10_score, class_12_type, class_12_score, latest_semester,
+                     latest_semester_type, latest_semester_score, bank_account_holder, bank_name, bank_account_encrypted,
+                     bank_account_last4, bank_ifsc, bank_branch, bank_account_type,
+                     now if (account_number_raw or bank_account_holder != old.get("bank_account_holder", "") or bank_name != old.get("bank_name", "") or bank_ifsc != old.get("bank_ifsc", "") or bank_branch != old.get("bank_branch", "") or bank_account_type != old.get("bank_account_type", "")) else old.get("bank_details_updated_at"),
+                     completed_at, old.get("created_at", now), now),
+                )
+                insert_audit(db, "intern_profile_saved", "intern_profile", g.user["id"],
+                             {"fields": ["class_10_score", "class_12_score", "latest_semester_score", "bank_details", "aadhaar_document"],
+                              "bank_account_last4": bank_account_last4, "aadhaar_document_uploaded": document_complete},
+                             actor_id=g.user["id"], actor_role="intern")
+            if old_key and old_key != storage_key:
+                try:
+                    storage_delete(old_key)
+                except Exception:
+                    app.logger.warning("Previous intern Aadhaar document could not be deleted after replacement.")
+            if storage_key:
+                notify_roles({"admin"}, "Intern Aadhaar document uploaded",
+                             f"{g.user['full_name']} submitted a staff identity document.",
+                             url_for("admin_staff_identity_documents"))
+            if profile_complete:
+                notify_roles({"admin"}, "Intern profile completed",
+                             f"{g.user['full_name']} completed academic, bank and identity-document details.",
+                             url_for("admin_staff_identity_documents"))
+                flash("Your academic, bank and identity document details are saved. Your intern workspace is now unlocked.", "success")
+            else:
+                flash("Your academic details were saved. Complete your bank details and upload an identity document to unlock the intern workspace.", "warning")
+        except ValueError as exc:
+            if storage_key:
+                try:
+                    storage_delete(storage_key)
+                except Exception:
+                    pass
+            flash(str(exc), "error")
+        except Exception:
+            if storage_key:
+                try:
+                    storage_delete(storage_key)
+                except Exception:
+                    pass
+            app.logger.exception("Intern profile or Aadhaar document upload failed")
+            flash("The profile could not be saved. Check private storage configuration and try again.", "error")
         return redirect(url_for("intern_complete_profile"))
 
     with db_session() as db:
         profile = db.execute("SELECT * FROM intern_profiles WHERE user_id=?", (g.user["id"],)).fetchone()
+        identity_document = db.execute("SELECT document_type, upload_name, uploaded_at FROM staff_identity_documents WHERE user_id=?", (g.user["id"],)).fetchone()
     if profile:
         profile = dict(profile)
     else:
@@ -3510,82 +3689,72 @@ def intern_complete_profile():
             "latest_semester": "", "latest_semester_score_type": "", "latest_semester_score": "",
             "bank_account_holder": "", "bank_name": "", "bank_account_number_encrypted": "", "bank_account_last4": "",
             "bank_ifsc": "", "bank_branch": "", "bank_account_type": "", "bank_details_updated_at": "",
-            "identity_status": "Not Submitted", "identity_admin_note": "", "profile_completed_at": "",
+            "identity_status": "Not Required", "identity_admin_note": "", "profile_completed_at": "",
         }
+    profile["aadhaar_document"] = dict(identity_document) if identity_document else None
     # Never pass the encrypted or clear account number to the template.
     profile.pop("bank_account_number_encrypted", None)
     return render_template("intern_profile_completion.html", profile=profile)
 
 
-@app.route("/admin/intern-verifications")
+@app.route("/admin/intern-verifications", methods=["GET", "POST"])
 @admin_required
 def admin_intern_verifications():
-    """Admin-only queue for identity checks; no Aadhaar numbers or card images are stored."""
-    with db_session() as db:
-        profiles = db.execute(
-            "SELECT u.id, u.full_name, u.username, u.email, u.phone, ip.class_10_score_type, ip.class_10_score, "
-            "ip.class_12_score_type, ip.class_12_score, ip.latest_semester, ip.latest_semester_score_type, "
-            "ip.latest_semester_score, ip.identity_status, ip.identity_method, ip.identity_requested_at, "
-            "ip.identity_verified_at, ip.identity_admin_note, ip.bank_name, ip.bank_ifsc, ip.bank_account_last4, ip.profile_completed_at "
-            "FROM intern_profiles ip JOIN users u ON u.id=ip.user_id "
-            "WHERE u.role='intern' AND u.active=1 ORDER BY CASE ip.identity_status WHEN 'Pending Verification' THEN 0 WHEN 'Needs Resubmission' THEN 1 WHEN 'Verified' THEN 2 ELSE 3 END, ip.updated_at DESC"
-        ).fetchall()
-    pending_count = sum(1 for row in profiles if row["identity_status"] in {"Pending Verification", "Needs Resubmission"} or not row["bank_account_last4"] or not row["profile_completed_at"])
-    return render_template("intern_verifications.html", profiles=profiles, pending_count=pending_count)
+    """Legacy URL retained as a redirect; manual in-person verification is retired."""
+    flash("Manual Aadhaar identity verification has been replaced by secure staff document uploads.", "info")
+    return redirect(url_for("admin_staff_identity_documents"))
 
 
 @app.post("/admin/intern-verifications/<int:user_id>")
 @admin_required
 def admin_intern_verification_action(user_id: int):
-    action = request.form.get("action", "")
-    note = request.form.get("note", "").strip()[:1000]
-    if action not in {"verify", "request_resubmission"}:
-        abort(400)
-    if action == "verify" and request.form.get("confirm_offline_check") != "yes":
-        flash("Confirm that you personally checked the intern's Aadhaar Secure QR / UIDAI verifiable credential with their consent.", "error")
-        return redirect(url_for("admin_intern_verifications"))
-    if action == "request_resubmission" and not note:
-        flash("Add a short note explaining what the intern needs to do next.", "error")
-        return redirect(url_for("admin_intern_verifications"))
+    """Legacy approval endpoint retained only to prevent stale forms from approving identity."""
+    flash("Manual identity approval is no longer used. Review submitted staff documents in the Staff identity documents page.", "info")
+    return redirect(url_for("admin_staff_identity_documents"))
 
+
+@app.get("/admin/staff-identity-documents")
+@admin_required
+def admin_staff_identity_documents():
+    """Admin-only register of identity documents submitted by Interns and Executives."""
     with db_session() as db:
-        profile = db.execute(
-            "SELECT ip.*, u.full_name FROM intern_profiles ip JOIN users u ON u.id=ip.user_id WHERE ip.user_id=? AND u.role='intern' AND u.active=1",
+        staff = db.execute(
+            "SELECT u.id, u.full_name, u.username, u.email, u.role, u.active, "
+            "sid.document_type, sid.upload_name, sid.content_type, sid.consent_at, sid.uploaded_at, sid.updated_at, "
+            "ip.bank_name, ip.bank_ifsc, ip.bank_account_last4, ip.profile_completed_at "
+            "FROM users u LEFT JOIN staff_identity_documents sid ON sid.user_id=u.id "
+            "LEFT JOIN intern_profiles ip ON ip.user_id=u.id "
+            "WHERE u.role IN ('intern','executive') "
+            "ORDER BY CASE WHEN u.active=1 AND sid.user_id IS NULL THEN 0 ELSE 1 END, u.role, u.full_name"
+        ).fetchall()
+    pending_count = sum(1 for item in staff if item["active"] and not item["document_type"])
+    return render_template("staff_identity_documents.html", staff=staff, pending_count=pending_count)
+
+
+@app.get("/admin/staff-identity-documents/<int:user_id>/download")
+@admin_required
+def admin_staff_identity_document_download(user_id: int):
+    """Decrypt and stream a submitted Aadhaar file to Admin; every access is audited."""
+    with db_session() as db:
+        row = db.execute(
+            "SELECT sid.*, u.full_name, u.role FROM staff_identity_documents sid "
+            "JOIN users u ON u.id=sid.user_id WHERE sid.user_id=? AND u.role IN ('intern','executive')",
             (user_id,),
         ).fetchone()
-        if not profile:
+        if not row:
             abort(404)
-        if profile["identity_status"] not in {"Pending Verification", "Needs Resubmission"}:
-            flash("This intern does not have a pending identity verification request.", "error")
-            return redirect(url_for("admin_intern_verifications"))
-        if action == "verify":
-            try:
-                _valid_intern_ifsc(profile["bank_ifsc"])
-            except ValueError:
-                flash("This intern must complete valid bank details before identity/profile approval can be completed.", "error")
-                return redirect(url_for("admin_intern_verifications"))
-            if not (profile["bank_account_holder"] and profile["bank_name"] and profile["bank_account_number_encrypted"] and profile["bank_account_type"] in {"Savings", "Salary", "Current", "Other"}):
-                flash("This intern must complete account holder, bank name, account number and account type before approval.", "error")
-                return redirect(url_for("admin_intern_verifications"))
-            db.execute(
-                "UPDATE intern_profiles SET identity_status='Verified', identity_verified_by=?, identity_verified_at=?, identity_admin_note='', profile_completed_at=?, updated_at=? WHERE user_id=?",
-                (g.user["id"], now_text(), now_text(), now_text(), user_id),
-            )
-            insert_audit(db, "intern_identity_verified_offline", "intern_profile", user_id,
-                         {"method": "Aadhaar Secure QR (in-person)", "aadhaar_copy_retained": False},
-                         actor_id=g.user["id"], actor_role="admin")
-            notify_user(user_id, "Identity verification approved", "Admin has verified your identity in person. Your intern profile is now complete and your dashboard is unlocked.", url_for("intern_dashboard"))
-            flash(f"Identity verification approved for {profile['full_name']}. The intern's profile is now complete.", "success")
-        else:
-            db.execute(
-                "UPDATE intern_profiles SET identity_status='Needs Resubmission', identity_verified_by=NULL, identity_verified_at=NULL, identity_admin_note=?, profile_completed_at=NULL, updated_at=? WHERE user_id=?",
-                (note, now_text(), user_id),
-            )
-            insert_audit(db, "intern_identity_resubmission_requested", "intern_profile", user_id,
-                         {"note": note[:300]}, actor_id=g.user["id"], actor_role="admin")
-            notify_user(user_id, "Identity verification needs another check", f"Admin has asked you to revisit identity verification: {note}", url_for("intern_complete_profile"))
-            flash(f"Resubmission requested for {profile['full_name']}.", "success")
-    return redirect(url_for("admin_intern_verifications"))
+        insert_audit(db, "staff_aadhaar_document_viewed", "staff_identity_document", user_id,
+                     {"document_type": row["document_type"], "access": "admin_download"},
+                     actor_id=g.user["id"], actor_role="admin")
+    try:
+        encrypted_content = storage_download(row["stored_name"])
+        content = _staff_identity_fernet().decrypt(encrypted_content)
+    except (InvalidToken, FileNotFoundError):
+        app.logger.exception("Stored staff identity document could not be decrypted or found")
+        abort(404)
+    suffix = Path(row["upload_name"] or "Aadhaar document.pdf").suffix or ".pdf"
+    return send_file(BytesIO(content), mimetype=row["content_type"], as_attachment=True,
+                     download_name=f"staff-identity-{user_id}{suffix}", max_age=0)
 
 
 @app.get("/admin/interns/<int:user_id>/bank-details")
@@ -3679,7 +3848,8 @@ def my_data_export():
             "SELECT id, title, upload_name, stored_name, access_scope, created_at "
             "FROM shared_documents WHERE uploaded_by=? ORDER BY created_at DESC", (user_id,)
         ).fetchall()
-        intern_academic_profile = db.execute("SELECT class_10_score_type, class_10_score, class_12_score_type, class_12_score, latest_semester, latest_semester_score_type, latest_semester_score, identity_status, identity_method, identity_requested_at, identity_verified_at, profile_completed_at FROM intern_profiles WHERE user_id=?", (user_id,)).fetchone()
+        intern_academic_profile = db.execute("SELECT class_10_score_type, class_10_score, class_12_score_type, class_12_score, latest_semester, latest_semester_score_type, latest_semester_score, profile_completed_at FROM intern_profiles WHERE user_id=?", (user_id,)).fetchone()
+        staff_identity_document = db.execute("SELECT document_type, upload_name, consent_at, uploaded_at, updated_at FROM staff_identity_documents WHERE user_id=?", (user_id,)).fetchone()
 
     profile_data = dict(profile) if profile else {}
     profile_photo_key = profile_data.pop("profile_photo", "")
@@ -3702,6 +3872,7 @@ def my_data_export():
         "exported_at": now_text(),
         "profile": profile_data,
         "intern_academic_profile": dict(intern_academic_profile) if intern_academic_profile else None,
+        "staff_identity_document": dict(staff_identity_document) if staff_identity_document else None,
         "attendance": [dict(row) for row in attendance],
         "daily_reports": report_data,
         "assigned_tasks": [dict(row) for row in tasks],
@@ -4405,7 +4576,7 @@ def admin_dashboard():
             "(SELECT COUNT(*) FROM startups WHERE status='Active' AND mentor_id IS NOT NULL) AS mentored_startups, "
             "(SELECT COUNT(*) FROM startups WHERE status='Active' AND mentor_id IS NULL) AS unassigned_startups, "
             "(SELECT COUNT(*) FROM leave_requests WHERE status='Pending') AS pending_leave_requests, "
-            "(SELECT COUNT(*) FROM intern_profiles WHERE identity_status IN ('Pending Verification','Needs Resubmission')) AS pending_intern_verifications, "
+            "(SELECT COUNT(*) FROM users u LEFT JOIN staff_identity_documents sid ON sid.user_id=u.id WHERE u.active=1 AND u.role IN ('intern','executive') AND sid.user_id IS NULL) AS pending_staff_identity_documents, "
             "(SELECT COALESCE(SUM(CASE WHEN lr.day_part='Full day' THEN 1.0 ELSE 0.5 END),0) FROM leave_requests lr JOIN users u ON u.id=lr.requester_id WHERE lr.status='Approved' AND u.active=1 AND u.role IN ('intern','executive') AND lr.start_date<=? AND lr.end_date>=?) AS on_leave_today, "
             "(SELECT COUNT(DISTINCT lr.requester_id) FROM leave_requests lr JOIN users u ON u.id=lr.requester_id WHERE lr.status='Approved' AND u.active=1 AND u.role IN ('intern','executive') AND lr.start_date<=? AND lr.end_date>=?) AS leave_people_today",
             (today, today, today, today, today, today, today),
@@ -4424,7 +4595,7 @@ def admin_dashboard():
         mentored_startups = metrics["mentored_startups"]
         unassigned_startups = metrics["unassigned_startups"]
         pending_leave_requests = metrics["pending_leave_requests"]
-        pending_intern_verifications = metrics["pending_intern_verifications"]
+        pending_staff_identity_documents = metrics["pending_staff_identity_documents"]
         on_leave_today = float(metrics["on_leave_today"] or 0)
         leave_people_today = int(metrics["leave_people_today"] or 0)
 
@@ -4458,7 +4629,7 @@ def admin_dashboard():
                            sector_rows=sector_rows, total_staff=total_staff, attendance_rate=attendance_rate,
                            report_rate=report_rate, total_tasks=total_tasks, completed_tasks=completed_tasks,
                            task_status_counts=task_status_counts, pending_leave_requests=pending_leave_requests,
-                           pending_intern_verifications=pending_intern_verifications,
+                           pending_staff_identity_documents=pending_staff_identity_documents,
                            on_leave_today=on_leave_today, leave_people_today=leave_people_today, expected_staff=expected_staff)
 
 
@@ -4486,7 +4657,7 @@ def interns_page():
                 else:
                     raise
     with db_session() as db:
-        interns = db.execute("SELECT u.id, u.username, u.full_name, u.active, u.created_at, COALESCE(ip.identity_status, 'Not Submitted') AS identity_status FROM users u LEFT JOIN intern_profiles ip ON ip.user_id=u.id WHERE u.role='intern' ORDER BY u.full_name").fetchall()
+        interns = db.execute("SELECT u.id, u.username, u.full_name, u.active, u.created_at, sid.document_type AS aadhaar_document_type, sid.uploaded_at AS aadhaar_uploaded_at FROM users u LEFT JOIN staff_identity_documents sid ON sid.user_id=u.id WHERE u.role='intern' ORDER BY u.full_name").fetchall()
     return render_template("interns.html", interns=interns)
 
 
@@ -4532,7 +4703,8 @@ def executives_page():
                     raise
     with db_session() as db:
         executives = db.execute(
-            "SELECT id, username, full_name, active, created_at FROM users WHERE role='executive' ORDER BY full_name"
+            "SELECT u.id, u.username, u.full_name, u.active, u.created_at, sid.document_type AS aadhaar_document_type, sid.uploaded_at AS aadhaar_uploaded_at "
+            "FROM users u LEFT JOIN staff_identity_documents sid ON sid.user_id=u.id WHERE u.role='executive' ORDER BY u.full_name"
         ).fetchall()
     return render_template("executives.html", executives=executives)
 
@@ -7164,7 +7336,7 @@ def export_startups():
     return csv_response("officeflow-startups.csv", ["Startup", "Sector", "Stage", "Founder", "Founder email", "Assigned mentor", "Status", "Milestones", "Completed milestones", "Meetings", "Summary", "Created"], data)
 
 
-BACKUP_TABLES = ["users", "intern_profiles", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
+BACKUP_TABLES = ["users", "intern_profiles", "staff_identity_documents", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
 
 
 def row_dict(row) -> dict:
@@ -7215,6 +7387,11 @@ def backup_bytes() -> bytes:
             content = storage_download(document["stored_name"])
             ext = Path(document.get("upload_name") or "attachment.bin").suffix or ".bin"
             archive.writestr(f"files/startup-document-{document['id']}{ext}", content)
+        for document in data["tables"]["staff_identity_documents"]:
+            if not document.get("stored_name"):
+                continue
+            content = storage_download(document["stored_name"])
+            archive.writestr(f"files/staff-identity-{document['user_id']}.enc", content)
         for order in data["tables"]["inventory_office_orders"]:
             if not order.get("signed_document_path"):
                 continue
@@ -7519,6 +7696,23 @@ def backup_restore():
                 (UPLOAD_DIR / filename).write_bytes(content)
                 document["stored_name"] = filename
 
+        for document in tables.get("staff_identity_documents", []):
+            if not document.get("stored_name"):
+                continue
+            archive_path = f"files/staff-identity-{document['user_id']}.enc"
+            content = file_contents.get(archive_path)
+            if content is None:
+                document["stored_name"] = ""
+                continue
+            if DATABASE_URL:
+                key = f"staff_identity/{document['user_id']}/restore-{uuid.uuid4().hex}.enc"
+                storage_upload(key, content, "application/octet-stream")
+                document["stored_name"] = key
+            else:
+                local_name = f"restore-staff-identity-{uuid.uuid4().hex}.enc"
+                (UPLOAD_DIR / local_name).write_bytes(content)
+                document["stored_name"] = local_name
+
         for document in tables.get("startup_documents", []):
             if not document.get("stored_name"):
                 continue
@@ -7607,11 +7801,12 @@ def backup_restore():
                 user["profile_photo"] = filename
 
         with db_session() as db:
-            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "intern_profiles", "leave_requests", "inventory_goods_receipt_items", "inventory_goods_receipts", "inventory_purchase_order_items", "inventory_purchase_orders", "inventory_office_orders", "inventory_suppliers", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
+            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "staff_identity_documents", "intern_profiles", "leave_requests", "inventory_goods_receipt_items", "inventory_goods_receipts", "inventory_purchase_order_items", "inventory_purchase_orders", "inventory_office_orders", "inventory_suppliers", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
                 db.execute(f"DELETE FROM {table}")
             field_order = {
                 "users": ["id", "username", "full_name", "password_hash", "role", "active", "created_at", "startup_id", "email", "phone", "address", "designation", "joining_date", "profile_photo", "totp_secret", "totp_enabled", "session_version"],
                 "intern_profiles": ["user_id", "class_10_score_type", "class_10_score", "class_12_score_type", "class_12_score", "latest_semester", "latest_semester_score_type", "latest_semester_score", "bank_account_holder", "bank_name", "bank_account_number_encrypted", "bank_account_last4", "bank_ifsc", "bank_branch", "bank_account_type", "bank_details_updated_at", "identity_status", "identity_method", "identity_consent_at", "identity_requested_at", "identity_verified_by", "identity_verified_at", "identity_admin_note", "profile_completed_at", "created_at", "updated_at"],
+                "staff_identity_documents": ["user_id", "document_type", "upload_name", "stored_name", "content_type", "consent_at", "uploaded_at", "updated_at"],
                 "leave_requests": ["id", "requester_id", "leave_type", "start_date", "end_date", "day_part", "reason", "status", "decision_comment", "attachment_name", "attachment_path", "attachment_type", "created_at", "updated_at", "reviewed_by", "reviewed_at"],
                 "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "active", "created_at", "updated_at"],
                 "inventory_requests": ["id", "item_id", "requester_id", "quantity", "reason", "status", "reviewed_by", "admin_note", "created_at", "updated_at"],

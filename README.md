@@ -1,5 +1,5 @@
 
-# NFED OfficeFlow 2.12.21
+# NFED OfficeFlow 2.12.22
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
 
@@ -61,9 +61,9 @@ The form includes a separate StartInUP registration / recognition certificate nu
 See [SOCIAL_MEDIA_POST_REQUESTS.md](SOCIAL_MEDIA_POST_REQUESTS.md) for timing, notifications and deployment details.
 
 
-## Intern academic profile (2.12.18)
+## Staff identity documents and intern profile (2.12.22)
 
-Interns must save their Class 10, Class 12 and latest completed semester result (Percentage or CGPA) and obtain Admin identity-verification approval before their normal Intern workspace unlocks. See `INTERN_PROFILE_SETUP.md` for the migration and privacy-aware verification procedure.
+The previous in-person Aadhaar approval workflow has been retired. Interns still complete academic and bank details, and now upload an Aadhaar document to finish their profile. Executives submit the same document from My Profile before their workspace unlocks. The upload choices are Masked Aadhaar or Full Aadhaar. Masked Aadhaar is preferred. A full Aadhaar upload should be used only where NFED has a lawful, documented need and has provided the required notice and obtained consent. OfficeFlow encrypts file bytes before storing them in private Supabase Storage, and only Admin can download them; every download is audit-logged. The upload is not an authenticity verification. Apply `migrations/20261223_staff_identity_documents.sql` once before Vercel deployment when `OFFICEFLOW_SKIP_DB_INIT=true`. See `INTERN_PROFILE_SETUP.md` for the details.
 
 ## Startup team strength (2.12.20)
 
@@ -74,4 +74,4 @@ For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_startup
 
 ## Intern bank details (2.12.21)
 
-Interns now enter their account holder name, bank, account number, account type and IFSC in the existing profile-completion page; branch is optional. The account number is encrypted at rest, not prefilled back into the form, and displayed only as its last four digits to the Intern. Full details are accessible to Admin only through an audited route. Bank details are required before a new Intern can request final Admin verification. Previously verified Interns only need to add payment details; their existing identity approval is retained and their workspace unlocks when the bank details are saved. Apply `migrations/20261223_intern_bank_details.sql` once in Supabase before deploying when `OFFICEFLOW_SKIP_DB_INIT=true`. See [INTERN_BANK_DETAILS_SETUP.md](INTERN_BANK_DETAILS_SETUP.md) for deployment and acceptance checks. Academic records and identity-verification history are preserved.
+Interns now enter their account holder name, bank, account number, account type and IFSC in the existing profile-completion page; branch is optional. The account number is encrypted at rest, not prefilled back into the form, and displayed only as its last four digits to the Intern. Full details are accessible to Admin only through an audited route. Bank details are required for Intern profile completion. The former in-person identity approval step is retired; the separate staff Aadhaar document upload is now required. Apply `migrations/20261223_intern_bank_details.sql` once in Supabase before deploying when `OFFICEFLOW_SKIP_DB_INIT=true`. See [INTERN_BANK_DETAILS_SETUP.md](INTERN_BANK_DETAILS_SETUP.md) for deployment and acceptance checks. Academic records and legacy identity-review history are preserved; the old verification status is no longer used by the onboarding workflow.
