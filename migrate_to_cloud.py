@@ -19,7 +19,7 @@ TABLES = [
     "users", "intern_profiles", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings",
     "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments",
     "startup_milestones", "startup_requirements", "startup_meeting_requests",
-    "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox",
+    "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "notification_email_outbox",
     "support_tickets", "support_ticket_comments", "support_ticket_events",
     "knowledge_articles", "shared_documents", "analytics_events", "backup_runs",
 ]
@@ -136,6 +136,25 @@ def main() -> int:
                         row["attachment_path"] = ""
                         row["attachment_name"] = ""
                         row["attachment_type"] = ""
+                procurement_files = {
+                    "inventory_office_orders": [("signed_document_name", "signed_document_path", "signed_document_type", "office_orders")],
+                    "inventory_purchase_orders": [("quotation_name", "quotation_path", "quotation_type", "quotations"), ("signed_po_name", "signed_po_path", "signed_po_type", "purchase_orders")],
+                    "inventory_goods_receipts": [("challan_name", "challan_path", "challan_type", "goods_receipts")],
+                }
+                if table in procurement_files:
+                    for name_field, path_field, type_field, folder in procurement_files[table]:
+                        if not row.get(path_field):
+                            continue
+                        local_file = officeflow.UPLOAD_DIR / Path(row[path_field]).name
+                        if local_file.exists():
+                            key = f"inventory_procurement/{folder}/{Path(row[path_field]).name}"
+                            officeflow.storage_upload(key, local_file.read_bytes(), row.get(type_field) or "application/octet-stream")
+                            row[path_field] = key
+                        else:
+                            print(f"Warning: procurement attachment missing in {table} record {row.get('id')}; migrating without it.")
+                            row[path_field] = ""
+                            row[name_field] = ""
+                            row[type_field] = ""
                 fields = list(row.keys())
                 placeholders = ",".join(["?"] * len(fields))
                 if table == "office_settings":

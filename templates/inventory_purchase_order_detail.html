@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% block title %}{{ po.po_number }} · Procurement · OfficeFlow{% endblock %}
+{% block content %}
+<div class="page-heading procurement-page-heading">
+  <div><div class="eyebrow">PROCUREMENT · PURCHASE ORDER</div><h1>{{ po.po_number }}</h1><p class="muted">{{ po.supplier_name }} · {{ po.order_date }}</p></div>
+  <div class="procurement-heading-actions"><a class="btn btn-outline" href="{{ url_for('inventory_purchase_order_print', purchase_order_id=po.id) }}" target="_blank" rel="noopener">Print / Save PDF</a><a class="btn btn-outline" href="{{ url_for('inventory_procurement_page') }}#purchase-orders">← Procurement</a></div>
+</div>
+<div class="panel procurement-panel">
+  <div class="procurement-detail-top"><div><span class="eyebrow">CURRENT STATUS</span><div><span class="status status-{{ po.status|lower|replace(' ', '-') }}">{{ po.status }}</span></div></div><div class="procurement-action-stack">
+    {% if po.status == 'Draft' %}<form method="post" action="{{ url_for('inventory_purchase_order_action', purchase_order_id=po.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="approve"><button class="btn btn-success" type="submit">Approve PO</button></form>{% endif %}
+    {% if po.status == 'Approved' %}<form method="post" action="{{ url_for('inventory_purchase_order_action', purchase_order_id=po.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="send"><button class="btn btn-primary" type="submit">Mark sent to supplier</button></form>{% endif %}
+    {% if po.status in ['Draft','Approved','Sent'] %}<form method="post" action="{{ url_for('inventory_purchase_order_action', purchase_order_id=po.id) }}" onsubmit="return confirm('Cancel this Purchase Order? This cannot be undone.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="cancel"><button class="btn btn-quiet" type="submit">Cancel PO</button></form>{% endif %}
+  </div></div>
+  <div class="procurement-detail-grid">
+    <div><span>Supplier</span><strong>{{ po.supplier_name }}</strong><small>{{ po.supplier_address or 'Address not recorded' }}</small></div>
+    <div><span>GSTIN</span><strong>{{ po.supplier_gstin or 'Not recorded' }}</strong></div>
+    <div><span>Contact</span><strong>{{ po.supplier_contact or '—' }}</strong><small>{{ po.supplier_phone or '' }} {% if po.supplier_email %}· {{ po.supplier_email }}{% endif %}</small></div>
+    <div><span>Required delivery</span><strong>{{ po.delivery_date or 'Not set' }}</strong><small>{{ po.delivery_location or '' }}</small></div>
+    <div><span>Linked Office Order</span><strong>{{ po.office_order_number or 'Not linked' }}</strong></div>
+    <div><span>Payment terms</span><strong>{{ po.payment_terms or 'Not specified' }}</strong></div>
+  </div>
+  <div class="procurement-table-heading"><div><div class="eyebrow">ORDER DETAILS</div><h2>Items and pricing</h2></div></div>
+  <div class="table-wrap"><table class="procurement-table"><thead><tr><th>Item</th><th>Ordered</th><th>Received</th><th>Remaining</th><th>Rate</th><th>Taxable</th><th>GST</th><th>Total</th></tr></thead><tbody>
+    {% for line in lines %}<tr><td><strong>{{ line.item_name }}</strong><small>{{ line.description or line.item_category or '—' }}</small></td><td>{{ line.quantity }} {{ line.unit }}</td><td>{{ line.received_quantity }}</td><td>{{ line.quantity - line.received_quantity }}</td><td>₹{{ '%.2f'|format(line.unit_rate) }}</td><td>₹{{ '%.2f'|format(line.taxable_amount) }}</td><td>₹{{ '%.2f'|format(line.tax_amount) }}</td><td><strong>₹{{ '%.2f'|format(line.line_total) }}</strong></td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="procurement-totals"><div><span>Subtotal after discount</span><strong>₹{{ '%.2f'|format(po.subtotal) }}</strong></div><div><span>GST / taxes</span><strong>₹{{ '%.2f'|format(po.tax_total) }}</strong></div><div class="procurement-grand-total"><span>Grand total</span><strong>₹{{ '%.2f'|format(po.grand_total) }}</strong></div></div>
+  {% if po.delivery_terms or po.notes %}<div class="procurement-terms"><strong>Delivery terms</strong><p>{{ po.delivery_terms or '—' }}</p><strong>Notes</strong><p>{{ po.notes or '—' }}</p></div>{% endif %}
+  <div class="procurement-attachments"><strong>Documents</strong>{% if po.quotation_path %}<a href="{{ url_for('inventory_procurement_file', entity_type='purchase_order', entity_id=po.id, file_kind='quotation') }}">Supplier quotation</a>{% endif %}{% if po.signed_po_path %}<a href="{{ url_for('inventory_procurement_file', entity_type='purchase_order', entity_id=po.id, file_kind='signed') }}">Signed Purchase Order</a>{% endif %}{% if not po.quotation_path and not po.signed_po_path %}<span class="muted">No documents attached.</span>{% endif %}</div>
+</div>
+
+<section class="panel procurement-panel procurement-section" id="receipts">
+  <div class="panel-heading"><div><div class="eyebrow">GOODS RECEIVED NOTE</div><h2>Record a delivery</h2><p class="muted">Record the physically received quantity and split it into accepted and rejected units. Only accepted units enter stock.</p></div></div>
+  {% if po.status in ['Sent','Partially Received'] %}
+  <form class="form-stack" method="post" action="{{ url_for('inventory_goods_receipt_create', purchase_order_id=po.id) }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="procurement-form-grid"><label>Receipt date<input name="receipt_date" type="date" required value="{{ now_date }}"></label><label>Supplier challan / delivery note number<input name="supplier_challan_number" maxlength="100"></label><label>Received by<input name="received_by" maxlength="160" value="{{ g.user.full_name }}"></label><label>Supplier challan attachment<input type="file" name="supplier_challan" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip"></label></div>
+    <div class="table-wrap"><table class="procurement-table"><thead><tr><th>Item</th><th>Ordered</th><th>Already received</th><th>Remaining</th><th>Received now</th><th>Accepted now</th><th>Rejection reason</th></tr></thead><tbody>
+      {% for line in lines %}{% set remaining = line.quantity - line.received_quantity %}<tr><td><strong>{{ line.item_name }}</strong><small>{{ line.description or line.item_category or '' }}</small></td><td>{{ line.quantity }}</td><td>{{ line.received_quantity }}</td><td>{{ remaining }}</td><td><input class="procurement-qty-input" type="number" name="received_{{ line.id }}" min="0" max="{{ remaining }}" value="0" {% if remaining == 0 %}disabled{% endif %}></td><td><input class="procurement-qty-input" type="number" name="accepted_{{ line.id }}" min="0" max="{{ remaining }}" value="0" {% if remaining == 0 %}disabled{% endif %}></td><td><input type="text" name="rejection_{{ line.id }}" maxlength="500" placeholder="Required if any rejected" {% if remaining == 0 %}disabled{% endif %}></td></tr>{% endfor %}
+    </tbody></table></div>
+    <label>Receipt notes<textarea name="notes" rows="2" maxlength="1500"></textarea></label>
+    <div class="procurement-note">Example: 10 received, 8 accepted, 2 rejected. Only 8 will be added to inventory. You can record another GRN later for the remaining PO balance.</div>
+    <button class="btn btn-primary" type="submit">Save Goods Received Note</button>
+  </form>
+  {% elif po.status == 'Fully Received' %}<div class="empty-state">All ordered quantities have been accounted for on Goods Received Notes.</div>{% elif po.status == 'Cancelled' %}<div class="empty-state">This Purchase Order is cancelled and cannot receive goods.</div>{% else %}<div class="empty-state">Approve and mark this Purchase Order as sent before recording goods received.</div>{% endif %}
+</section>
+
+<section class="panel procurement-panel procurement-section">
+  <div class="panel-heading"><div><div class="eyebrow">RECEIPT HISTORY</div><h2>Goods Received Notes for this PO</h2></div></div>
+  {% if receipts %}<div class="table-wrap"><table class="procurement-table"><thead><tr><th>GRN</th><th>Date</th><th>Challan no.</th><th>Received by</th><th>Attachment</th><th>Created by</th></tr></thead><tbody>{% for grn in receipts %}<tr><td><strong>{{ grn.grn_number }}</strong></td><td>{{ grn.receipt_date }}</td><td>{{ grn.supplier_challan_number or '—' }}</td><td>{{ grn.received_by or '—' }}</td><td>{% if grn.challan_path %}<a href="{{ url_for('inventory_procurement_file', entity_type='goods_receipt', entity_id=grn.id, file_kind='challan') }}">Challan</a>{% else %}—{% endif %}</td><td>{{ grn.created_by_name or '—' }}</td></tr>{% endfor %}</tbody></table></div>
+    <div class="procurement-receipt-breakdown">{% for entry in receipt_lines %}<div><strong>{{ entry.grn_number }} · {{ entry.item_name }}</strong><span>Received {{ entry.quantity_received }} · Accepted {{ entry.quantity_accepted }} · Rejected {{ entry.quantity_rejected }}{% if entry.rejection_reason %} · {{ entry.rejection_reason }}{% endif %}</span></div>{% endfor %}</div>
+  {% else %}<div class="empty-state">No receipt has been recorded for this Purchase Order.</div>{% endif %}
+</section>
+{% endblock %}

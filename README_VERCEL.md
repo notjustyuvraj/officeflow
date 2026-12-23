@@ -1,6 +1,6 @@
-# NFED OfficeFlow 2.12.18 — Vercel deployment package
+# NFED OfficeFlow 2.12.19 — Vercel deployment package
 
-This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, and the 2.12.18 intern academic profile and identity verification workflow.
+This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile and identity verification workflow, and the 2.12.19 inventory procurement module.
 
 ## Important safety properties
 
@@ -55,6 +55,15 @@ py -3 -c "import app; print('OfficeFlow schema/index initialization completed')"
 This imports the app and executes the idempotent `init_db()` routine, including the performance indexes. It modifies schema/index metadata but is intended to preserve existing rows. Do this only after a fresh backup. Do not run the command from a Vercel runtime.
 
 After it succeeds, set `OFFICEFLOW_SKIP_DB_INIT=true` in Vercel so each serverless cold start does not repeat DDL.
+
+
+## Inventory procurement (2.12.19)
+
+Before deploying this release to Vercel when `OFFICEFLOW_SKIP_DB_INIT=true`, take a fresh database and attachment backup, then run `migrations/20261223_inventory_procurement.sql` once in the Supabase SQL Editor. The migration is additive and creates the six procurement tables and indexes. Keep the existing `OFFICEFLOW_SKIP_DB_INIT=true` setting after it succeeds. If any earlier migration files shipped with the currently deployed release have not yet been applied, apply those outstanding migrations first in chronological order; do not re-run a migration that was already applied unless it is explicitly idempotent.
+
+Admins and Executives can open Inventory → Procurement & Orders. Interns retain their existing request and assignment views and cannot access procurement records or files. The procurement area includes supplier records, Office Orders, Purchase Orders, GRNs, private attachments, print-ready NFED documents and CSV exports. For the deployment walkthrough and process controls, see `INVENTORY_PROCUREMENT_SETUP.md`.
+
+A Purchase Order does not update stock. Only accepted quantities recorded on a Goods Received Note increase `inventory_items.total_quantity` and `inventory_items.available_quantity`; rejected quantities are logged but not stocked.
 
 ## Social media post approval workflow (2.12.17; retained in 2.12.18)
 

@@ -1,6 +1,13 @@
-# NFED OfficeFlow 2.12.18
+
+# NFED OfficeFlow 2.12.19
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
+
+## Inventory procurement (2.12.19)
+
+The Inventory area now includes a restricted Procurement & Orders workspace for Admins and Executives: supplier records, internal Office Orders, supplier-facing Purchase Orders, Goods Received Notes (GRNs), private document attachments, print / Save as PDF layouts, searchable registers and CSV exports. Purchase Orders do not alter stock. Only accepted quantities entered on a GRN increase inventory.
+
+For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, take a fresh backup and run `migrations/20261223_inventory_procurement.sql` once in Supabase SQL Editor before deploying. See [INVENTORY_PROCUREMENT_SETUP.md](INVENTORY_PROCUREMENT_SETUP.md) for workflow, permissions and deployment steps.
 
 ## Leave management
 

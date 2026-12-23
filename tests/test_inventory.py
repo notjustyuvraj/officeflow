@@ -164,3 +164,109 @@ class InventoryWiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProcurementSchemaTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, role TEXT NOT NULL)")
+        self.db.executemany(
+            "INSERT INTO users (id, full_name, role) VALUES (?, ?, ?)",
+            [(1, "Admin User", "admin"), (2, "Executive User", "executive")],
+        )
+        self.db.executescript(source_constant("SQLITE_INVENTORY_TABLES"))
+        self.db.executescript(source_constant("SQLITE_INVENTORY_PROCUREMENT_TABLES"))
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_procurement_schema_creates_six_linked_tables(self):
+        names = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        expected = {
+            "inventory_suppliers", "inventory_office_orders", "inventory_purchase_orders",
+            "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items",
+        }
+        self.assertTrue(expected.issubset(names))
+
+    def test_purchase_order_does_not_increase_stock_but_accepted_grn_does(self):
+        self.db.execute("INSERT INTO inventory_items (id, name, category, total_quantity, available_quantity, created_at, updated_at) VALUES (1, 'Projector', 'AV', 0, 0, 'now', 'now')")
+        self.db.execute("INSERT INTO inventory_suppliers (id, name, created_at, updated_at) VALUES (1, 'Demo Supplier', 'now', 'now')")
+        self.db.execute("INSERT INTO inventory_office_orders (id, order_number, subject, order_date, status, created_at, updated_at) VALUES (1, 'NFED/OO/2026-27/00001', 'Projector purchase approval', '2026-12-23', 'Approved', 'now', 'now')")
+        self.db.execute("INSERT INTO inventory_purchase_orders (id, po_number, supplier_id, supplier_name, office_order_id, order_date, status, subtotal, tax_total, grand_total, created_at, updated_at) VALUES (1, 'NFED/PO/2026-27/00001', 1, 'Demo Supplier', 1, '2026-12-23', 'Sent', 10000, 1800, 11800, 'now', 'now')")
+        self.db.execute("INSERT INTO inventory_purchase_order_items (id, purchase_order_id, item_id, description, quantity, received_quantity, unit, unit_rate, tax_percent, taxable_amount, tax_amount, line_total) VALUES (1, 1, 1, 'Office projector', 5, 0, 'Nos', 2000, 18, 10000, 1800, 11800)")
+        self.assertEqual(self.db.execute("SELECT total_quantity FROM inventory_items WHERE id=1").fetchone()[0], 0)
+
+        self.db.execute("INSERT INTO inventory_goods_receipts (id, grn_number, purchase_order_id, receipt_date, created_at) VALUES (1, 'NFED/GRN/2026-27/00001', 1, '2026-12-23', 'now')")
+        self.db.execute("INSERT INTO inventory_goods_receipt_items (goods_receipt_id, purchase_order_item_id, quantity_received, quantity_accepted, quantity_rejected, rejection_reason) VALUES (1, 1, 3, 2, 1, 'One unit damaged')")
+        self.db.execute("UPDATE inventory_purchase_order_items SET received_quantity=received_quantity+3 WHERE id=1")
+        self.db.execute("UPDATE inventory_items SET total_quantity=total_quantity+2, available_quantity=available_quantity+2 WHERE id=1")
+        stock = self.db.execute("SELECT total_quantity, available_quantity FROM inventory_items WHERE id=1").fetchone()
+        self.assertEqual((stock[0], stock[1]), (2, 2))
+        line = self.db.execute("SELECT quantity, received_quantity FROM inventory_purchase_order_items WHERE id=1").fetchone()
+        self.assertEqual((line[0], line[1]), (5, 3))
+
+    def test_received_quantity_and_receipt_foreign_keys_are_constrained(self):
+        self.db.execute("INSERT INTO inventory_items (id, name, total_quantity, available_quantity, created_at, updated_at) VALUES (1, 'Laptop', 0, 0, 'now', 'now')")
+        self.db.execute("INSERT INTO inventory_suppliers (id, name, created_at, updated_at) VALUES (1, 'Supplier', 'now', 'now')")
+        self.db.execute("INSERT INTO inventory_purchase_orders (id, po_number, supplier_name, supplier_id, order_date, created_at, updated_at) VALUES (1, 'PO-1', 'Supplier', 1, '2026-12-23', 'now', 'now')")
+        self.db.execute("INSERT INTO inventory_purchase_order_items (id, purchase_order_id, item_id, quantity) VALUES (1, 1, 1, 2)")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO inventory_purchase_order_items (purchase_order_id, item_id, quantity, received_quantity) VALUES (1, 1, 2, 3)")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO inventory_goods_receipt_items (goods_receipt_id, purchase_order_item_id, quantity_received, quantity_accepted, quantity_rejected) VALUES (999, 1, 1, 1, 0)")
+
+
+class ProcurementWiringTests(unittest.TestCase):
+    def test_procurement_pages_and_actions_are_admin_executive_only(self):
+        functions = (
+            "inventory_procurement_page", "inventory_supplier_create", "inventory_office_order_create",
+            "inventory_office_order_action", "inventory_purchase_order_create", "inventory_purchase_order_detail",
+            "inventory_procurement_export",
+            "inventory_purchase_order_action", "inventory_goods_receipt_create", "inventory_procurement_file",
+            "inventory_office_order_print", "inventory_purchase_order_print",
+        )
+        for function_name in functions:
+            position = APP_TEXT.index(f"def {function_name}(")
+            decorators = APP_TEXT[max(0, position - 200):position]
+            self.assertIn("@inventory_manager_required", decorators, function_name)
+
+    def test_procurement_tables_are_in_backup_and_cloud_migration(self):
+        for table in (
+            "inventory_suppliers", "inventory_office_orders", "inventory_purchase_orders",
+            "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items",
+        ):
+            self.assertIn(f'"{table}"', APP_TEXT[APP_TEXT.index("BACKUP_TABLES ="):APP_TEXT.index("def row_dict")])
+            self.assertIn(f'"{table}"', (ROOT / "migrate_to_cloud.py").read_text(encoding="utf-8"))
+
+    def test_procurement_templates_parse(self):
+        env = Environment(loader=FileSystemLoader(str(ROOT / "templates")))
+        for name in ("inventory_procurement.html", "inventory_purchase_order_detail.html", "procurement_print.html"):
+            env.get_template(name)
+
+    def test_procurement_registers_include_search_and_csv_exports(self):
+        template = (ROOT / "templates" / "inventory_procurement.html").read_text(encoding="utf-8")
+        self.assertIn("procurement-search", template)
+        self.assertIn("inventory_procurement_export", template)
+        self.assertIn("document-archive", template)
+        self.assertIn("item_summary", template)
+        start = APP_TEXT.index("def inventory_procurement_export(")
+        end = APP_TEXT.index('@app.post("/inventory/procurement/suppliers/new")', start)
+        code = APP_TEXT[start:end]
+        self.assertIn("office_orders", code)
+        self.assertIn("purchase_orders", code)
+        self.assertIn("goods_received", code)
+        self.assertIn("safe_data", code)
+        print_template = (ROOT / "templates" / "procurement_print.html").read_text(encoding="utf-8")
+        self.assertIn("office_order_number", print_template)
+
+    def test_grn_logic_only_updates_stock_by_accepted_quantity(self):
+        start = APP_TEXT.index("def inventory_goods_receipt_create(")
+        end = APP_TEXT.index("@app.get(\"/inventory/procurement/files", start)
+        code = APP_TEXT[start:end]
+        self.assertIn("received_line[\"accepted\"]", code)
+        self.assertIn("total_quantity=total_quantity+?, available_quantity=available_quantity+?", code)
+        self.assertIn("quantity_rejected", code)
+        self.assertIn("Partially Received", code)
+        self.assertIn("Fully Received", code)

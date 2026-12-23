@@ -1,11 +1,20 @@
+# Changelog
+
+## 2.12.19 — Inventory procurement and document registers
+
+- Added an Admin / Executive-only Procurement & Orders workspace inside Inventory, retaining Intern request-only access.
+- Added supplier directory, internal Office Orders with submit / approve / reject / close workflow, and supplier-facing Purchase Orders with supplier snapshots, linked approved Office Orders, multiple line items, discount, GST, delivery and payment terms.
+- Added Goods Received Notes with partial receipt support, supplier challan attachments, accepted / rejected quantity tracking and rejection reasons. Only accepted quantities increase inventory; a Purchase Order never increases stock by itself.
+- Added sequential NFED Office Order, Purchase Order and GRN references based on the financial year, print / Save as PDF layouts, private document downloads, register search and CSV exports.
+- Added SQLite / PostgreSQL schema creation, additive Supabase migration, backup / restore support for procurement records and attachments, and local-to-Supabase migration support.
+- Added tests for the procurement schema, role boundaries, templates, migration/backup wiring and accepted-only stock logic.
+
 ## 2.12.18 — Intern academic profile and identity verification
 
 - Added required Class 10, Class 12 and latest-semester score fields (CGPA or percentage).
 - Added Admin-only identity verification queue. Intern workspace unlocks after Admin verifies identity in person.
 - Aadhaar numbers and card images are not collected or stored; Admin checks the Aadhaar Secure QR / UIDAI verifiable credential in person with consent.
 - Included intern profile records in backups and local-to-Supabase migration.
-
-# Changelog
 
 ## 2.12.17 — Social media post request approvals
 

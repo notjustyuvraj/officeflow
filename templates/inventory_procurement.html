@@ -1,0 +1,143 @@
+{% extends 'base.html' %}
+{% block title %}Procurement · Inventory · OfficeFlow{% endblock %}
+{% block content %}
+<div class="procurement-page">
+<div class="page-heading procurement-page-heading">
+  <div>
+    <div class="eyebrow">OFFICE RESOURCES · PROCUREMENT</div>
+    <h1>Procurement &amp; Orders</h1>
+    <p class="muted">Create internal Office Orders, issue supplier Purchase Orders and record received goods against each PO.</p>
+  </div>
+  <a class="btn btn-outline" href="{{ url_for('inventory_page') }}">← Back to inventory</a>
+</div>
+
+<div class="stat-grid inventory-stat-grid procurement-stat-grid">
+  <div class="stat-card"><span class="stat-label">Active suppliers</span><strong>{{ metrics.suppliers }}</strong><span class="stat-foot">Supplier directory</span></div>
+  <div class="stat-card"><span class="stat-label">Office Orders awaiting action</span><strong>{{ metrics.draft_office_orders }}</strong><span class="stat-foot">Draft or submitted</span></div>
+  <div class="stat-card"><span class="stat-label">Open Purchase Orders</span><strong>{{ metrics.open_purchase_orders }}</strong><span class="stat-foot">Approved, sent or part received</span></div>
+  <div class="stat-card"><span class="stat-label">Recent Goods Received Notes</span><strong>{{ metrics.receipts }}</strong><span class="stat-foot">Latest 30 receipt records</span></div>
+</div>
+
+<nav class="procurement-anchor-nav" aria-label="Procurement sections">
+  <a href="#suppliers">Suppliers</a><a href="#office-orders">Office Orders</a><a href="#purchase-orders">Purchase Orders</a><a href="#goods-received">Goods Received</a><a href="#document-archive">Document Archive</a>
+</nav>
+<div class="procurement-register-tools">
+  <label class="procurement-search">Search registers<input id="procurement-search" type="search" placeholder="Search supplier, number, item, subject or status"></label>
+  <div class="procurement-export-links"><span>Export:</span> <a href="{{ url_for('inventory_procurement_export', type='office_orders') }}">Office Orders CSV</a><a href="{{ url_for('inventory_procurement_export', type='purchase_orders') }}">Purchase Register CSV</a><a href="{{ url_for('inventory_procurement_export', type='goods_received') }}">GRN Register CSV</a></div>
+</div>
+
+<section class="procurement-two-column" id="suppliers">
+  <div class="panel procurement-panel">
+    <div class="panel-heading"><div><div class="eyebrow">SUPPLIER DIRECTORY</div><h2>Add a supplier</h2><p class="muted">Supplier details are copied into each PO as a snapshot, so old documents keep their original details.</p></div></div>
+    <form class="form-stack" method="post" action="{{ url_for('inventory_supplier_create') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Supplier / firm name<input name="name" maxlength="160" required placeholder="Registered supplier name"></label>
+      <label>GSTIN (optional)<input name="gstin" maxlength="15" autocapitalize="characters" placeholder="15-character GSTIN"></label>
+      <label>Address<textarea name="address" rows="2" maxlength="1000" placeholder="Registered / billing address"></textarea></label>
+      <div class="procurement-form-grid"><label>Contact person<input name="contact_person" maxlength="120"></label><label>Phone<input name="phone" maxlength="30" type="tel"></label><label>Email<input name="email" maxlength="160" type="email"></label></div>
+      <button class="btn btn-primary" type="submit">＋ Add supplier</button>
+    </form>
+  </div>
+  <div class="panel procurement-panel">
+    <div class="panel-heading"><div><div class="eyebrow">ACTIVE SUPPLIERS</div><h2>Supplier register</h2></div><span class="procurement-count">{{ suppliers|length }}</span></div>
+    {% if suppliers %}
+      <div class="procurement-supplier-list">
+      {% for supplier in suppliers %}
+        <article class="procurement-supplier-row"><div><strong>{{ supplier.name }}</strong><small>{% if supplier.gstin %}GSTIN · {{ supplier.gstin }}{% else %}GSTIN not recorded{% endif %}</small><small>{{ supplier.contact_person or 'Contact not recorded' }}{% if supplier.phone %} · {{ supplier.phone }}{% endif %}</small>{% if supplier.email %}<small>{{ supplier.email }}</small>{% endif %}</div></article>
+      {% endfor %}
+      </div>
+    {% else %}<div class="empty-state">No suppliers yet. Add a supplier to create your first Purchase Order.</div>{% endif %}
+  </div>
+</section>
+
+<section class="panel procurement-panel procurement-section" id="office-orders">
+  <div class="panel-heading"><div><div class="eyebrow">INTERNAL AUTHORISATION</div><h2>Create an Office Order</h2><p class="muted">An Office Order records the internal approval or instruction. Submit it, then an Admin or Executive can approve it.</p></div></div>
+  <form class="form-stack procurement-create-form" method="post" action="{{ url_for('inventory_office_order_create') }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="procurement-form-grid"><label>Subject<input name="subject" maxlength="220" required placeholder="e.g. Approval for procurement of office laptops"></label><label>Order date<input name="order_date" type="date" required value="{{ now_date }}"></label><label>Effective date<input name="effective_date" type="date"></label><label>Issued to<input name="issued_to" maxlength="180" placeholder="Department / person / office"></label><label>Department / unit<input name="department" maxlength="120" placeholder="e.g. Administration"></label><label>Authorised signatory<input name="authorised_signatory" maxlength="160" placeholder="Name / designation"></label></div>
+    <label>Purpose and instructions<textarea name="purpose" rows="3" maxlength="2000" placeholder="State what is authorised and why."></textarea></label>
+    <label>Link an inventory request (optional)<select name="reference_request_id"><option value="">No linked request</option>{% for req in request_rows %}<option value="{{ req.id }}">#{{ req.id }} · {{ req.item_name }} × {{ req.quantity }} · {{ req.requester_name }}</option>{% endfor %}</select></label>
+    <label>Remarks / reference notes<textarea name="remarks" rows="2" maxlength="2000"></textarea></label>
+    <label>Signed Office Order / supporting document (optional)<input type="file" name="signed_document" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip"><small>Private attachment, maximum 10 MB. The document can also be printed as PDF from the register.</small></label>
+    <button class="btn btn-primary" type="submit">Save Office Order as Draft</button>
+  </form>
+  <div class="procurement-table-heading"><div><div class="eyebrow">OFFICE ORDER REGISTER</div><h3>Office Orders</h3></div><span class="procurement-count">{{ office_orders|length }}</span></div>
+  {% if office_orders %}<div class="table-wrap"><table class="procurement-table"><thead><tr><th>Order number / subject</th><th>Date</th><th>Issued to</th><th>Status</th><th>Attachments</th><th>Actions</th></tr></thead><tbody>
+    {% for order in office_orders %}<tr><td><strong>{{ order.order_number }}</strong><small>{{ order.subject }}</small></td><td>{{ order.order_date }}</td><td>{{ order.issued_to or order.department or '—' }}</td><td><span class="status status-{{ order.status|lower|replace(' ', '-') }}">{{ order.status }}</span></td><td>{% if order.signed_document_path %}<a href="{{ url_for('inventory_procurement_file', entity_type='office_order', entity_id=order.id, file_kind='signed') }}">Signed document</a>{% else %}—{% endif %}</td><td><div class="procurement-action-stack"><a class="btn btn-outline btn-small" href="{{ url_for('inventory_office_order_print', office_order_id=order.id) }}" target="_blank" rel="noopener">Print / PDF</a>
+      {% if order.status == 'Draft' %}<form method="post" action="{{ url_for('inventory_office_order_action', office_order_id=order.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="submit"><button class="btn btn-primary btn-small">Submit</button></form>{% elif order.status == 'Submitted' %}<form method="post" action="{{ url_for('inventory_office_order_action', office_order_id=order.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="approve"><button class="btn btn-success btn-small">Approve</button></form><form method="post" action="{{ url_for('inventory_office_order_action', office_order_id=order.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reject"><button class="btn btn-quiet btn-small">Reject</button></form>{% elif order.status == 'Approved' %}<form method="post" action="{{ url_for('inventory_office_order_action', office_order_id=order.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="close"><button class="btn btn-quiet btn-small">Close</button></form>{% endif %}
+    </div></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state">No Office Orders have been created.</div>{% endif %}
+</section>
+
+<section class="panel procurement-panel procurement-section" id="purchase-orders">
+  <div class="panel-heading"><div><div class="eyebrow">SUPPLIER PROCUREMENT</div><h2>Create a Purchase Order</h2><p class="muted">Prepare a supplier-facing order. Approval and marking it as Sent happen as separate steps.</p></div></div>
+  {% if suppliers and stock_items %}
+  <form class="form-stack procurement-create-form" method="post" action="{{ url_for('inventory_purchase_order_create') }}" enctype="multipart/form-data" id="purchase-order-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="procurement-form-grid"><label>Supplier<select name="supplier_id" required><option value="">Choose a supplier</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}">{{ supplier.name }}{% if supplier.gstin %} · {{ supplier.gstin }}{% endif %}</option>{% endfor %}</select></label><label>Linked approved Office Order (optional)<select name="office_order_id"><option value="">No linked Office Order</option>{% for order in approved_office_orders %}<option value="{{ order.id }}">{{ order.order_number }} · {{ order.subject }}</option>{% endfor %}</select></label><label>PO date<input name="order_date" type="date" required value="{{ now_date }}"></label><label>Required delivery date<input name="delivery_date" type="date"></label><label class="procurement-span-2">Delivery location<input name="delivery_location" maxlength="500" placeholder="Office / campus delivery address"></label></div>
+    <div class="procurement-table-heading"><div><div class="eyebrow">ORDER LINES</div><h3>Items and pricing</h3><p class="muted">Only items from the inventory catalogue can be ordered. Add new catalogue items with zero stock in Inventory first.</p></div><button type="button" class="btn btn-outline btn-small" id="add-po-line">＋ Add item row</button></div>
+    <div class="table-wrap"><table class="procurement-table po-entry-table"><thead><tr><th>Inventory item</th><th>Description</th><th>Qty</th><th>Unit</th><th>Rate (₹)</th><th>Discount %</th><th>GST %</th><th></th></tr></thead><tbody id="po-lines">
+      <tr class="po-line-row"><td><select name="item_id" required><option value="">Choose item</option>{% for item in stock_items %}<option value="{{ item.id }}">{{ item.name }} · Stock {{ item.total_quantity }}</option>{% endfor %}</select></td><td><input name="description" maxlength="240" placeholder="Optional line description"></td><td><input name="quantity" type="number" min="1" max="100000" value="1" required></td><td><input name="unit" maxlength="20" value="Nos"></td><td><input name="unit_rate" type="number" min="0" step="0.01" value="0" required></td><td><input name="discount_percent" type="number" min="0" max="100" step="0.01" value="0"></td><td><input name="tax_percent" type="number" min="0" max="100" step="0.01" value="18"></td><td><button class="btn btn-quiet btn-small remove-po-line" type="button" aria-label="Remove item row" disabled>Remove</button></td></tr>
+    </tbody></table></div>
+    <div class="procurement-form-grid"><label>Payment terms<textarea name="payment_terms" rows="2" maxlength="1000" placeholder="e.g. Payment within 30 days of invoice"></textarea></label><label>Delivery terms<textarea name="delivery_terms" rows="2" maxlength="1000" placeholder="e.g. Delivery, installation and warranty terms"></textarea></label></div>
+    <label>Notes / special instructions<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+    <div class="procurement-form-grid"><label>Supplier quotation (optional)<input type="file" name="supplier_quotation" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip"></label><label>Signed Purchase Order (optional)<input type="file" name="signed_po" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip"></label></div>
+    <div class="procurement-note">The PO is saved as Draft. It does not add stock. Stock increases only when accepted quantities are recorded on a Goods Received Note.</div>
+    <button class="btn btn-primary" type="submit">Create Purchase Order</button>
+  </form>
+  {% elif not suppliers %}<div class="empty-state">Add at least one supplier before creating a Purchase Order.</div>{% else %}<div class="empty-state">Add items in Inventory first. Use zero opening quantity when the item is being created specifically for a future purchase.</div>{% endif %}
+
+  <div class="procurement-table-heading"><div><div class="eyebrow">PURCHASE REGISTER</div><h3>Purchase Orders</h3></div><span class="procurement-count">{{ purchase_orders|length }}</span></div>
+  {% if purchase_orders %}<div class="table-wrap"><table class="procurement-table"><thead><tr><th>PO number</th><th>Supplier</th><th>PO date</th><th>Amount</th><th>Status</th><th>Linked Office Order</th><th>Open</th></tr></thead><tbody>
+    {% for po in purchase_orders %}<tr><td><strong>{{ po.po_number }}</strong><small>Delivery: {{ po.delivery_date or 'Not set' }}</small></td><td>{{ po.supplier_name }}{% if po.item_summary %}<small>{{ po.item_summary }}</small>{% endif %}</td><td>{{ po.order_date }}</td><td>₹{{ '%.2f'|format(po.grand_total or 0) }}</td><td><span class="status status-{{ po.status|lower|replace(' ', '-') }}">{{ po.status }}</span></td><td>{{ po.office_order_number or '—' }}</td><td><a class="btn btn-outline btn-small" href="{{ url_for('inventory_purchase_order_detail', purchase_order_id=po.id) }}">View PO</a></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state">No Purchase Orders created yet.</div>{% endif %}
+</section>
+
+<section class="panel procurement-panel procurement-section" id="goods-received">
+  <div class="panel-heading"><div><div class="eyebrow">GOODS RECEIPT REGISTER</div><h2>Recent Goods Received Notes</h2><p class="muted">A GRN records quantities physically received, accepted and rejected against a Purchase Order.</p></div></div>
+  {% if recent_receipts %}<div class="table-wrap"><table class="procurement-table"><thead><tr><th>GRN number</th><th>Purchase Order</th><th>Supplier</th><th>Receipt date</th><th>Supplier challan</th><th>Attachment</th></tr></thead><tbody>
+    {% for grn in recent_receipts %}<tr><td><strong>{{ grn.grn_number }}</strong></td><td><a href="{{ url_for('inventory_purchase_order_detail', purchase_order_id=grn.purchase_order_id) }}">{{ grn.po_number }}</a></td><td>{{ grn.supplier_name }}{% if grn.item_summary %}<small>{{ grn.item_summary }}</small>{% endif %}</td><td>{{ grn.receipt_date }}</td><td>{{ grn.supplier_challan_number or '—' }}</td><td>{% if grn.challan_path %}<a href="{{ url_for('inventory_procurement_file', entity_type='goods_receipt', entity_id=grn.id, file_kind='challan') }}">View challan</a>{% else %}—{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state">No Goods Received Notes recorded yet. Open a sent Purchase Order to record a delivery.</div>{% endif %}
+</section>
+
+<section class="panel procurement-panel procurement-section" id="document-archive">
+  <div class="panel-heading"><div><div class="eyebrow">ATTACHMENT LIBRARY</div><h2>Procurement Document Archive</h2><p class="muted">Private files attached to Office Orders, Purchase Orders and Goods Received Notes.</p></div><span class="procurement-count">{{ document_archive|length }}</span></div>
+  {% if document_archive %}<div class="table-wrap"><table class="procurement-table"><thead><tr><th>Document</th><th>Reference</th><th>Original filename</th><th>Added</th><th>Open</th></tr></thead><tbody>
+    {% for document in document_archive %}<tr><td>{{ document.document_label }}</td><td><strong>{{ document.reference }}</strong></td><td>{{ document.name or 'Attachment' }}</td><td>{{ document.created_at }}</td><td><a href="{{ url_for('inventory_procurement_file', entity_type=document.entity_type, entity_id=document.entity_id, file_kind=document.file_kind) }}">Download</a></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state">No procurement attachments have been uploaded yet.</div>{% endif %}
+</section>
+
+<template id="po-line-template"><tr class="po-line-row"><td><select name="item_id" required><option value="">Choose item</option>{% for item in stock_items %}<option value="{{ item.id }}">{{ item.name }} · Stock {{ item.total_quantity }}</option>{% endfor %}</select></td><td><input name="description" maxlength="240" placeholder="Optional line description"></td><td><input name="quantity" type="number" min="1" max="100000" value="1" required></td><td><input name="unit" maxlength="20" value="Nos"></td><td><input name="unit_rate" type="number" min="0" step="0.01" value="0" required></td><td><input name="discount_percent" type="number" min="0" max="100" step="0.01" value="0"></td><td><input name="tax_percent" type="number" min="0" max="100" step="0.01" value="18"></td><td><button class="btn btn-quiet btn-small remove-po-line" type="button">Remove</button></td></tr></template>
+<script>
+(() => {
+  const add = document.getElementById('add-po-line');
+  const body = document.getElementById('po-lines');
+  const template = document.getElementById('po-line-template');
+  if (!add || !body || !template) return;
+  const updateRemove = () => {
+    const rows = [...body.querySelectorAll('.po-line-row')];
+    rows.forEach((row) => { const button = row.querySelector('.remove-po-line'); if (button) button.disabled = rows.length === 1; });
+  };
+  add.addEventListener('click', () => {
+    if (body.querySelectorAll('.po-line-row').length >= 40) return;
+    body.appendChild(template.content.cloneNode(true));
+    updateRemove();
+  });
+  body.addEventListener('click', (event) => {
+    const button = event.target.closest('.remove-po-line');
+    if (button && body.querySelectorAll('.po-line-row').length > 1) { button.closest('.po-line-row').remove(); updateRemove(); }
+  });
+  updateRemove();
+  const search = document.getElementById('procurement-search');
+  if (search) {
+    search.addEventListener('input', () => {
+      const query = search.value.trim().toLocaleLowerCase();
+      document.querySelectorAll('.procurement-page table tbody tr, .procurement-page .procurement-supplier-row').forEach((row) => {
+        row.hidden = Boolean(query) && !row.textContent.toLocaleLowerCase().includes(query);
+      });
+    });
+  }
+})();
+</script>
+</div>
+{% endblock %}

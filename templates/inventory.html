@@ -5,8 +5,9 @@
   <div>
     <div class="eyebrow">OFFICE RESOURCES</div>
     <h1>{% if manager_view %}Inventory Management{% else %}Request an Item{% endif %}</h1>
-    <p class="muted">{% if manager_view %}Manage the office item list, issue approved items and record returns.{% else %}Request the office items you need and track your requests and issued items.{% endif %}</p>
+    <p class="muted">{% if manager_view %}Manage stock, issue items, track returns and manage office procurement.{% else %}Request the office items you need and track your requests and issued items.{% endif %}</p>
   </div>
+  {% if manager_view %}<a class="btn btn-primary" href="{{ url_for('inventory_procurement_page') }}">Procurement &amp; Orders →</a>{% endif %}
 </div>
 
 {% if manager_view %}
@@ -24,7 +25,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Item name<input name="name" maxlength="100" placeholder="e.g. Wireless mouse" required></label>
       <label>Category<input name="category" maxlength="60" placeholder="e.g. IT equipment"></label>
-      <label>Total quantity<input name="total_quantity" type="number" min="1" max="100000" value="1" required></label>
+      <label>Opening stock quantity<input name="total_quantity" type="number" min="0" max="100000" value="1" required><small>Use 0 to add a catalogue item before ordering it from a supplier. A Goods Received Note adds accepted stock.</small></label>
       <button class="btn btn-primary" type="submit">＋ Add to inventory</button>
     </form>
   </section>
@@ -47,7 +48,7 @@
   {% if items %}<div class="table-wrap"><table class="inventory-table"><thead><tr><th>Item</th><th>Category</th><th>Total</th><th>Available</th><th>Assigned</th><th>Actions</th></tr></thead><tbody>
     {% for item in items %}<tr>
       <td><b>{{ item.name }}</b><small>Item #{{ item.id }}</small></td><td>{{ item.category or '—' }}</td><td>{{ item.total_quantity }}</td><td><span class="inventory-available">{{ item.available_quantity }}</span></td><td>{{ item.assigned_quantity }}</td>
-      <td><details class="inventory-edit"><summary class="btn btn-outline btn-small">Edit</summary><form method="post" action="{{ url_for('inventory_save_item') }}" class="inventory-row-edit"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="item_id" value="{{ item.id }}"><label>Name<input name="name" value="{{ item.name }}" maxlength="100" required></label><label>Category<input name="category" value="{{ item.category }}" maxlength="60"></label><label>Total quantity<input name="total_quantity" type="number" min="1" max="100000" value="{{ item.total_quantity }}" required></label><button class="btn btn-primary btn-small" type="submit">Save changes</button></form><form method="post" action="{{ url_for('inventory_archive_item', item_id=item.id) }}" onsubmit="return confirm('Remove this item from the active inventory list? Existing assignments will remain for returns.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-quiet btn-small" type="submit">Archive item</button></form></details></td>
+      <td><details class="inventory-edit"><summary class="btn btn-outline btn-small">Edit</summary><form method="post" action="{{ url_for('inventory_save_item') }}" class="inventory-row-edit"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="item_id" value="{{ item.id }}"><label>Name<input name="name" value="{{ item.name }}" maxlength="100" required></label><label>Category<input name="category" value="{{ item.category }}" maxlength="60"></label><label>Total quantity<input name="total_quantity" type="number" min="0" max="100000" value="{{ item.total_quantity }}" required></label><button class="btn btn-primary btn-small" type="submit">Save changes</button></form><form method="post" action="{{ url_for('inventory_archive_item', item_id=item.id) }}" onsubmit="return confirm('Remove this item from the active inventory list? Existing assignments will remain for returns.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-quiet btn-small" type="submit">Archive item</button></form></details></td>
     </tr>{% endfor %}
   </tbody></table></div>{% else %}<div class="empty-state">No items have been added yet. Add the first office item above.</div>{% endif %}
 </section>

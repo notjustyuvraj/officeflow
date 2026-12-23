@@ -19,6 +19,7 @@ import uuid
 import zipfile
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone as datetime_timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from email.message import EmailMessage
 from cryptography.fernet import Fernet, InvalidToken
 from functools import lru_cache, wraps
@@ -624,6 +625,252 @@ CREATE INDEX IF NOT EXISTS idx_inventory_assignments_item ON inventory_assignmen
 def ensure_inventory_schema(db) -> None:
     """Create the simple inventory, request and assignment tables on existing databases."""
     db.executescript(POSTGRES_INVENTORY_TABLES if DATABASE_URL else SQLITE_INVENTORY_TABLES)
+
+
+SQLITE_INVENTORY_PROCUREMENT_TABLES = """
+CREATE TABLE IF NOT EXISTS inventory_suppliers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    gstin TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    contact_person TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_suppliers_active ON inventory_suppliers(active, name);
+CREATE TABLE IF NOT EXISTS inventory_office_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_number TEXT NOT NULL UNIQUE,
+    subject TEXT NOT NULL,
+    purpose TEXT NOT NULL DEFAULT '',
+    issued_to TEXT NOT NULL DEFAULT '',
+    department TEXT NOT NULL DEFAULT '',
+    reference_request_id INTEGER REFERENCES inventory_requests(id) ON DELETE SET NULL,
+    order_date TEXT NOT NULL,
+    effective_date TEXT NOT NULL DEFAULT '',
+    authorised_signatory TEXT NOT NULL DEFAULT '',
+    remarks TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Draft',
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TEXT DEFAULT NULL,
+    rejected_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    rejected_at TEXT DEFAULT NULL,
+    closed_at TEXT DEFAULT NULL,
+    signed_document_name TEXT NOT NULL DEFAULT '',
+    signed_document_path TEXT NOT NULL DEFAULT '',
+    signed_document_type TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_office_orders_status ON inventory_office_orders(status, order_date DESC);
+CREATE TABLE IF NOT EXISTS inventory_purchase_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    po_number TEXT NOT NULL UNIQUE,
+    supplier_id INTEGER REFERENCES inventory_suppliers(id) ON DELETE SET NULL,
+    supplier_name TEXT NOT NULL,
+    supplier_gstin TEXT NOT NULL DEFAULT '',
+    supplier_address TEXT NOT NULL DEFAULT '',
+    supplier_contact TEXT NOT NULL DEFAULT '',
+    supplier_email TEXT NOT NULL DEFAULT '',
+    supplier_phone TEXT NOT NULL DEFAULT '',
+    office_order_id INTEGER REFERENCES inventory_office_orders(id) ON DELETE SET NULL,
+    order_date TEXT NOT NULL,
+    delivery_date TEXT NOT NULL DEFAULT '',
+    delivery_location TEXT NOT NULL DEFAULT '',
+    payment_terms TEXT NOT NULL DEFAULT '',
+    delivery_terms TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Draft',
+    subtotal REAL NOT NULL DEFAULT 0,
+    tax_total REAL NOT NULL DEFAULT 0,
+    grand_total REAL NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TEXT DEFAULT NULL,
+    sent_at TEXT DEFAULT NULL,
+    quotation_name TEXT NOT NULL DEFAULT '',
+    quotation_path TEXT NOT NULL DEFAULT '',
+    quotation_type TEXT NOT NULL DEFAULT '',
+    signed_po_name TEXT NOT NULL DEFAULT '',
+    signed_po_path TEXT NOT NULL DEFAULT '',
+    signed_po_type TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_purchase_orders_status ON inventory_purchase_orders(status, order_date DESC);
+CREATE INDEX IF NOT EXISTS idx_inventory_purchase_orders_supplier ON inventory_purchase_orders(supplier_id, order_date DESC);
+CREATE TABLE IF NOT EXISTS inventory_purchase_order_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    purchase_order_id INTEGER NOT NULL REFERENCES inventory_purchase_orders(id) ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES inventory_items(id) ON DELETE RESTRICT,
+    description TEXT NOT NULL DEFAULT '',
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    received_quantity INTEGER NOT NULL DEFAULT 0 CHECK(received_quantity >= 0 AND received_quantity <= quantity),
+    unit TEXT NOT NULL DEFAULT 'Nos',
+    unit_rate REAL NOT NULL DEFAULT 0 CHECK(unit_rate >= 0),
+    discount_percent REAL NOT NULL DEFAULT 0 CHECK(discount_percent >= 0 AND discount_percent <= 100),
+    tax_percent REAL NOT NULL DEFAULT 0 CHECK(tax_percent >= 0 AND tax_percent <= 100),
+    taxable_amount REAL NOT NULL DEFAULT 0,
+    tax_amount REAL NOT NULL DEFAULT 0,
+    line_total REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_po_items_order ON inventory_purchase_order_items(purchase_order_id, id);
+CREATE TABLE IF NOT EXISTS inventory_goods_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    grn_number TEXT NOT NULL UNIQUE,
+    purchase_order_id INTEGER NOT NULL REFERENCES inventory_purchase_orders(id) ON DELETE RESTRICT,
+    receipt_date TEXT NOT NULL,
+    supplier_challan_number TEXT NOT NULL DEFAULT '',
+    received_by TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    challan_name TEXT NOT NULL DEFAULT '',
+    challan_path TEXT NOT NULL DEFAULT '',
+    challan_type TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_grn_po ON inventory_goods_receipts(purchase_order_id, receipt_date DESC);
+CREATE TABLE IF NOT EXISTS inventory_goods_receipt_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    goods_receipt_id INTEGER NOT NULL REFERENCES inventory_goods_receipts(id) ON DELETE CASCADE,
+    purchase_order_item_id INTEGER NOT NULL REFERENCES inventory_purchase_order_items(id) ON DELETE RESTRICT,
+    quantity_received INTEGER NOT NULL CHECK(quantity_received > 0),
+    quantity_accepted INTEGER NOT NULL CHECK(quantity_accepted >= 0 AND quantity_accepted <= quantity_received),
+    quantity_rejected INTEGER NOT NULL CHECK(quantity_rejected >= 0),
+    rejection_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_grn_items_receipt ON inventory_goods_receipt_items(goods_receipt_id, id);
+"""
+
+POSTGRES_INVENTORY_PROCUREMENT_TABLES = """
+CREATE TABLE IF NOT EXISTS inventory_suppliers (
+    id BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    gstin TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    contact_person TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_suppliers_active ON inventory_suppliers(active, name);
+CREATE TABLE IF NOT EXISTS inventory_office_orders (
+    id BIGSERIAL PRIMARY KEY,
+    order_number TEXT NOT NULL UNIQUE,
+    subject TEXT NOT NULL,
+    purpose TEXT NOT NULL DEFAULT '',
+    issued_to TEXT NOT NULL DEFAULT '',
+    department TEXT NOT NULL DEFAULT '',
+    reference_request_id BIGINT REFERENCES inventory_requests(id) ON DELETE SET NULL,
+    order_date TEXT NOT NULL,
+    effective_date TEXT NOT NULL DEFAULT '',
+    authorised_signatory TEXT NOT NULL DEFAULT '',
+    remarks TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Draft',
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    approved_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TEXT DEFAULT NULL,
+    rejected_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    rejected_at TEXT DEFAULT NULL,
+    closed_at TEXT DEFAULT NULL,
+    signed_document_name TEXT NOT NULL DEFAULT '',
+    signed_document_path TEXT NOT NULL DEFAULT '',
+    signed_document_type TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_office_orders_status ON inventory_office_orders(status, order_date DESC);
+CREATE TABLE IF NOT EXISTS inventory_purchase_orders (
+    id BIGSERIAL PRIMARY KEY,
+    po_number TEXT NOT NULL UNIQUE,
+    supplier_id BIGINT REFERENCES inventory_suppliers(id) ON DELETE SET NULL,
+    supplier_name TEXT NOT NULL,
+    supplier_gstin TEXT NOT NULL DEFAULT '',
+    supplier_address TEXT NOT NULL DEFAULT '',
+    supplier_contact TEXT NOT NULL DEFAULT '',
+    supplier_email TEXT NOT NULL DEFAULT '',
+    supplier_phone TEXT NOT NULL DEFAULT '',
+    office_order_id BIGINT REFERENCES inventory_office_orders(id) ON DELETE SET NULL,
+    order_date TEXT NOT NULL,
+    delivery_date TEXT NOT NULL DEFAULT '',
+    delivery_location TEXT NOT NULL DEFAULT '',
+    payment_terms TEXT NOT NULL DEFAULT '',
+    delivery_terms TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Draft',
+    subtotal NUMERIC(14,2) NOT NULL DEFAULT 0,
+    tax_total NUMERIC(14,2) NOT NULL DEFAULT 0,
+    grand_total NUMERIC(14,2) NOT NULL DEFAULT 0,
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    approved_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TEXT DEFAULT NULL,
+    sent_at TEXT DEFAULT NULL,
+    quotation_name TEXT NOT NULL DEFAULT '',
+    quotation_path TEXT NOT NULL DEFAULT '',
+    quotation_type TEXT NOT NULL DEFAULT '',
+    signed_po_name TEXT NOT NULL DEFAULT '',
+    signed_po_path TEXT NOT NULL DEFAULT '',
+    signed_po_type TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_purchase_orders_status ON inventory_purchase_orders(status, order_date DESC);
+CREATE INDEX IF NOT EXISTS idx_inventory_purchase_orders_supplier ON inventory_purchase_orders(supplier_id, order_date DESC);
+CREATE TABLE IF NOT EXISTS inventory_purchase_order_items (
+    id BIGSERIAL PRIMARY KEY,
+    purchase_order_id BIGINT NOT NULL REFERENCES inventory_purchase_orders(id) ON DELETE CASCADE,
+    item_id BIGINT NOT NULL REFERENCES inventory_items(id) ON DELETE RESTRICT,
+    description TEXT NOT NULL DEFAULT '',
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    received_quantity INTEGER NOT NULL DEFAULT 0 CHECK(received_quantity >= 0 AND received_quantity <= quantity),
+    unit TEXT NOT NULL DEFAULT 'Nos',
+    unit_rate NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(unit_rate >= 0),
+    discount_percent NUMERIC(5,2) NOT NULL DEFAULT 0 CHECK(discount_percent >= 0 AND discount_percent <= 100),
+    tax_percent NUMERIC(5,2) NOT NULL DEFAULT 0 CHECK(tax_percent >= 0 AND tax_percent <= 100),
+    taxable_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+    tax_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+    line_total NUMERIC(14,2) NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_po_items_order ON inventory_purchase_order_items(purchase_order_id, id);
+CREATE TABLE IF NOT EXISTS inventory_goods_receipts (
+    id BIGSERIAL PRIMARY KEY,
+    grn_number TEXT NOT NULL UNIQUE,
+    purchase_order_id BIGINT NOT NULL REFERENCES inventory_purchase_orders(id) ON DELETE RESTRICT,
+    receipt_date TEXT NOT NULL,
+    supplier_challan_number TEXT NOT NULL DEFAULT '',
+    received_by TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    challan_name TEXT NOT NULL DEFAULT '',
+    challan_path TEXT NOT NULL DEFAULT '',
+    challan_type TEXT NOT NULL DEFAULT '',
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_grn_po ON inventory_goods_receipts(purchase_order_id, receipt_date DESC);
+CREATE TABLE IF NOT EXISTS inventory_goods_receipt_items (
+    id BIGSERIAL PRIMARY KEY,
+    goods_receipt_id BIGINT NOT NULL REFERENCES inventory_goods_receipts(id) ON DELETE CASCADE,
+    purchase_order_item_id BIGINT NOT NULL REFERENCES inventory_purchase_order_items(id) ON DELETE RESTRICT,
+    quantity_received INTEGER NOT NULL CHECK(quantity_received > 0),
+    quantity_accepted INTEGER NOT NULL CHECK(quantity_accepted >= 0 AND quantity_accepted <= quantity_received),
+    quantity_rejected INTEGER NOT NULL CHECK(quantity_rejected >= 0),
+    rejection_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_grn_items_receipt ON inventory_goods_receipt_items(goods_receipt_id, id);
+"""
+
+
+def ensure_inventory_procurement_schema(db) -> None:
+    """Create supplier, Office Order, Purchase Order and GRN tables."""
+    db.executescript(POSTGRES_INVENTORY_PROCUREMENT_TABLES if DATABASE_URL else SQLITE_INVENTORY_PROCUREMENT_TABLES)
 
 
 class PostgresConnection:
@@ -2126,6 +2373,7 @@ def init_db() -> None:
         ensure_startup_profile_schema(db)
         ensure_intern_profile_schema(db)
         ensure_inventory_schema(db)
+        ensure_inventory_procurement_schema(db)
         ensure_extended_schema(db)
         ensure_performance_indexes(db)
     if not DATABASE_URL:
@@ -2429,6 +2677,64 @@ def store_meeting_attachments(db, meeting_id: int) -> None:
             "INSERT INTO meeting_attachments (meeting_id, upload_name, stored_name, created_at) VALUES (?, ?, ?, ?)",
             (meeting_id, upload_name, stored_name, now_text()),
         )
+
+
+
+def store_procurement_upload(file_storage, folder: str) -> tuple[str, str, str]:
+    """Validate and persist a private procurement document in Supabase or local uploads."""
+    original = secure_filename(file_storage.filename or "")
+    if not original or not allowed_file(original):
+        raise ValueError("Use a supported PDF, Office document, image, text, CSV or ZIP file.")
+    content = file_storage.read(MAX_UPLOAD_BYTES + 1)
+    if not content:
+        raise ValueError("The selected attachment is empty.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise ValueError("Procurement attachments must be 10 MB or smaller.")
+    suffix = Path(original).suffix.lower()
+    stored_name = f"procurement-{uuid.uuid4().hex}{suffix}"
+    content_type = file_storage.mimetype or mimetypes.guess_type(original)[0] or "application/octet-stream"
+    if DATABASE_URL:
+        stored_path = f"inventory_procurement/{folder}/{stored_name}"
+        storage_upload(stored_path, content, content_type)
+    else:
+        stored_path = stored_name
+        (UPLOAD_DIR / stored_name).write_bytes(content)
+    return original, stored_path, content_type
+
+
+def procurement_financial_year(value: str | None = None) -> str:
+    try:
+        selected = date.fromisoformat(value) if value else now_dt().date()
+    except ValueError:
+        selected = now_dt().date()
+    start_year = selected.year if selected.month >= 4 else selected.year - 1
+    return f"{start_year}-{str(start_year + 1)[-2:]}"
+
+
+def procurement_number(kind: str, year: str, record_id: int) -> str:
+    prefix = {"office_order": "OO", "purchase_order": "PO", "goods_receipt": "GRN"}[kind]
+    return f"NFED/{prefix}/{year}/{int(record_id):05d}"
+
+
+def procurement_money(value) -> Decimal:
+    try:
+        amount = Decimal(str(value or "0").strip())
+    except (InvalidOperation, ValueError):
+        raise ValueError("Enter valid numeric amounts for the Purchase Order.")
+    if not amount.is_finite() or amount < 0 or amount > Decimal("1000000000"):
+        raise ValueError("Amounts must be between 0 and 1,000,000,000.")
+    return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def procurement_valid_date(value: str, label: str, allow_blank: bool = False) -> str:
+    value = (value or "").strip()
+    if not value and allow_blank:
+        return ""
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"Enter a valid {label}.")
+    return value
 
 
 def ics_escape(value: str) -> str:
@@ -5768,8 +6074,8 @@ def inventory_save_item():
         total_quantity = int(request.form.get("total_quantity", ""))
     except (TypeError, ValueError):
         total_quantity = -1
-    if not name or len(name) > 100 or len(category) > 60 or total_quantity < 1 or total_quantity > 100000:
-        flash("Enter an item name and a valid total quantity (1–100000).", "error")
+    if not name or len(name) > 100 or len(category) > 60 or total_quantity < 0 or total_quantity > 100000:
+        flash("Enter an item name and a valid total quantity (0–100000).", "error")
         return redirect(url_for("inventory_page"))
     try:
         with db_session() as db:
@@ -5997,6 +6303,568 @@ def inventory_return_assignment(assignment_id: int):
     return redirect(url_for("inventory_page"))
 
 
+@app.get("/inventory/procurement")
+@inventory_manager_required
+def inventory_procurement_page():
+    with db_session() as db:
+        suppliers = db.execute("SELECT * FROM inventory_suppliers WHERE active=1 ORDER BY name").fetchall()
+        office_orders = db.execute(
+            "SELECT o.*, u.full_name AS creator_name, a.full_name AS approver_name "
+            "FROM inventory_office_orders o LEFT JOIN users u ON u.id=o.created_by "
+            "LEFT JOIN users a ON a.id=o.approved_by ORDER BY o.created_at DESC LIMIT 100"
+        ).fetchall()
+        purchase_orders_raw = db.execute(
+            "SELECT p.*, s.name AS supplier_label, o.order_number AS office_order_number "
+            "FROM inventory_purchase_orders p LEFT JOIN inventory_suppliers s ON s.id=p.supplier_id "
+            "LEFT JOIN inventory_office_orders o ON o.id=p.office_order_id "
+            "ORDER BY p.created_at DESC LIMIT 100"
+        ).fetchall()
+        purchase_order_ids = [int(row["id"]) for row in purchase_orders_raw]
+        po_item_labels = {}
+        if purchase_order_ids:
+            placeholders = ",".join("?" for _ in purchase_order_ids)
+            po_item_rows = db.execute(
+                "SELECT l.purchase_order_id, i.name FROM inventory_purchase_order_items l "
+                "JOIN inventory_items i ON i.id=l.item_id "
+                f"WHERE l.purchase_order_id IN ({placeholders}) ORDER BY l.purchase_order_id, l.id",
+                tuple(purchase_order_ids),
+            ).fetchall()
+            for item_row in po_item_rows:
+                po_item_labels.setdefault(item_row["purchase_order_id"], []).append(item_row["name"])
+        purchase_orders = []
+        for po_row in purchase_orders_raw:
+            po_view = dict(po_row)
+            po_view["item_summary"] = ", ".join(po_item_labels.get(po_row["id"], []))
+            purchase_orders.append(po_view)
+        recent_receipts_raw = db.execute(
+            "SELECT g.*, p.po_number, p.supplier_name FROM inventory_goods_receipts g "
+            "JOIN inventory_purchase_orders p ON p.id=g.purchase_order_id "
+            "ORDER BY g.created_at DESC LIMIT 30"
+        ).fetchall()
+        receipt_ids = [int(row["id"]) for row in recent_receipts_raw]
+        receipt_item_labels = {}
+        if receipt_ids:
+            placeholders = ",".join("?" for _ in receipt_ids)
+            receipt_item_rows = db.execute(
+                "SELECT x.goods_receipt_id, i.name FROM inventory_goods_receipt_items x "
+                "JOIN inventory_purchase_order_items l ON l.id=x.purchase_order_item_id "
+                "JOIN inventory_items i ON i.id=l.item_id "
+                f"WHERE x.goods_receipt_id IN ({placeholders}) ORDER BY x.goods_receipt_id, x.id",
+                tuple(receipt_ids),
+            ).fetchall()
+            for item_row in receipt_item_rows:
+                receipt_item_labels.setdefault(item_row["goods_receipt_id"], []).append(item_row["name"])
+        recent_receipts = []
+        for receipt_row in recent_receipts_raw:
+            receipt_view = dict(receipt_row)
+            receipt_view["item_summary"] = ", ".join(receipt_item_labels.get(receipt_row["id"], []))
+            recent_receipts.append(receipt_view)
+        document_archive = []
+        for order_row in office_orders:
+            if order_row["signed_document_path"]:
+                document_archive.append({"document_label": "Signed Office Order", "reference": order_row["order_number"], "name": order_row["signed_document_name"], "created_at": order_row["created_at"], "entity_type": "office_order", "entity_id": order_row["id"], "file_kind": "signed"})
+        for po_row in purchase_orders:
+            if po_row["quotation_path"]:
+                document_archive.append({"document_label": "Supplier quotation", "reference": po_row["po_number"], "name": po_row["quotation_name"], "created_at": po_row["created_at"], "entity_type": "purchase_order", "entity_id": po_row["id"], "file_kind": "quotation"})
+            if po_row["signed_po_path"]:
+                document_archive.append({"document_label": "Signed Purchase Order", "reference": po_row["po_number"], "name": po_row["signed_po_name"], "created_at": po_row["created_at"], "entity_type": "purchase_order", "entity_id": po_row["id"], "file_kind": "signed"})
+        all_receipt_docs = db.execute(
+            "SELECT g.id, g.grn_number, g.challan_name, g.challan_path, g.created_at "
+            "FROM inventory_goods_receipts g WHERE COALESCE(g.challan_path, '')<>'' ORDER BY g.created_at DESC LIMIT 100"
+        ).fetchall()
+        for receipt_doc in all_receipt_docs:
+            document_archive.append({"document_label": "Supplier challan / delivery note", "reference": receipt_doc["grn_number"], "name": receipt_doc["challan_name"], "created_at": receipt_doc["created_at"], "entity_type": "goods_receipt", "entity_id": receipt_doc["id"], "file_kind": "challan"})
+        document_archive.sort(key=lambda entry: entry["created_at"] or "", reverse=True)
+        stock_items = db.execute("SELECT id, name, category, total_quantity, available_quantity FROM inventory_items WHERE active=1 ORDER BY name").fetchall()
+        request_rows = db.execute(
+            "SELECT r.id, r.quantity, r.reason, i.name AS item_name, u.full_name AS requester_name "
+            "FROM inventory_requests r JOIN inventory_items i ON i.id=r.item_id "
+            "JOIN users u ON u.id=r.requester_id WHERE r.status='Pending' ORDER BY r.created_at DESC"
+        ).fetchall()
+        approved_office_orders = db.execute(
+            "SELECT id, order_number, subject FROM inventory_office_orders WHERE status='Approved' ORDER BY order_date DESC, id DESC"
+        ).fetchall()
+        metrics = {
+            "suppliers": len(suppliers),
+            "draft_office_orders": sum(1 for row in office_orders if row["status"] in {"Draft", "Submitted"}),
+            "open_purchase_orders": sum(1 for row in purchase_orders if row["status"] in {"Approved", "Sent", "Partially Received"}),
+            "receipts": len(recent_receipts),
+        }
+    return render_template(
+        "inventory_procurement.html", suppliers=suppliers, office_orders=office_orders,
+        purchase_orders=purchase_orders, recent_receipts=recent_receipts, document_archive=document_archive, stock_items=stock_items,
+        request_rows=request_rows, approved_office_orders=approved_office_orders, metrics=metrics,
+        now_date=today_text(),
+    )
+
+
+@app.get("/inventory/procurement/export.csv")
+@inventory_manager_required
+def inventory_procurement_export():
+    export_type = request.args.get("type", "purchase_orders").strip().lower()
+    if export_type == "office_orders":
+        with db_session() as db:
+            rows = db.execute(
+                "SELECT o.order_number, o.order_date, o.effective_date, o.subject, o.issued_to, o.department, "
+                "o.status, u.full_name AS created_by_name, a.full_name AS approved_by_name "
+                "FROM inventory_office_orders o LEFT JOIN users u ON u.id=o.created_by "
+                "LEFT JOIN users a ON a.id=o.approved_by ORDER BY o.order_date DESC, o.id DESC"
+            ).fetchall()
+        headers = ["Office Order No.", "Order Date", "Effective Date", "Subject", "Issued To", "Department", "Status", "Created By", "Approved By"]
+        data = [(row["order_number"], row["order_date"], row["effective_date"], row["subject"], row["issued_to"], row["department"], row["status"], row["created_by_name"], row["approved_by_name"]) for row in rows]
+        filename = "nfed-office-orders.csv"
+    elif export_type == "goods_received":
+        with db_session() as db:
+            rows = db.execute(
+                "SELECT g.grn_number, g.receipt_date, p.po_number, p.supplier_name, g.supplier_challan_number, "
+                "g.received_by, u.full_name AS recorded_by, "
+                "COALESCE((SELECT SUM(x.quantity_received) FROM inventory_goods_receipt_items x WHERE x.goods_receipt_id=g.id), 0) AS quantity_received, "
+                "COALESCE((SELECT SUM(x.quantity_accepted) FROM inventory_goods_receipt_items x WHERE x.goods_receipt_id=g.id), 0) AS quantity_accepted, "
+                "COALESCE((SELECT SUM(x.quantity_rejected) FROM inventory_goods_receipt_items x WHERE x.goods_receipt_id=g.id), 0) AS quantity_rejected "
+                "FROM inventory_goods_receipts g JOIN inventory_purchase_orders p ON p.id=g.purchase_order_id "
+                "LEFT JOIN users u ON u.id=g.created_by ORDER BY g.receipt_date DESC, g.id DESC"
+            ).fetchall()
+        headers = ["GRN No.", "Receipt Date", "PO No.", "Supplier", "Supplier Challan", "Received By", "Recorded By", "Qty Received", "Qty Accepted", "Qty Rejected"]
+        data = [(row["grn_number"], row["receipt_date"], row["po_number"], row["supplier_name"], row["supplier_challan_number"], row["received_by"], row["recorded_by"], row["quantity_received"], row["quantity_accepted"], row["quantity_rejected"]) for row in rows]
+        filename = "nfed-goods-received-register.csv"
+    elif export_type == "purchase_orders":
+        with db_session() as db:
+            rows = db.execute(
+                "SELECT p.po_number, p.order_date, p.delivery_date, p.supplier_name, p.supplier_gstin, "
+                "o.order_number AS office_order_number, p.subtotal, p.tax_total, p.grand_total, p.status, "
+                "u.full_name AS created_by_name, a.full_name AS approved_by_name "
+                "FROM inventory_purchase_orders p LEFT JOIN inventory_office_orders o ON o.id=p.office_order_id "
+                "LEFT JOIN users u ON u.id=p.created_by LEFT JOIN users a ON a.id=p.approved_by "
+                "ORDER BY p.order_date DESC, p.id DESC"
+            ).fetchall()
+        headers = ["PO No.", "PO Date", "Required Delivery Date", "Supplier", "Supplier GSTIN", "Office Order No.", "Subtotal after Discount (INR)", "Tax Total (INR)", "Grand Total (INR)", "Status", "Created By", "Approved By"]
+        data = [(row["po_number"], row["order_date"], row["delivery_date"], row["supplier_name"], row["supplier_gstin"], row["office_order_number"], row["subtotal"], row["tax_total"], row["grand_total"], row["status"], row["created_by_name"], row["approved_by_name"]) for row in rows]
+        filename = "nfed-purchase-order-register.csv"
+    else:
+        abort(400)
+
+    # Protect spreadsheet users from cells being interpreted as formulas.
+    safe_data = []
+    for row in data:
+        safe_row = []
+        for value in row:
+            if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+                value = "'" + value
+            safe_row.append(value)
+        safe_data.append(tuple(safe_row))
+    response = csv_response(filename, headers, safe_data)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.post("/inventory/procurement/suppliers/new")
+@inventory_manager_required
+def inventory_supplier_create():
+    name = request.form.get("name", "").strip()
+    gstin = request.form.get("gstin", "").strip().upper()
+    address = request.form.get("address", "").strip()
+    contact = request.form.get("contact_person", "").strip()
+    email = request.form.get("email", "").strip()
+    phone = request.form.get("phone", "").strip()
+    if not name or len(name) > 160 or len(gstin) > 15 or len(address) > 1000 or len(contact) > 120 or len(email) > 160 or len(phone) > 30:
+        flash("Enter a supplier name and keep supplier details within the displayed limits.", "error")
+        return redirect(url_for("inventory_procurement_page") + "#suppliers")
+    if gstin and not re.fullmatch(r"[0-9A-Z]{15}", gstin):
+        flash("Enter a valid 15-character GSTIN, or leave it blank.", "error")
+        return redirect(url_for("inventory_procurement_page") + "#suppliers")
+    if email and ("@" not in email or len(email) > 160):
+        flash("Enter a valid supplier email address.", "error")
+        return redirect(url_for("inventory_procurement_page") + "#suppliers")
+    with db_session() as db:
+        cursor = db.execute(
+            "INSERT INTO inventory_suppliers (name, gstin, address, contact_person, email, phone, active, created_by, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?) RETURNING id",
+            (name, gstin, address, contact, email, phone, g.user["id"], now_text(), now_text()),
+        )
+        supplier_id = cursor.fetchone()["id"]
+        insert_audit(db, "inventory_supplier_created", "inventory_supplier", supplier_id, {"name": name}, actor_id=g.user["id"], actor_role=g.user["role"])
+    flash("Supplier added to the procurement directory.", "success")
+    return redirect(url_for("inventory_procurement_page") + "#suppliers")
+
+
+@app.post("/inventory/procurement/office-orders/new")
+@inventory_manager_required
+def inventory_office_order_create():
+    subject = request.form.get("subject", "").strip()
+    purpose = request.form.get("purpose", "").strip()
+    issued_to = request.form.get("issued_to", "").strip()
+    department = request.form.get("department", "").strip()
+    signatory = request.form.get("authorised_signatory", "").strip()
+    remarks = request.form.get("remarks", "").strip()
+    try:
+        order_date = procurement_valid_date(request.form.get("order_date", ""), "Office Order date")
+        effective_date = procurement_valid_date(request.form.get("effective_date", ""), "effective date", allow_blank=True)
+        request_id_raw = request.form.get("reference_request_id", "").strip()
+        reference_request_id = int(request_id_raw) if request_id_raw else None
+        if not subject or len(subject) > 220 or len(purpose) > 2000 or len(issued_to) > 180 or len(department) > 120 or len(signatory) > 160 or len(remarks) > 2000:
+            raise ValueError("Complete the Office Order subject and keep all fields within the displayed limits.")
+        if reference_request_id is not None:
+            with db_session() as db:
+                if not db.execute("SELECT id FROM inventory_requests WHERE id=?", (reference_request_id,)).fetchone():
+                    raise ValueError("The selected inventory request no longer exists.")
+        document = request.files.get("signed_document")
+        upload = store_procurement_upload(document, "office_orders") if document and document.filename else ("", "", "")
+        with db_session() as db:
+            cursor = db.execute(
+                "INSERT INTO inventory_office_orders (order_number, subject, purpose, issued_to, department, reference_request_id, order_date, effective_date, authorised_signatory, remarks, status, created_by, signed_document_name, signed_document_path, signed_document_type, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft', ?, ?, ?, ?, ?, ?) RETURNING id",
+                (f"TEMP-{uuid.uuid4().hex}", subject, purpose, issued_to, department, reference_request_id, order_date, effective_date, signatory, remarks, g.user["id"], upload[0], upload[1], upload[2], now_text(), now_text()),
+            )
+            office_order_id = cursor.fetchone()["id"]
+            number = procurement_number("office_order", procurement_financial_year(order_date), office_order_id)
+            db.execute("UPDATE inventory_office_orders SET order_number=? WHERE id=?", (number, office_order_id))
+            insert_audit(db, "inventory_office_order_created", "inventory_office_order", office_order_id, {"order_number": number, "subject": subject}, actor_id=g.user["id"], actor_role=g.user["role"])
+        flash(f"Office Order {number} saved as Draft. Submit it for approval when ready.", "success")
+    except (ValueError, TypeError) as exc:
+        flash(str(exc), "error")
+    except Exception:
+        app.logger.exception("Office Order creation failed")
+        flash("The Office Order could not be saved. Check the attachment and try again.", "error")
+    return redirect(url_for("inventory_procurement_page") + "#office-orders")
+
+
+@app.post("/inventory/procurement/office-orders/<int:office_order_id>/action")
+@inventory_manager_required
+def inventory_office_order_action(office_order_id: int):
+    action = request.form.get("action", "").strip().lower()
+    transitions = {
+        "submit": ("Draft", "Submitted"),
+        "approve": ("Submitted", "Approved"),
+        "reject": ("Submitted", "Rejected"),
+        "close": ("Approved", "Closed"),
+    }
+    if action not in transitions:
+        abort(400)
+    with db_session() as db:
+        office_order = db.execute("SELECT * FROM inventory_office_orders WHERE id=?", (office_order_id,)).fetchone()
+        if not office_order:
+            abort(404)
+        old_status, new_status = transitions[action]
+        if office_order["status"] != old_status:
+            flash(f"This Office Order is {office_order['status']}; it cannot be {action}d from that status.", "error")
+            return redirect(url_for("inventory_procurement_page") + "#office-orders")
+        if action == "submit":
+            db.execute("UPDATE inventory_office_orders SET status='Submitted', updated_at=? WHERE id=? AND status='Draft'", (now_text(), office_order_id))
+        elif action == "approve":
+            db.execute("UPDATE inventory_office_orders SET status='Approved', approved_by=?, approved_at=?, updated_at=? WHERE id=? AND status='Submitted'", (g.user["id"], now_text(), now_text(), office_order_id))
+        elif action == "reject":
+            db.execute("UPDATE inventory_office_orders SET status='Rejected', rejected_by=?, rejected_at=?, updated_at=? WHERE id=? AND status='Submitted'", (g.user["id"], now_text(), now_text(), office_order_id))
+        else:
+            db.execute("UPDATE inventory_office_orders SET status='Closed', closed_at=?, updated_at=? WHERE id=? AND status='Approved'", (now_text(), now_text(), office_order_id))
+        audit_action = {"submit": "submitted", "approve": "approved", "reject": "rejected", "close": "closed"}[action]
+        insert_audit(db, f"inventory_office_order_{audit_action}", "inventory_office_order", office_order_id, {"from": old_status, "to": new_status}, actor_id=g.user["id"], actor_role=g.user["role"])
+    flash(f"Office Order {office_order['order_number']} is now {new_status}.", "success")
+    return redirect(url_for("inventory_procurement_page") + "#office-orders")
+
+
+@app.post("/inventory/procurement/purchase-orders/new")
+@inventory_manager_required
+def inventory_purchase_order_create():
+    try:
+        supplier_id = int(request.form.get("supplier_id", ""))
+        office_order_raw = request.form.get("office_order_id", "").strip()
+        office_order_id = int(office_order_raw) if office_order_raw else None
+        order_date = procurement_valid_date(request.form.get("order_date", ""), "Purchase Order date")
+        delivery_date = procurement_valid_date(request.form.get("delivery_date", ""), "required delivery date", allow_blank=True)
+        if delivery_date and delivery_date < order_date:
+            raise ValueError("Required delivery date cannot be earlier than the Purchase Order date.")
+        delivery_location = request.form.get("delivery_location", "").strip()
+        payment_terms = request.form.get("payment_terms", "").strip()
+        delivery_terms = request.form.get("delivery_terms", "").strip()
+        notes = request.form.get("notes", "").strip()
+        if len(delivery_location) > 500 or len(payment_terms) > 1000 or len(delivery_terms) > 1000 or len(notes) > 2000:
+            raise ValueError("One of the Purchase Order terms fields is too long.")
+        item_ids = request.form.getlist("item_id")
+        descriptions = request.form.getlist("description")
+        quantities = request.form.getlist("quantity")
+        units = request.form.getlist("unit")
+        rates = request.form.getlist("unit_rate")
+        discounts = request.form.getlist("discount_percent")
+        taxes = request.form.getlist("tax_percent")
+        line_inputs = []
+        count = max(map(len, (item_ids, descriptions, quantities, units, rates, discounts, taxes)), default=0)
+        subtotal_total = Decimal("0.00")
+        tax_total = Decimal("0.00")
+        for idx in range(count):
+            raw_item = item_ids[idx] if idx < len(item_ids) else ""
+            raw_desc = descriptions[idx] if idx < len(descriptions) else ""
+            raw_qty = quantities[idx] if idx < len(quantities) else ""
+            if not raw_item and not raw_qty and not raw_desc.strip():
+                continue
+            item_id = int(raw_item)
+            quantity = int(raw_qty)
+            unit = (units[idx] if idx < len(units) else "Nos").strip()[:20] or "Nos"
+            description = (raw_desc or "").strip()[:240]
+            rate = procurement_money(rates[idx] if idx < len(rates) else "0")
+            discount = procurement_money(discounts[idx] if idx < len(discounts) else "0")
+            tax = procurement_money(taxes[idx] if idx < len(taxes) else "0")
+            if quantity < 1 or quantity > 100000 or discount > 100 or tax > 100:
+                raise ValueError("Each Purchase Order row needs a quantity from 1–100000, discount up to 100% and tax up to 100%.")
+            taxable = (Decimal(quantity) * rate * (Decimal("1") - discount / Decimal("100"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            tax_amount = (taxable * tax / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            line_total = taxable + tax_amount
+            subtotal_total += taxable
+            tax_total += tax_amount
+            line_inputs.append({"item_id": item_id, "description": description, "quantity": quantity, "unit": unit, "unit_rate": rate, "discount_percent": discount, "tax_percent": tax, "taxable_amount": taxable, "tax_amount": tax_amount, "line_total": line_total})
+        if not line_inputs:
+            raise ValueError("Add at least one item row to the Purchase Order.")
+        if len(line_inputs) > 40:
+            raise ValueError("A Purchase Order can contain a maximum of 40 item rows.")
+        with db_session() as db:
+            supplier = db.execute("SELECT * FROM inventory_suppliers WHERE id=? AND active=1", (supplier_id,)).fetchone()
+            if not supplier:
+                raise ValueError("Choose an active supplier.")
+            if office_order_id is not None:
+                office_order = db.execute("SELECT id, order_number, status FROM inventory_office_orders WHERE id=?", (office_order_id,)).fetchone()
+                if not office_order or office_order["status"] != "Approved":
+                    raise ValueError("A linked Office Order must exist and be approved before the Purchase Order is created.")
+            valid_items = {}
+            for line in line_inputs:
+                item = db.execute("SELECT id, name FROM inventory_items WHERE id=? AND active=1", (line["item_id"],)).fetchone()
+                if not item:
+                    raise ValueError("Every Purchase Order row must use an active item from the inventory catalogue.")
+                valid_items[int(item["id"])] = item["name"]
+            quote_upload = request.files.get("supplier_quotation")
+            quote_saved = store_procurement_upload(quote_upload, "quotations") if quote_upload and quote_upload.filename else ("", "", "")
+            signed_upload = request.files.get("signed_po")
+            signed_saved = store_procurement_upload(signed_upload, "purchase_orders") if signed_upload and signed_upload.filename else ("", "", "")
+            cursor = db.execute(
+                "INSERT INTO inventory_purchase_orders (po_number, supplier_id, supplier_name, supplier_gstin, supplier_address, supplier_contact, supplier_email, supplier_phone, office_order_id, order_date, delivery_date, delivery_location, payment_terms, delivery_terms, notes, status, subtotal, tax_total, grand_total, created_by, quotation_name, quotation_path, quotation_type, signed_po_name, signed_po_path, signed_po_type, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                (f"TEMP-{uuid.uuid4().hex}", supplier["id"], supplier["name"], supplier["gstin"], supplier["address"], supplier["contact_person"], supplier["email"], supplier["phone"], office_order_id, order_date, delivery_date, delivery_location, payment_terms, delivery_terms, notes, float(subtotal_total), float(tax_total), float(subtotal_total + tax_total), g.user["id"], quote_saved[0], quote_saved[1], quote_saved[2], signed_saved[0], signed_saved[1], signed_saved[2], now_text(), now_text()),
+            )
+            purchase_order_id = cursor.fetchone()["id"]
+            number = procurement_number("purchase_order", procurement_financial_year(order_date), purchase_order_id)
+            db.execute("UPDATE inventory_purchase_orders SET po_number=? WHERE id=?", (number, purchase_order_id))
+            for line in line_inputs:
+                db.execute(
+                    "INSERT INTO inventory_purchase_order_items (purchase_order_id, item_id, description, quantity, received_quantity, unit, unit_rate, discount_percent, tax_percent, taxable_amount, tax_amount, line_total) "
+                    "VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
+                    (purchase_order_id, line["item_id"], line["description"] or valid_items[line["item_id"]], line["quantity"], line["unit"], float(line["unit_rate"]), float(line["discount_percent"]), float(line["tax_percent"]), float(line["taxable_amount"]), float(line["tax_amount"]), float(line["line_total"])),
+                )
+            insert_audit(db, "inventory_purchase_order_created", "inventory_purchase_order", purchase_order_id, {"po_number": number, "supplier": supplier["name"], "grand_total": str(subtotal_total + tax_total)}, actor_id=g.user["id"], actor_role=g.user["role"])
+        flash(f"Purchase Order {number} created as Draft. Review and approve it before sending it to the supplier.", "success")
+    except (ValueError, TypeError, InvalidOperation) as exc:
+        flash(str(exc), "error")
+    except Exception:
+        app.logger.exception("Purchase Order creation failed")
+        flash("The Purchase Order could not be saved. Check the details and attachments and try again.", "error")
+    return redirect(url_for("inventory_procurement_page") + "#purchase-orders")
+
+
+@app.get("/inventory/procurement/purchase-orders/<int:purchase_order_id>")
+@inventory_manager_required
+def inventory_purchase_order_detail(purchase_order_id: int):
+    with db_session() as db:
+        po = db.execute(
+            "SELECT p.*, o.order_number AS office_order_number FROM inventory_purchase_orders p "
+            "LEFT JOIN inventory_office_orders o ON o.id=p.office_order_id WHERE p.id=?",
+            (purchase_order_id,),
+        ).fetchone()
+        if not po:
+            abort(404)
+        lines = db.execute(
+            "SELECT l.*, i.name AS item_name, i.category AS item_category FROM inventory_purchase_order_items l "
+            "JOIN inventory_items i ON i.id=l.item_id WHERE l.purchase_order_id=? ORDER BY l.id",
+            (purchase_order_id,),
+        ).fetchall()
+        receipts = db.execute(
+            "SELECT g.*, u.full_name AS created_by_name FROM inventory_goods_receipts g LEFT JOIN users u ON u.id=g.created_by "
+            "WHERE g.purchase_order_id=? ORDER BY g.receipt_date DESC, g.id DESC", (purchase_order_id,)
+        ).fetchall()
+        receipt_lines = db.execute(
+            "SELECT x.*, l.item_id, i.name AS item_name, g.grn_number FROM inventory_goods_receipt_items x "
+            "JOIN inventory_purchase_order_items l ON l.id=x.purchase_order_item_id "
+            "JOIN inventory_items i ON i.id=l.item_id JOIN inventory_goods_receipts g ON g.id=x.goods_receipt_id "
+            "WHERE g.purchase_order_id=? ORDER BY g.receipt_date DESC, x.id DESC", (purchase_order_id,)
+        ).fetchall()
+    return render_template("inventory_purchase_order_detail.html", po=po, lines=lines, receipts=receipts, receipt_lines=receipt_lines, now_date=today_text())
+
+
+@app.post("/inventory/procurement/purchase-orders/<int:purchase_order_id>/action")
+@inventory_manager_required
+def inventory_purchase_order_action(purchase_order_id: int):
+    action = request.form.get("action", "").strip().lower()
+    if action not in {"approve", "send", "cancel"}:
+        abort(400)
+    with db_session() as db:
+        po = db.execute("SELECT * FROM inventory_purchase_orders WHERE id=?", (purchase_order_id,)).fetchone()
+        if not po:
+            abort(404)
+        if action == "approve":
+            if po["status"] != "Draft":
+                flash("Only a Draft Purchase Order can be approved.", "error")
+                return redirect(url_for("inventory_purchase_order_detail", purchase_order_id=purchase_order_id))
+            db.execute("UPDATE inventory_purchase_orders SET status='Approved', approved_by=?, approved_at=?, updated_at=? WHERE id=? AND status='Draft'", (g.user["id"], now_text(), now_text(), purchase_order_id))
+            new_status = "Approved"
+        elif action == "send":
+            if po["status"] != "Approved":
+                flash("Approve the Purchase Order before marking it as sent to the supplier.", "error")
+                return redirect(url_for("inventory_purchase_order_detail", purchase_order_id=purchase_order_id))
+            db.execute("UPDATE inventory_purchase_orders SET status='Sent', sent_at=?, updated_at=? WHERE id=? AND status='Approved'", (now_text(), now_text(), purchase_order_id))
+            new_status = "Sent"
+        else:
+            if po["status"] not in {"Draft", "Approved", "Sent"}:
+                flash("A Purchase Order with recorded receipts cannot be cancelled.", "error")
+                return redirect(url_for("inventory_purchase_order_detail", purchase_order_id=purchase_order_id))
+            db.execute("UPDATE inventory_purchase_orders SET status='Cancelled', updated_at=? WHERE id=?", (now_text(), purchase_order_id))
+            new_status = "Cancelled"
+        audit_action = {"approve": "approved", "send": "sent", "cancel": "cancelled"}[action]
+        insert_audit(db, f"inventory_purchase_order_{audit_action}", "inventory_purchase_order", purchase_order_id, {"status": new_status}, actor_id=g.user["id"], actor_role=g.user["role"])
+    flash(f"Purchase Order {po['po_number']} is now {new_status}.", "success")
+    return redirect(url_for("inventory_purchase_order_detail", purchase_order_id=purchase_order_id))
+
+
+@app.post("/inventory/procurement/purchase-orders/<int:purchase_order_id>/receipts/new")
+@inventory_manager_required
+def inventory_goods_receipt_create(purchase_order_id: int):
+    try:
+        receipt_date = procurement_valid_date(request.form.get("receipt_date", ""), "Goods Received Note date")
+        challan_number = request.form.get("supplier_challan_number", "").strip()[:100]
+        received_by = request.form.get("received_by", "").strip()[:160]
+        notes = request.form.get("notes", "").strip()[:1500]
+        receipt_inputs = []
+        with db_session() as db:
+            po = db.execute("SELECT * FROM inventory_purchase_orders WHERE id=?", (purchase_order_id,)).fetchone()
+            if not po:
+                abort(404)
+            if po["status"] not in {"Sent", "Partially Received"}:
+                raise ValueError("Goods can be received only against a Purchase Order marked Sent or Partially Received.")
+            lines = db.execute(
+                "SELECT l.*, i.name AS item_name FROM inventory_purchase_order_items l JOIN inventory_items i ON i.id=l.item_id "
+                "WHERE l.purchase_order_id=? ORDER BY l.id", (purchase_order_id,)
+            ).fetchall()
+            for line in lines:
+                raw_received = request.form.get(f"received_{line['id']}", "0").strip() or "0"
+                raw_accepted = request.form.get(f"accepted_{line['id']}", "0").strip() or "0"
+                quantity_received = int(raw_received)
+                quantity_accepted = int(raw_accepted)
+                remaining = int(line["quantity"]) - int(line["received_quantity"])
+                if quantity_received < 0 or quantity_accepted < 0 or quantity_accepted > quantity_received:
+                    raise ValueError(f"Enter valid received and accepted quantities for {line['item_name']}.")
+                if quantity_received > remaining:
+                    raise ValueError(f"Only {remaining} additional unit(s) of {line['item_name']} remain on this Purchase Order.")
+                if quantity_received == 0:
+                    continue
+                rejection_reason = request.form.get(f"rejection_{line['id']}", "").strip()[:500]
+                if quantity_accepted < quantity_received and not rejection_reason:
+                    raise ValueError(f"Add a rejection reason for the rejected {line['item_name']} quantity.")
+                if not db.execute("SELECT id FROM inventory_items WHERE id=? AND active=1", (line["item_id"],)).fetchone():
+                    raise ValueError(f"Inventory item {line['item_name']} is archived; activate it before receiving stock.")
+                receipt_inputs.append({"line_id": line["id"], "item_id": line["item_id"], "item_name": line["item_name"], "old_received": int(line["received_quantity"]), "received": quantity_received, "accepted": quantity_accepted, "rejected": quantity_received - quantity_accepted, "reason": rejection_reason})
+            if not receipt_inputs:
+                raise ValueError("Enter at least one quantity received on this Goods Received Note.")
+            challan_upload = request.files.get("supplier_challan")
+            challan_saved = store_procurement_upload(challan_upload, "goods_receipts") if challan_upload and challan_upload.filename else ("", "", "")
+            cursor = db.execute(
+                "INSERT INTO inventory_goods_receipts (grn_number, purchase_order_id, receipt_date, supplier_challan_number, received_by, notes, challan_name, challan_path, challan_type, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                (f"TEMP-{uuid.uuid4().hex}", purchase_order_id, receipt_date, challan_number, received_by, notes, challan_saved[0], challan_saved[1], challan_saved[2], g.user["id"], now_text()),
+            )
+            grn_id = cursor.fetchone()["id"]
+            grn_number = procurement_number("goods_receipt", procurement_financial_year(receipt_date), grn_id)
+            db.execute("UPDATE inventory_goods_receipts SET grn_number=? WHERE id=?", (grn_number, grn_id))
+            for received_line in receipt_inputs:
+                changed = db.execute(
+                    "UPDATE inventory_purchase_order_items SET received_quantity=received_quantity+? "
+                    "WHERE id=? AND received_quantity=? AND received_quantity+?<=quantity",
+                    (received_line["received"], received_line["line_id"], received_line["old_received"], received_line["received"]),
+                )
+                if changed.rowcount != 1:
+                    raise ValueError("This Purchase Order line changed while the receipt was being saved. Refresh and try again.")
+                db.execute(
+                    "INSERT INTO inventory_goods_receipt_items (goods_receipt_id, purchase_order_item_id, quantity_received, quantity_accepted, quantity_rejected, rejection_reason) VALUES (?, ?, ?, ?, ?, ?)",
+                    (grn_id, received_line["line_id"], received_line["received"], received_line["accepted"], received_line["rejected"], received_line["reason"]),
+                )
+                if received_line["accepted"]:
+                    stock_update = db.execute(
+                        "UPDATE inventory_items SET total_quantity=total_quantity+?, available_quantity=available_quantity+?, updated_at=? WHERE id=? AND active=1",
+                        (received_line["accepted"], received_line["accepted"], now_text(), received_line["item_id"]),
+                    )
+                    if stock_update.rowcount != 1:
+                        raise ValueError(f"Stock for {received_line['item_name']} could not be updated.")
+            po_totals = db.execute(
+                "SELECT SUM(quantity) AS ordered_total, SUM(received_quantity) AS received_total FROM inventory_purchase_order_items WHERE purchase_order_id=?",
+                (purchase_order_id,),
+            ).fetchone()
+            if int(po_totals["received_total"] or 0) >= int(po_totals["ordered_total"] or 0):
+                new_status = "Fully Received"
+            else:
+                new_status = "Partially Received"
+            db.execute("UPDATE inventory_purchase_orders SET status=?, updated_at=? WHERE id=?", (new_status, now_text(), purchase_order_id))
+            insert_audit(db, "inventory_goods_receipt_created", "inventory_goods_receipt", grn_id, {"grn_number": grn_number, "purchase_order_id": purchase_order_id, "accepted_quantity": sum(row["accepted"] for row in receipt_inputs), "rejected_quantity": sum(row["rejected"] for row in receipt_inputs)}, actor_id=g.user["id"], actor_role=g.user["role"])
+        flash(f"Goods Received Note {grn_number} saved. Accepted quantities have been added to stock; rejected quantities have not.", "success")
+    except (ValueError, TypeError) as exc:
+        flash(str(exc), "error")
+    except Exception:
+        app.logger.exception("Goods Received Note creation failed")
+        flash("The Goods Received Note could not be saved. Check the quantities and attachment and try again.", "error")
+    return redirect(url_for("inventory_purchase_order_detail", purchase_order_id=purchase_order_id) + "#receipts")
+
+
+@app.get("/inventory/procurement/files/<string:entity_type>/<int:entity_id>/<string:file_kind>")
+@inventory_manager_required
+def inventory_procurement_file(entity_type: str, entity_id: int, file_kind: str):
+    file_map = {
+        ("office_order", "signed"): ("inventory_office_orders", "signed_document_name", "signed_document_path", "signed_document_type"),
+        ("purchase_order", "quotation"): ("inventory_purchase_orders", "quotation_name", "quotation_path", "quotation_type"),
+        ("purchase_order", "signed"): ("inventory_purchase_orders", "signed_po_name", "signed_po_path", "signed_po_type"),
+        ("goods_receipt", "challan"): ("inventory_goods_receipts", "challan_name", "challan_path", "challan_type"),
+    }
+    config = file_map.get((entity_type, file_kind))
+    if not config:
+        abort(404)
+    table, name_col, path_col, type_col = config
+    with db_session() as db:
+        row = db.execute(f"SELECT {name_col}, {path_col}, {type_col} FROM {table} WHERE id=?", (entity_id,)).fetchone()
+    if not row or not row[path_col]:
+        abort(404)
+    try:
+        content = storage_download(row[path_col])
+    except FileNotFoundError:
+        abort(404)
+    except Exception:
+        app.logger.exception("Procurement attachment download failed for %s %s", entity_type, entity_id)
+        abort(404)
+    return send_file(BytesIO(content), as_attachment=True, download_name=row[name_col] or f"{entity_type}-{entity_id}-{file_kind}", mimetype=row[type_col] or "application/octet-stream")
+
+
+@app.get("/inventory/procurement/office-orders/<int:office_order_id>/print")
+@inventory_manager_required
+def inventory_office_order_print(office_order_id: int):
+    with db_session() as db:
+        doc = db.execute(
+            "SELECT o.*, r.reason AS request_reason, i.name AS request_item, u.full_name AS creator_name, a.full_name AS approver_name "
+            "FROM inventory_office_orders o LEFT JOIN inventory_requests r ON r.id=o.reference_request_id "
+            "LEFT JOIN inventory_items i ON i.id=r.item_id LEFT JOIN users u ON u.id=o.created_by "
+            "LEFT JOIN users a ON a.id=o.approved_by WHERE o.id=?", (office_order_id,)
+        ).fetchone()
+    if not doc:
+        abort(404)
+    return render_template("procurement_print.html", document_type="office_order", doc=doc, lines=[], grns=[])
+
+
+@app.get("/inventory/procurement/purchase-orders/<int:purchase_order_id>/print")
+@inventory_manager_required
+def inventory_purchase_order_print(purchase_order_id: int):
+    with db_session() as db:
+        doc = db.execute(
+            "SELECT p.*, o.order_number AS office_order_number FROM inventory_purchase_orders p "
+            "LEFT JOIN inventory_office_orders o ON o.id=p.office_order_id WHERE p.id=?",
+            (purchase_order_id,),
+        ).fetchone()
+        if not doc:
+            abort(404)
+        lines = db.execute("SELECT l.*, i.name AS item_name, i.category AS item_category FROM inventory_purchase_order_items l JOIN inventory_items i ON i.id=l.item_id WHERE l.purchase_order_id=? ORDER BY l.id", (purchase_order_id,)).fetchall()
+        grns = db.execute("SELECT * FROM inventory_goods_receipts WHERE purchase_order_id=? ORDER BY receipt_date, id", (purchase_order_id,)).fetchall()
+    return render_template("procurement_print.html", document_type="purchase_order", doc=doc, lines=lines, grns=grns)
+
+
 @app.route("/admin/exports")
 @admin_required
 def exports_page():
@@ -6093,7 +6961,7 @@ def export_startups():
     return csv_response("officeflow-startups.csv", ["Startup", "Sector", "Stage", "Founder", "Founder email", "Assigned mentor", "Status", "Milestones", "Completed milestones", "Meetings", "Summary", "Created"], data)
 
 
-BACKUP_TABLES = ["users", "intern_profiles", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
+BACKUP_TABLES = ["users", "intern_profiles", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
 
 
 def row_dict(row) -> dict:
@@ -6144,6 +7012,25 @@ def backup_bytes() -> bytes:
             content = storage_download(document["stored_name"])
             ext = Path(document.get("upload_name") or "attachment.bin").suffix or ".bin"
             archive.writestr(f"files/startup-document-{document['id']}{ext}", content)
+        for order in data["tables"]["inventory_office_orders"]:
+            if not order.get("signed_document_path"):
+                continue
+            content = storage_download(order["signed_document_path"])
+            ext = Path(order.get("signed_document_name") or "attachment.bin").suffix or ".bin"
+            archive.writestr(f"files/office-order-{order['id']}{ext}", content)
+        for po in data["tables"]["inventory_purchase_orders"]:
+            for kind, name_field, path_field in (("quotation", "quotation_name", "quotation_path"), ("signed", "signed_po_name", "signed_po_path")):
+                if not po.get(path_field):
+                    continue
+                content = storage_download(po[path_field])
+                ext = Path(po.get(name_field) or "attachment.bin").suffix or ".bin"
+                archive.writestr(f"files/purchase-order-{po['id']}-{kind}{ext}", content)
+        for grn in data["tables"]["inventory_goods_receipts"]:
+            if not grn.get("challan_path"):
+                continue
+            content = storage_download(grn["challan_path"])
+            ext = Path(grn.get("challan_name") or "attachment.bin").suffix or ".bin"
+            archive.writestr(f"files/goods-receipt-{grn['id']}{ext}", content)
     return buffer.getvalue()
 
 
@@ -6312,6 +7199,39 @@ def backup_restore():
             for row in tables.get("startup_documents", []):
                 row.setdefault("content_type", "application/octet-stream")
                 row.setdefault("uploaded_by", None)
+            for row in tables.get("inventory_suppliers", []):
+                for field in ("gstin", "address", "contact_person", "email", "phone"):
+                    row.setdefault(field, "")
+                row.setdefault("active", 1)
+                row.setdefault("created_by", None)
+            for row in tables.get("inventory_office_orders", []):
+                for field in ("purpose", "issued_to", "department", "effective_date", "authorised_signatory", "remarks", "signed_document_name", "signed_document_path", "signed_document_type"):
+                    row.setdefault(field, "")
+                for field in ("reference_request_id", "approved_by", "approved_at", "rejected_by", "rejected_at", "closed_at"):
+                    row.setdefault(field, None)
+            for row in tables.get("inventory_purchase_orders", []):
+                for field in ("supplier_gstin", "supplier_address", "supplier_contact", "supplier_email", "supplier_phone", "delivery_date", "delivery_location", "payment_terms", "delivery_terms", "notes", "quotation_name", "quotation_path", "quotation_type", "signed_po_name", "signed_po_path", "signed_po_type"):
+                    row.setdefault(field, "")
+                row.setdefault("supplier_id", None)
+                row.setdefault("office_order_id", None)
+                row.setdefault("subtotal", 0)
+                row.setdefault("tax_total", 0)
+                row.setdefault("grand_total", 0)
+                row.setdefault("approved_by", None)
+                row.setdefault("approved_at", None)
+                row.setdefault("sent_at", None)
+            for row in tables.get("inventory_purchase_order_items", []):
+                row.setdefault("received_quantity", 0)
+                row.setdefault("unit", "Nos")
+                row.setdefault("description", "")
+                for field in ("unit_rate", "discount_percent", "tax_percent", "taxable_amount", "tax_amount", "line_total"):
+                    row.setdefault(field, 0)
+            for row in tables.get("inventory_goods_receipts", []):
+                for field in ("supplier_challan_number", "received_by", "notes", "challan_name", "challan_path", "challan_type"):
+                    row.setdefault(field, "")
+            for row in tables.get("inventory_goods_receipt_items", []):
+                row.setdefault("quantity_rejected", 0)
+                row.setdefault("rejection_reason", "")
             file_contents = {}
             for name in names:
                 if name.startswith("files/") and not name.endswith("/"):
@@ -6414,6 +7334,56 @@ def backup_restore():
                 (UPLOAD_DIR / filename).write_bytes(content)
                 document["stored_name"] = filename
 
+        for order in tables.get("inventory_office_orders", []):
+            if not order.get("signed_document_path"):
+                continue
+            ext = Path(order.get("signed_document_name") or "attachment.bin").suffix or ".bin"
+            content = file_contents.get(f"files/office-order-{order['id']}{ext}")
+            if content is None:
+                order["signed_document_name"] = order["signed_document_path"] = order["signed_document_type"] = ""
+                continue
+            filename = f"office-order-restore-{uuid.uuid4().hex}{ext}"
+            if DATABASE_URL:
+                key = f"inventory_procurement/office_orders/{filename}"
+                storage_upload(key, content, order.get("signed_document_type") or "application/octet-stream")
+                order["signed_document_path"] = key
+            else:
+                (UPLOAD_DIR / filename).write_bytes(content)
+                order["signed_document_path"] = filename
+        for po in tables.get("inventory_purchase_orders", []):
+            for kind, name_field, path_field, type_field in (("quotation", "quotation_name", "quotation_path", "quotation_type"), ("signed", "signed_po_name", "signed_po_path", "signed_po_type")):
+                if not po.get(path_field):
+                    continue
+                ext = Path(po.get(name_field) or "attachment.bin").suffix or ".bin"
+                content = file_contents.get(f"files/purchase-order-{po['id']}-{kind}{ext}")
+                if content is None:
+                    po[name_field] = po[path_field] = po[type_field] = ""
+                    continue
+                filename = f"purchase-order-{kind}-restore-{uuid.uuid4().hex}{ext}"
+                if DATABASE_URL:
+                    key = f"inventory_procurement/purchase_orders/{filename}"
+                    storage_upload(key, content, po.get(type_field) or "application/octet-stream")
+                    po[path_field] = key
+                else:
+                    (UPLOAD_DIR / filename).write_bytes(content)
+                    po[path_field] = filename
+        for grn in tables.get("inventory_goods_receipts", []):
+            if not grn.get("challan_path"):
+                continue
+            ext = Path(grn.get("challan_name") or "attachment.bin").suffix or ".bin"
+            content = file_contents.get(f"files/goods-receipt-{grn['id']}{ext}")
+            if content is None:
+                grn["challan_name"] = grn["challan_path"] = grn["challan_type"] = ""
+                continue
+            filename = f"goods-receipt-restore-{uuid.uuid4().hex}{ext}"
+            if DATABASE_URL:
+                key = f"inventory_procurement/goods_receipts/{filename}"
+                storage_upload(key, content, grn.get("challan_type") or "application/octet-stream")
+                grn["challan_path"] = key
+            else:
+                (UPLOAD_DIR / filename).write_bytes(content)
+                grn["challan_path"] = filename
+
         for user in tables["users"]:
             if not user.get("profile_photo"):
                 continue
@@ -6434,7 +7404,7 @@ def backup_restore():
                 user["profile_photo"] = filename
 
         with db_session() as db:
-            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "intern_profiles", "leave_requests", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
+            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "intern_profiles", "leave_requests", "inventory_goods_receipt_items", "inventory_goods_receipts", "inventory_purchase_order_items", "inventory_purchase_orders", "inventory_office_orders", "inventory_suppliers", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
                 db.execute(f"DELETE FROM {table}")
             field_order = {
                 "users": ["id", "username", "full_name", "password_hash", "role", "active", "created_at", "startup_id", "email", "phone", "address", "designation", "joining_date", "profile_photo", "totp_secret", "totp_enabled", "session_version"],
@@ -6443,6 +7413,12 @@ def backup_restore():
                 "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "active", "created_at", "updated_at"],
                 "inventory_requests": ["id", "item_id", "requester_id", "quantity", "reason", "status", "reviewed_by", "admin_note", "created_at", "updated_at"],
                 "inventory_assignments": ["id", "item_id", "user_id", "request_id", "quantity", "returned_quantity", "assigned_by", "assigned_at", "returned_at", "notes"],
+                "inventory_suppliers": ["id", "name", "gstin", "address", "contact_person", "email", "phone", "active", "created_by", "created_at", "updated_at"],
+                "inventory_office_orders": ["id", "order_number", "subject", "purpose", "issued_to", "department", "reference_request_id", "order_date", "effective_date", "authorised_signatory", "remarks", "status", "created_by", "approved_by", "approved_at", "rejected_by", "rejected_at", "closed_at", "signed_document_name", "signed_document_path", "signed_document_type", "created_at", "updated_at"],
+                "inventory_purchase_orders": ["id", "po_number", "supplier_id", "supplier_name", "supplier_gstin", "supplier_address", "supplier_contact", "supplier_email", "supplier_phone", "office_order_id", "order_date", "delivery_date", "delivery_location", "payment_terms", "delivery_terms", "notes", "status", "subtotal", "tax_total", "grand_total", "created_by", "approved_by", "approved_at", "sent_at", "quotation_name", "quotation_path", "quotation_type", "signed_po_name", "signed_po_path", "signed_po_type", "created_at", "updated_at"],
+                "inventory_purchase_order_items": ["id", "purchase_order_id", "item_id", "description", "quantity", "received_quantity", "unit", "unit_rate", "discount_percent", "tax_percent", "taxable_amount", "tax_amount", "line_total"],
+                "inventory_goods_receipts": ["id", "grn_number", "purchase_order_id", "receipt_date", "supplier_challan_number", "received_by", "notes", "challan_name", "challan_path", "challan_type", "created_by", "created_at"],
+                "inventory_goods_receipt_items": ["id", "goods_receipt_id", "purchase_order_item_id", "quantity_received", "quantity_accepted", "quantity_rejected", "rejection_reason"],
                 "startups": ["id", "name", "sector", "stage", "founder_name", "founder_email", "status", "summary", "created_by", "created_at", "mentor_id", "registered_name", "brand_name", "company_email", "company_mobile", "dpiit_recognition_number", "business_concept", "innovation_type", "innovation_model", "funding_grants", "website_url", "industry_group", "sub_sector", "udyog_aadhaar_number", "nature_of_entity", "ipr_applied", "incorporation_number", "incorporation_date", "registered_address", "registered_state", "registered_city", "registered_tehsil", "pincode", "entity_pan_encrypted", "gst_number_encrypted", "tan_number_encrypted", "single_founder", "profile_completed_at"],
                 "startup_founders": ["id", "startup_id", "founder_order", "full_name", "gender", "mobile", "email", "pan_encrypted", "aadhaar_encrypted", "designation", "address", "equity_percent", "created_at", "updated_at"],
                 "startup_documents": ["id", "startup_id", "document_type", "upload_name", "stored_name", "content_type", "uploaded_by", "created_at"],
@@ -6471,7 +7447,7 @@ def backup_restore():
                 fields = field_order[table]
                 placeholders = ",".join(["?"] * len(fields))
                 sql = f"INSERT INTO {table} ({','.join(fields)}) VALUES ({placeholders})"
-                for row in tables[table]:
+                for row in tables.get(table, []):
                     values = [row.get(field) for field in fields]
                     if table == "users" and row.get("startup_id"):
                         values[fields.index("startup_id")] = None
