@@ -546,6 +546,9 @@ CREATE TABLE IF NOT EXISTS inventory_items (
     category TEXT NOT NULL DEFAULT '',
     total_quantity INTEGER NOT NULL CHECK(total_quantity >= 0),
     available_quantity INTEGER NOT NULL CHECK(available_quantity >= 0 AND available_quantity <= total_quantity),
+    image_path TEXT NOT NULL DEFAULT '',
+    image_name TEXT NOT NULL DEFAULT '',
+    image_type TEXT NOT NULL DEFAULT '',
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -587,6 +590,9 @@ CREATE TABLE IF NOT EXISTS inventory_items (
     category TEXT NOT NULL DEFAULT '',
     total_quantity INTEGER NOT NULL CHECK(total_quantity >= 0),
     available_quantity INTEGER NOT NULL CHECK(available_quantity >= 0 AND available_quantity <= total_quantity),
+    image_path TEXT NOT NULL DEFAULT '',
+    image_name TEXT NOT NULL DEFAULT '',
+    image_type TEXT NOT NULL DEFAULT '',
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -623,8 +629,21 @@ CREATE INDEX IF NOT EXISTS idx_inventory_assignments_item ON inventory_assignmen
 
 
 def ensure_inventory_schema(db) -> None:
-    """Create the simple inventory, request and assignment tables on existing databases."""
+    """Create the inventory tables and safely add optional item-image metadata."""
     db.executescript(POSTGRES_INVENTORY_TABLES if DATABASE_URL else SQLITE_INVENTORY_TABLES)
+    image_columns = {
+        "image_path": "TEXT NOT NULL DEFAULT ''",
+        "image_name": "TEXT NOT NULL DEFAULT ''",
+        "image_type": "TEXT NOT NULL DEFAULT ''",
+    }
+    if DATABASE_URL:
+        for name, definition in image_columns.items():
+            db.execute(f"ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS {name} {definition}")
+    else:
+        existing = {row[1] for row in db.execute("PRAGMA table_info(inventory_items)").fetchall()}
+        for name, definition in image_columns.items():
+            if name not in existing:
+                db.execute(f"ALTER TABLE inventory_items ADD COLUMN {name} {definition}")
 
 
 SQLITE_INVENTORY_PROCUREMENT_TABLES = """
@@ -2618,6 +2637,39 @@ PROFILE_PHOTO_TYPES = {
     ".png": ("image/png", lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
     ".webp": ("image/webp", lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"),
 }
+
+INVENTORY_ITEM_IMAGE_MAX_BYTES = 3 * 1024 * 1024
+INVENTORY_ITEM_IMAGE_TYPES = {
+    ".jpg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".jpeg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".png": ("image/png", lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
+    ".webp": ("image/webp", lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"),
+}
+
+
+def store_inventory_item_image(file_storage, item_id: int) -> tuple[str, str, str]:
+    """Validate and store one inventory item's photo in private storage."""
+    original = secure_filename(file_storage.filename or "")
+    suffix = Path(original).suffix.lower()
+    if suffix not in INVENTORY_ITEM_IMAGE_TYPES:
+        raise ValueError("Item images must be JPG, PNG or WEBP files.")
+    content = file_storage.read(INVENTORY_ITEM_IMAGE_MAX_BYTES + 1)
+    if not content:
+        raise ValueError("Choose an item image first.")
+    if len(content) > INVENTORY_ITEM_IMAGE_MAX_BYTES:
+        raise ValueError("Item images must be 3 MB or smaller.")
+    content_type, signature_check = INVENTORY_ITEM_IMAGE_TYPES[suffix]
+    if not signature_check(content):
+        raise ValueError("The selected file does not match its image type. Choose a valid JPG, PNG or WEBP image.")
+    stored_name = f"inventory-item-{int(item_id)}-{uuid.uuid4().hex}{suffix}"
+    if DATABASE_URL:
+        stored_path = f"inventory_items/{int(item_id)}/{stored_name}"
+        storage_upload(stored_path, content, content_type)
+    else:
+        stored_path = stored_name
+        (UPLOAD_DIR / stored_name).write_bytes(content)
+    return stored_path, original[:180], content_type
+
 
 def store_profile_photo(file_storage, user_id: int) -> tuple[str, str]:
     """Validate and store a small raster profile photo in local or Supabase storage."""
@@ -6415,7 +6467,7 @@ def inventory_page():
             )
 
         request_items = db.execute(
-            "SELECT id, name, category, available_quantity FROM inventory_items WHERE active=1 ORDER BY name"
+            "SELECT id, name, category, available_quantity, image_path FROM inventory_items WHERE active=1 ORDER BY name"
         ).fetchall()
         own_requests = db.execute(
             "SELECT r.*, i.name AS item_name, i.category AS item_category "
@@ -6452,6 +6504,12 @@ def inventory_save_item():
     if not name or len(name) > 100 or len(category) > 60 or total_quantity < 0 or total_quantity > 100000:
         flash("Enter an item name and a valid total quantity (0–100000).", "error")
         return redirect(url_for("inventory_page"))
+
+    image_upload = request.files.get("image")
+    has_new_image = bool(image_upload and image_upload.filename)
+    remove_image = request.form.get("remove_image") == "on" and not has_new_image
+    newly_stored_image = ""
+    old_image_to_delete = ""
     try:
         with db_session() as db:
             if item_id is not None:
@@ -6462,23 +6520,88 @@ def inventory_save_item():
                 if total_quantity < assigned_quantity:
                     raise ValueError(f"Total quantity cannot be lower than the {assigned_quantity} item(s) currently assigned.")
                 available_quantity = total_quantity - assigned_quantity
+                image_path = existing["image_path"] or ""
+                image_name = existing["image_name"] or ""
+                image_type = existing["image_type"] or ""
+                if has_new_image:
+                    newly_stored_image, image_name, image_type = store_inventory_item_image(image_upload, item_id)
+                    old_image_to_delete = image_path
+                    image_path = newly_stored_image
+                elif remove_image:
+                    old_image_to_delete = image_path
+                    image_path = image_name = image_type = ""
                 db.execute(
-                    "UPDATE inventory_items SET name=?, category=?, total_quantity=?, available_quantity=?, updated_at=? WHERE id=?",
-                    (name, category, total_quantity, available_quantity, now_text(), existing["id"]),
+                    "UPDATE inventory_items SET name=?, category=?, total_quantity=?, available_quantity=?, image_path=?, image_name=?, image_type=?, updated_at=? WHERE id=?",
+                    (name, category, total_quantity, available_quantity, image_path, image_name, image_type, now_text(), existing["id"]),
                 )
-                insert_audit(db, "inventory_item_updated", "inventory_item", existing["id"], {"name": name, "total_quantity": total_quantity}, actor_id=g.user["id"], actor_role=g.user["role"])
+                insert_audit(db, "inventory_item_updated", "inventory_item", existing["id"],
+                             {"name": name, "category": category, "total_quantity": total_quantity,
+                              "image_updated": bool(has_new_image or remove_image)},
+                             actor_id=g.user["id"], actor_role=g.user["role"])
                 flash("Inventory item updated.", "success")
             else:
                 cursor = db.execute(
-                    "INSERT INTO inventory_items (name, category, total_quantity, available_quantity, active, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?) RETURNING id",
+                    "INSERT INTO inventory_items (name, category, total_quantity, available_quantity, image_path, image_name, image_type, active, created_at, updated_at) VALUES (?, ?, ?, ?, '', '', '', 1, ?, ?) RETURNING id",
                     (name, category, total_quantity, total_quantity, now_text(), now_text()),
                 )
                 item_id = cursor.fetchone()["id"]
-                insert_audit(db, "inventory_item_created", "inventory_item", item_id, {"name": name, "total_quantity": total_quantity}, actor_id=g.user["id"], actor_role=g.user["role"])
+                if has_new_image:
+                    newly_stored_image, image_name, image_type = store_inventory_item_image(image_upload, item_id)
+                    db.execute(
+                        "UPDATE inventory_items SET image_path=?, image_name=?, image_type=?, updated_at=? WHERE id=?",
+                        (newly_stored_image, image_name, image_type, now_text(), item_id),
+                    )
+                insert_audit(db, "inventory_item_created", "inventory_item", item_id,
+                             {"name": name, "category": category, "total_quantity": total_quantity,
+                              "image_uploaded": bool(has_new_image)},
+                             actor_id=g.user["id"], actor_role=g.user["role"])
                 flash("Inventory item added.", "success")
     except ValueError as exc:
+        if newly_stored_image:
+            try:
+                storage_delete(newly_stored_image)
+            except Exception:
+                app.logger.exception("New item image could not be removed after a failed save")
         flash(str(exc), "error")
+        return redirect(url_for("inventory_page"))
+    except Exception:
+        if newly_stored_image:
+            try:
+                storage_delete(newly_stored_image)
+            except Exception:
+                app.logger.exception("New item image could not be removed after a failed save")
+        raise
+
+    if old_image_to_delete and old_image_to_delete != newly_stored_image:
+        try:
+            storage_delete(old_image_to_delete)
+        except Exception:
+            app.logger.exception("Replaced inventory image could not be deleted")
     return redirect(url_for("inventory_page"))
+
+
+@app.get("/inventory/items/<int:item_id>/image")
+@inventory_access_required
+def inventory_item_image(item_id: int):
+    """Serve an inventory thumbnail only to users allowed to access inventory."""
+    with db_session() as db:
+        row = db.execute(
+            "SELECT image_path, image_type FROM inventory_items WHERE id=? AND active=1",
+            (item_id,),
+        ).fetchone()
+    if not row or not row["image_path"]:
+        abort(404)
+    try:
+        content = storage_download(row["image_path"])
+    except FileNotFoundError:
+        abort(404)
+    except Exception:
+        app.logger.exception("Inventory item image could not be retrieved for item %s", item_id)
+        abort(404)
+    response = send_file(BytesIO(content), mimetype=row["image_type"] or "application/octet-stream", max_age=60)
+    response.headers["Cache-Control"] = "private, max-age=60"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.post("/inventory/items/<int:item_id>/archive")
@@ -7392,6 +7515,12 @@ def backup_bytes() -> bytes:
                 continue
             content = storage_download(document["stored_name"])
             archive.writestr(f"files/staff-identity-{document['user_id']}.enc", content)
+        for item in data["tables"]["inventory_items"]:
+            if not item.get("image_path"):
+                continue
+            ext = Path(item.get("image_name") or item.get("image_path") or "item.jpg").suffix or ".jpg"
+            content = storage_download(item["image_path"])
+            archive.writestr(f"files/inventory-item-{item['id']}{ext}", content)
         for order in data["tables"]["inventory_office_orders"]:
             if not order.get("signed_document_path"):
                 continue
@@ -7579,6 +7708,10 @@ def backup_restore():
             for row in tables.get("startup_documents", []):
                 row.setdefault("content_type", "application/octet-stream")
                 row.setdefault("uploaded_by", None)
+            for row in tables.get("inventory_items", []):
+                row.setdefault("image_path", "")
+                row.setdefault("image_name", "")
+                row.setdefault("image_type", "")
             for row in tables.get("inventory_suppliers", []):
                 for field in ("gstin", "address", "contact_person", "email", "phone"):
                     row.setdefault(field, "")
@@ -7731,6 +7864,22 @@ def backup_restore():
                 (UPLOAD_DIR / filename).write_bytes(content)
                 document["stored_name"] = filename
 
+        for item in tables.get("inventory_items", []):
+            if not item.get("image_path"):
+                continue
+            ext = Path(item.get("image_name") or item.get("image_path") or "item.jpg").suffix or ".jpg"
+            content = file_contents.get(f"files/inventory-item-{item['id']}{ext}")
+            if content is None:
+                item["image_path"] = item["image_name"] = item["image_type"] = ""
+                continue
+            filename = f"inventory-item-restore-{uuid.uuid4().hex}{ext}"
+            if DATABASE_URL:
+                key = f"inventory_items/restore/{filename}"
+                storage_upload(key, content, item.get("image_type") or mimetypes.guess_type(filename)[0] or "application/octet-stream")
+                item["image_path"] = key
+            else:
+                (UPLOAD_DIR / filename).write_bytes(content)
+                item["image_path"] = filename
         for order in tables.get("inventory_office_orders", []):
             if not order.get("signed_document_path"):
                 continue
@@ -7808,7 +7957,7 @@ def backup_restore():
                 "intern_profiles": ["user_id", "class_10_score_type", "class_10_score", "class_12_score_type", "class_12_score", "latest_semester", "latest_semester_score_type", "latest_semester_score", "bank_account_holder", "bank_name", "bank_account_number_encrypted", "bank_account_last4", "bank_ifsc", "bank_branch", "bank_account_type", "bank_details_updated_at", "identity_status", "identity_method", "identity_consent_at", "identity_requested_at", "identity_verified_by", "identity_verified_at", "identity_admin_note", "profile_completed_at", "created_at", "updated_at"],
                 "staff_identity_documents": ["user_id", "document_type", "upload_name", "stored_name", "content_type", "consent_at", "uploaded_at", "updated_at"],
                 "leave_requests": ["id", "requester_id", "leave_type", "start_date", "end_date", "day_part", "reason", "status", "decision_comment", "attachment_name", "attachment_path", "attachment_type", "created_at", "updated_at", "reviewed_by", "reviewed_at"],
-                "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "active", "created_at", "updated_at"],
+                "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "image_path", "image_name", "image_type", "active", "created_at", "updated_at"],
                 "inventory_requests": ["id", "item_id", "requester_id", "quantity", "reason", "status", "reviewed_by", "admin_note", "created_at", "updated_at"],
                 "inventory_assignments": ["id", "item_id", "user_id", "request_id", "quantity", "returned_quantity", "assigned_by", "assigned_at", "returned_at", "notes"],
                 "inventory_suppliers": ["id", "name", "gstin", "address", "contact_person", "email", "phone", "active", "created_by", "created_at", "updated_at"],

@@ -514,3 +514,19 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 
 /* Startup team-strength fields and calculated total. */
 .startup-team-strength{padding:14px;border:1px solid #e0e6ee;border-radius:12px;background:#fafbfd}.startup-team-heading{margin-bottom:12px}.startup-team-heading h3{margin:4px 0;color:var(--navy);font-size:14px}.startup-team-heading p{margin:3px 0 0;color:#7b8798;font-size:10px}.startup-team-total{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 13px;margin-top:13px;border-radius:9px;background:#eef3f9}.startup-team-total>span{display:flex;flex-direction:column;gap:3px}.startup-team-total b{color:var(--navy);font-size:11px}.startup-team-total small{color:#7b8798;font-size:9px}.startup-team-total strong{color:var(--navy);font-size:20px;font-variant-numeric:tabular-nums}.startup-team-card{display:flex;flex-direction:column;gap:4px;padding:9px 10px;margin-top:10px;border:1px solid #e4e9f0;border-radius:8px;background:#fafbfd}.startup-team-card b{color:var(--navy);font-size:10px}.startup-team-card span,.startup-team-card small{color:#68758a;font-size:9px;line-height:1.5}
+
+/* OfficeFlow 2.12.23 — inventory item catalogue images. */
+.inventory-item-thumb{display:block;width:58px;height:54px;object-fit:cover;border:1px solid var(--line);border-radius:10px;background:#f4f7fb}
+.inventory-item-thumb-empty{display:grid;place-items:center;color:#9aabc0;font-size:24px}
+.inventory-edit-image{display:grid;gap:7px}
+.inventory-edit-image>img{width:90px;height:76px;object-fit:cover;border:1px solid var(--line);border-radius:9px}
+.inventory-edit-image .checkbox-label{display:flex;align-items:center;gap:7px}
+.inventory-edit-image .checkbox-label input{width:auto}
+.inventory-catalog-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.inventory-catalog-card{display:flex;flex-direction:column;overflow:hidden;min-width:0;border:1px solid var(--line);border-radius:13px;background:#fff}
+.inventory-catalog-card>img,.inventory-catalog-placeholder{width:100%;height:135px;object-fit:cover;background:#f3f6fa}
+.inventory-catalog-placeholder{display:grid;place-items:center;color:#9aabc0;font-size:36px}
+.inventory-catalog-copy{display:grid;gap:4px;padding:11px}
+.inventory-catalog-copy>b{color:var(--navy);font-size:12px}
+.inventory-catalog-copy>small{color:var(--muted);font-size:10px}
+.inventory-catalog-copy>span{color:#174d8b;font-size:10px;font-weight:800}

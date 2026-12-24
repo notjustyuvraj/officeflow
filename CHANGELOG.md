@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.12.23 — Inventory item images
+
+- Added an optional JPG, PNG or WEBP image upload to the Admin / Executive inventory item form, alongside item name, category and opening stock quantity.
+- Added item image thumbnails to the manager stock register and the Intern item catalogue. Images are served through an authenticated, role-checked route.
+- Validates image extension, file signature and a 3 MB size limit. New uploads replace the previous image; managers can also remove an existing image.
+- Stores image bytes in the existing private `officeflow-uploads` Supabase Storage bucket (or local uploads in SQLite mode), not in database rows.
+- Added an additive Supabase migration and image backup / restore / local-to-Supabase migration support. Existing inventory items remain unchanged and may have no image.
+
 ## 2.12.22 — Staff Aadhaar document uploads
 
 - Retired the previous in-person Aadhaar Secure QR / UIDAI credential approval queue and removed the approval gate.
@@ -121,3 +129,11 @@ No database records were edited by preparing this source package. New indexes ar
 - Kept the DPIIT number beside its certificate upload and all company/founder documents beside their related fields.
 - Added client-side step validation, direct step navigation, co-founder visibility handling, and a live equity-total indicator while preserving the existing server-side completion checks.
 - Retained the NFED visual identity; no affiliation with the government portal is implied. No database migration required.
+
+## 2.12.23 — Inventory item images
+
+- Added an optional JPG, PNG or WEBP image upload to the Admin / Executive inventory item form, alongside item name, category and opening stock quantity.
+- Added item image thumbnails to the manager stock register and the Intern item catalogue. Images are served through an authenticated, role-checked route.
+- Validates image extension, file signature and a 5 MB size limit. New uploads replace the previous image; managers can also remove an existing image.
+- Stores image bytes in the existing private `officeflow-uploads` Supabase Storage bucket (or local uploads in SQLite mode), not in database rows.
+- Added an additive Supabase migration and image backup / restore / local-to-Supabase migration support. Existing inventory items remain unchanged and may have no image.

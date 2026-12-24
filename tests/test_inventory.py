@@ -41,6 +41,13 @@ class InventorySchemaTests(unittest.TestCase):
         names = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({"inventory_items", "inventory_requests", "inventory_assignments"}.issubset(names))
 
+    def test_inventory_items_have_optional_image_metadata(self):
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(inventory_items)")}
+        self.assertTrue({"image_path", "image_name", "image_type"}.issubset(columns))
+        self.db.execute("INSERT INTO inventory_items (name, total_quantity, available_quantity, created_at, updated_at) VALUES ('Mouse', 3, 3, 'now', 'now')")
+        row = self.db.execute("SELECT image_path, image_name, image_type FROM inventory_items").fetchone()
+        self.assertEqual(tuple(row), ("", "", ""))
+
     def test_issue_and_return_update_available_stock(self):
         self.db.execute("INSERT INTO inventory_items (name, category, total_quantity, available_quantity, created_at, updated_at) VALUES ('Laptop', 'IT', 5, 5, 'now', 'now')")
         item_id = self.db.execute("SELECT id FROM inventory_items").fetchone()["id"]
@@ -155,6 +162,31 @@ class InventoryWiringTests(unittest.TestCase):
     def test_inventory_template_parses(self):
         env = Environment(loader=FileSystemLoader(str(ROOT / "templates")))
         env.get_template("inventory.html")
+
+    def test_inventory_item_images_are_private_and_role_checked(self):
+        self.assertIn("def store_inventory_item_image(", APP_TEXT)
+        self.assertIn("INVENTORY_ITEM_IMAGE_MAX_BYTES = 3 * 1024 * 1024", APP_TEXT)
+        self.assertIn('".webp": ("image/webp"', APP_TEXT)
+        position = APP_TEXT.index("def inventory_item_image(")
+        decorators = APP_TEXT[max(0, position - 160):position]
+        self.assertIn("@inventory_access_required", decorators)
+        self.assertIn('storage_download(row["image_path"])', APP_TEXT[position:position + 1000])
+        self.assertIn('"image_path": "TEXT NOT NULL DEFAULT', APP_TEXT)
+        for field in ("image_path", "image_name", "image_type"):
+            self.assertIn(field, (ROOT / "migrations" / "20261224_inventory_item_images.sql").read_text(encoding="utf-8"))
+            self.assertIn(field, (ROOT / "migrate_to_cloud.py").read_text(encoding="utf-8"))
+        self.assertIn('"image_path", "image_name", "image_type"', APP_TEXT[APP_TEXT.index('"inventory_items": [', APP_TEXT.index("field_order = {")):APP_TEXT.index('"inventory_requests": [', APP_TEXT.index("field_order = {"))])
+        self.assertIn('files/inventory-item-', APP_TEXT)
+        self.assertIn('inventory_items/restore/', APP_TEXT)
+
+    def test_inventory_template_supports_upload_edit_and_catalogue_images(self):
+        template = (ROOT / "templates" / "inventory.html").read_text(encoding="utf-8")
+        self.assertGreaterEqual(template.count('enctype="multipart/form-data"'), 2)
+        self.assertIn('name="image"', template)
+        self.assertIn('name="remove_image"', template)
+        self.assertIn("inventory_item_image", template)
+        self.assertIn("inventory-catalog-grid", template)
+        self.assertIn("inventory-item-thumb", template)
 
     def test_all_templates_parse(self):
         env = Environment(loader=FileSystemLoader(str(ROOT / "templates")))

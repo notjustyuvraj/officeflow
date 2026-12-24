@@ -96,6 +96,19 @@ def main() -> int:
                     # users.startup_id points to startups while startups.created_by points back to users.
                     # Insert users first without the back-reference, then restore it after startups exist.
                     row["startup_id"] = None
+                if table == "inventory_items":
+                    for field in ("image_path", "image_name", "image_type"):
+                        row.setdefault(field, "")
+                    if row.get("image_path"):
+                        local_file = officeflow.UPLOAD_DIR / Path(row["image_path"]).name
+                        if local_file.exists():
+                            key = f"inventory_items/{row.get('id', 'unknown')}/{Path(row['image_path']).name}"
+                            content_type = row.get("image_type") or mimetypes.guess_type(row.get("image_name") or "")[0] or "application/octet-stream"
+                            officeflow.storage_upload(key, local_file.read_bytes(), content_type)
+                            row["image_path"] = key
+                        else:
+                            print(f"Warning: inventory image missing for item {row.get('id')}; migrating without it.")
+                            row["image_path"] = row["image_name"] = row["image_type"] = ""
                 if table == "users" and row.get("profile_photo"):
                     local_file = officeflow.UPLOAD_DIR / Path(row["profile_photo"]).name
                     if local_file.exists():

@@ -1,7 +1,11 @@
 
-# NFED OfficeFlow 2.12.22
+# NFED OfficeFlow 2.12.23
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
+
+## Inventory item photos (2.12.23)
+
+Admins and Executives can add an optional JPG, PNG or WEBP photo (maximum 3 MB) alongside each inventory item's name, category and opening stock quantity. The image appears in the stock register and Intern item catalogue. Photos are stored in the existing private Supabase Storage bucket and served through an authenticated Inventory route; existing items can continue without a photo. For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_inventory_item_images.sql` once before deploying. See `README_VERCEL.md` for details.
 
 ## Inventory procurement (2.12.19)
 
