@@ -91,9 +91,11 @@ class SecurityWiringTests(unittest.TestCase):
             expected = {
                 "login_limits", "password_reset_tokens", "audit_logs", "user_notifications",
                 "support_tickets", "support_ticket_comments", "support_ticket_events",
-                "knowledge_articles", "shared_documents", "analytics_events", "backup_runs",
+                "knowledge_articles", "shared_documents", "backup_runs",
             }
             self.assertTrue(expected.issubset(names))
+            self.assertNotIn("analytics_events", names)
+            self.assertNotIn("notification_email_outbox", names)
             db.close()
 
     def test_ticket_history_is_backfilled_and_included_in_backup_restore(self):
@@ -103,14 +105,17 @@ class SecurityWiringTests(unittest.TestCase):
         self.assertIn("events=events", APP_TEXT)
         self.assertIn("Request history", (ROOT / "templates" / "support_ticket_detail.html").read_text(encoding="utf-8"))
 
-    def test_notifications_ticket_support_help_documents_and_analytics_are_wired(self):
+    def test_notifications_ticket_support_help_and_documents_remain_wired(self):
         for marker in (
             'def notifications_page(', 'def support_page(', 'def support_ticket_detail(',
-            'def help_center(', 'def documents_page(', 'def analytics_dashboard(', 'def audit_log_page('
+            'def help_center(', 'def documents_page(',
         ):
             self.assertIn(marker, APP_TEXT)
         self.assertIn("No articles matched", (ROOT / "templates" / "help_center.html").read_text(encoding="utf-8"))
-        self.assertIn("Privacy notice", (ROOT / "templates" / "privacy.html").read_text(encoding="utf-8"))
+        self.assertIn("def insert_audit(", APP_TEXT)  # Internal security trace for sensitive records.
+        self.assertNotIn('def audit_log_page(', APP_TEXT)
+        self.assertNotIn('def analytics_dashboard(', APP_TEXT)
+        self.assertNotIn('def privacy_policy(', APP_TEXT)
 
     def test_backup_job_has_an_external_scheduler_entrypoint(self):
         script = (ROOT / "run_scheduled_backup.py").read_text(encoding="utf-8")
@@ -121,12 +126,17 @@ class SecurityWiringTests(unittest.TestCase):
         self.assertIn("activity-triggered", backup_fn)
         self.assertIn("sleeping", backup_fn)
 
-    def test_retention_is_configurable_and_privacy_notice_explains_limits(self):
-        self.assertIn("ANALYTICS_RETENTION_DAYS", APP_TEXT)
+    def test_security_retention_remains_and_removed_pages_are_absent(self):
+        self.assertNotIn("ANALYTICS_RETENTION_DAYS", APP_TEXT)
         self.assertIn("AUDIT_RETENTION_DAYS", APP_TEXT)
-        privacy = (ROOT / "templates" / "privacy.html").read_text(encoding="utf-8")
-        self.assertIn("not legal advice", privacy)
-        self.assertIn("legal review", privacy)
+        self.assertNotIn("ENABLE_PAGE_VIEW_ANALYTICS", APP_TEXT)
+        self.assertFalse((ROOT / "templates" / "privacy.html").exists())
+        self.assertFalse((ROOT / "templates" / "audit_log.html").exists())
+        self.assertFalse((ROOT / "templates" / "analytics.html").exists())
+        self.assertFalse((ROOT / "templates" / "admin_notification_delivery.html").exists())
+        sidebar = (ROOT / "templates" / "base.html").read_text(encoding="utf-8")
+        for removed_label in ("Audit log", "Email delivery", "Analytics", "Privacy"):
+            self.assertNotIn(f'data-nav-label="{removed_label}', sidebar)
 
 
 if __name__ == "__main__":

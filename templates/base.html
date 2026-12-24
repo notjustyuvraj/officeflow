@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#2D3755">
-  <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/nfed-favicon.png', v='2.12.28') }}">
-  <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/nfed-app-icon.png', v='2.12.28') }}">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/nfed-favicon.png', v='2.12.29') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/nfed-app-icon.png', v='2.12.29') }}">
   <title>{% block title %}Navrachna Foundation Portal{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='2.12.28') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='2.12.29') }}">
 </head>
 <body>
   <header class="topbar">
@@ -18,7 +18,7 @@
     {% endif %}
 
     <a class="brand" href="{{ url_for('index') }}" aria-label="I.T.S Engineering College — Navrachna Foundation for Entrepreneurship Development.">
-      <img class="brand-logo" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.28') }}" alt="I.T.S Engineering College NFED Navrachna Foundation logo">
+      <img class="brand-logo" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.29') }}" alt="I.T.S Engineering College NFED Navrachna Foundation logo">
       <span class="brand-copy"><strong>NFED</strong><small>Navrachna Foundation</small></span>
     </a>
 
@@ -117,18 +117,12 @@
       <a href="{{ url_for('support_page') }}" data-nav-label="Support requests"><span class="nav-item-icon" aria-hidden="true">?</span><span>Support</span></a>
       <a href="{{ url_for('help_center') }}" data-nav-label="Help center guides"><span class="nav-item-icon" aria-hidden="true">i</span><span>Help center</span></a>
       <a href="{{ url_for('documents_page') }}" data-nav-label="Shared documents"><span class="nav-item-icon" aria-hidden="true">▤</span><span>Documents</span></a>
-      {% if g.user.role == 'admin' %}
-        <a href="{{ url_for('audit_log_page') }}" data-nav-label="Audit log"><span class="nav-item-icon" aria-hidden="true">◷</span><span>Audit log</span></a>
-        <a href="{{ url_for('notification_delivery_page') }}" data-nav-label="Email delivery status"><span class="nav-item-icon" aria-hidden="true">✉</span><span>Email delivery</span></a>
-        <a href="{{ url_for('analytics_dashboard') }}" data-nav-label="Usage analytics"><span class="nav-item-icon" aria-hidden="true">▥</span><span>Analytics</span></a>
-      {% endif %}
-      <a href="{{ url_for('privacy_policy') }}" data-nav-label="Privacy notice"><span class="nav-item-icon" aria-hidden="true">◉</span><span>Privacy</span></a>
       <p class="nav-no-results" id="nav-no-results" hidden>No pages match your search.</p>
       <span class="nav-search-hint" id="nav-search-hint" aria-live="polite"></span>
     </nav>
 
     <div class="sidebar-footer">
-      <img class="sidebar-footer-logo" src="{{ url_for('static', filename='images/nfed-app-icon.png', v='2.12.28') }}" alt="">
+      <img class="sidebar-footer-logo" src="{{ url_for('static', filename='images/nfed-app-icon.png', v='2.12.29') }}" alt="">
       <span><strong>Navrachna Foundation</strong><small>Where Ideas, Take Flight.</small></span>
     </div>
   </aside>
@@ -141,7 +135,7 @@
     {% block content %}{% endblock %}
   </main>
   <footer class="footer">
-    <img class="footer-brand" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.28') }}" alt="Navrachna Foundation — Where Ideas, Take Flight.">
+    <img class="footer-brand" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.29') }}" alt="Navrachna Foundation — Where Ideas, Take Flight.">
   </footer>
   <script>
   (() => {

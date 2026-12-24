@@ -1612,22 +1612,6 @@ CREATE TABLE IF NOT EXISTS user_notifications (
     is_read INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS notification_email_outbox (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    notification_id INTEGER NOT NULL UNIQUE REFERENCES user_notifications(id) ON DELETE CASCADE,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    link TEXT NOT NULL DEFAULT '',
-    to_address TEXT NOT NULL,
-    subject TEXT NOT NULL,
-    body TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'Pending',
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at REAL NOT NULL DEFAULT 0,
-    last_error TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    sent_at TEXT DEFAULT NULL
-);
 CREATE TABLE IF NOT EXISTS support_tickets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
@@ -1677,16 +1661,6 @@ CREATE TABLE IF NOT EXISTS shared_documents (
     uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS analytics_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    role TEXT NOT NULL DEFAULT 'guest',
-    event_type TEXT NOT NULL DEFAULT 'page_view',
-    route_name TEXT NOT NULL DEFAULT '',
-    search_term TEXT NOT NULL DEFAULT '',
-    result_count INTEGER,
-    created_at TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS backup_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     backup_date TEXT NOT NULL,
@@ -1700,13 +1674,11 @@ CREATE TABLE IF NOT EXISTS backup_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON user_notifications(user_id, is_read, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_notification_outbox_status ON notification_email_outbox(status, next_attempt_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_support_tickets_creator ON support_tickets(created_by, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ticket_comments_ticket ON support_ticket_comments(ticket_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_ticket_events_ticket ON support_ticket_events(ticket_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_shared_documents_scope ON shared_documents(access_scope, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_analytics_events_created ON analytics_events(created_at DESC);
 """
 
 POSTGRES_EXTENDED_TABLES = """
@@ -1743,22 +1715,6 @@ CREATE TABLE IF NOT EXISTS user_notifications (
     link TEXT NOT NULL DEFAULT '',
     is_read INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS notification_email_outbox (
-    id BIGSERIAL PRIMARY KEY,
-    notification_id BIGINT NOT NULL UNIQUE REFERENCES user_notifications(id) ON DELETE CASCADE,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    link TEXT NOT NULL DEFAULT '',
-    to_address TEXT NOT NULL,
-    subject TEXT NOT NULL,
-    body TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'Pending',
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at DOUBLE PRECISION NOT NULL DEFAULT 0,
-    last_error TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    sent_at TEXT DEFAULT NULL
 );
 CREATE TABLE IF NOT EXISTS support_tickets (
     id BIGSERIAL PRIMARY KEY,
@@ -1809,16 +1765,6 @@ CREATE TABLE IF NOT EXISTS shared_documents (
     uploaded_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS analytics_events (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    role TEXT NOT NULL DEFAULT 'guest',
-    event_type TEXT NOT NULL DEFAULT 'page_view',
-    route_name TEXT NOT NULL DEFAULT '',
-    search_term TEXT NOT NULL DEFAULT '',
-    result_count INTEGER,
-    created_at TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS backup_runs (
     id BIGSERIAL PRIMARY KEY,
     backup_date TEXT NOT NULL,
@@ -1832,13 +1778,11 @@ CREATE TABLE IF NOT EXISTS backup_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON user_notifications(user_id, is_read, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_notification_outbox_status ON notification_email_outbox(status, next_attempt_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_support_tickets_creator ON support_tickets(created_by, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ticket_comments_ticket ON support_ticket_comments(ticket_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_ticket_events_ticket ON support_ticket_events(ticket_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_shared_documents_scope ON shared_documents(access_scope, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_analytics_events_created ON analytics_events(created_at DESC);
 """
 
 DEFAULT_KNOWLEDGE_ARTICLES = [
@@ -1851,12 +1795,11 @@ DEFAULT_KNOWLEDGE_ARTICLES = [
     ("Inventory item requests", "inventory-requests", "Inventory", "Interns can open Inventory and request an available item with a quantity and reason. Admins and Executives review requests, issue items and record returns. Founders and Mentors do not have inventory access."),
     ("Leave requests and approval", "leave-requests", "Interns and Executives", "Interns and Executives can open My leave to request full-day or half-day time off, provide a reason and optionally attach a supporting document. Pending requests can be cancelled by the requester. Admins review all requests; Executives may review Intern requests only. Admin alone reviews Executive leave. Approved leave is shown separately in the Admin attendance summary. Leave duration currently uses calendar days and does not automatically exclude weekends or public holidays."),
     ("Profile photo and contact details", "profile-photo", "My Profile", "Open My Profile from the top-right profile menu. Update your name and contact details and upload a JPG, PNG or WEBP profile photo up to 2 MB. The photo is reused in the top navigation, sidebar and meeting attendee lists."),
-    ("Intern academic, bank and Aadhaar document profile", "intern-profile-completion", "Interns and Executives", "Interns complete their Class 10, Class 12 and latest semester CGPA/percentage, stipend bank details and Aadhaar document upload. Executives upload their Aadhaar document from My Profile. Choose Masked Aadhaar wherever possible; use a full copy only where the organisation has a lawful, documented need and has provided the required notice and obtained consent. Documents are encrypted in private storage and accessible to Admin only through an audit-logged download. This upload is not an Aadhaar authentication or validity check."),
-    ("Password reset and account security", "account-security", "Account & Security", "Use Change Password while signed in. If you forget your password, use Forgot password on the sign-in page; email delivery works only when the OfficeFlow administrator has configured SMTP. Reset links expire after 30 minutes and can be used once. You can optionally enable authenticator-app two-factor authentication from Account & Security."),
+    ("Intern academic, bank and Aadhaar document profile", "intern-profile-completion", "Interns and Executives", "Interns complete their Class 10, Class 12 and latest semester CGPA/percentage, stipend bank details and Aadhaar document upload. Executives upload their Aadhaar document from My Profile. Choose Masked Aadhaar wherever possible; use a full copy only where the organisation has a lawful, documented need and has provided the required notice and obtained consent. Documents are encrypted in private storage and accessible to Admin only; each sensitive download is recorded internally for security. This upload is not an Aadhaar authentication or validity check."),
+    ("Password reset and account security", "account-security", "Account & Security", "Use Change Password while signed in. If you forget your password, use Forgot password on the sign-in page; SMTP must be configured to send password-reset email. Reset links expire after 30 minutes and can be used once. You can optionally enable authenticator-app two-factor authentication from Account & Security."),
     ("Submitting and tracking a support request", "support-requests", "Support", "Open Support to create a request with a category, priority and description. Open the request to add comments and follow its status history. Admins and Executives can assign requests and update their status."),
-    ("Notifications and email updates", "notifications", "Notifications", "Open Notifications from the sidebar to see in-app updates. Email delivery is optional and depends on SMTP configuration by the OfficeFlow administrator; not every in-app notification is guaranteed to be emailed."),
+    ("Notifications", "notifications", "Notifications", "Open Notifications from the sidebar to see in-app updates. Notification reminders appear in the portal while you are signed in."),
     ("Shared documents and access", "shared-documents", "Documents", "Open Documents to view files shared with your role. Admins and Executives can upload or remove shared documents and choose an access scope. Downloads are checked by the server; do not share confidential files using a broad access scope."),
-    ("Privacy, data access and retention", "privacy-and-data", "Privacy", "Open Privacy to see the current OfficeFlow privacy notice. Contact the organization operating the portal to request access, correction or deletion of your information. The notice is a template and does not itself certify legal compliance."),
 ]
 
 def ensure_task_manual_assignee_schema(db) -> None:
@@ -1884,6 +1827,10 @@ def ensure_task_manual_assignee_schema(db) -> None:
 
 def ensure_extended_schema(db) -> None:
     db.executescript(POSTGRES_EXTENDED_TABLES if DATABASE_URL else SQLITE_EXTENDED_TABLES)
+    # Retire the old optional notification-email queue and usage analytics data.
+    # In-app notifications and password-reset email remain separate features.
+    db.execute("DROP TABLE IF EXISTS notification_email_outbox")
+    db.execute("DROP TABLE IF EXISTS analytics_events")
     if DATABASE_URL:
         db.execute("""CREATE TABLE IF NOT EXISTS leave_requests (
             id BIGSERIAL PRIMARY KEY,
@@ -1916,12 +1863,6 @@ def ensure_extended_schema(db) -> None:
         )""")
     db.execute("CREATE INDEX IF NOT EXISTS idx_leave_requests_requester_dates ON leave_requests(requester_id, start_date, end_date, status)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_leave_requests_status_dates ON leave_requests(status, start_date, end_date)")
-    if DATABASE_URL:
-        db.execute("ALTER TABLE notification_email_outbox ADD COLUMN IF NOT EXISTS link TEXT NOT NULL DEFAULT ''")
-    else:
-        outbox_columns = {row[1] for row in db.execute("PRAGMA table_info(notification_email_outbox)").fetchall()}
-        if "link" not in outbox_columns:
-            db.execute("ALTER TABLE notification_email_outbox ADD COLUMN link TEXT NOT NULL DEFAULT ''")
     # Preserve a visible starting point for tickets created before the history timeline existed.
     db.execute("""
         INSERT INTO support_ticket_events
@@ -1930,6 +1871,13 @@ def ensure_extended_schema(db) -> None:
         FROM support_tickets t
         WHERE NOT EXISTS (SELECT 1 FROM support_ticket_events e WHERE e.ticket_id=t.id)
     """)
+    # Retire the old built-in privacy guide and refresh the built-in notifications guide.
+    db.execute("DELETE FROM knowledge_articles WHERE slug='privacy-and-data' AND created_by IS NULL")
+    db.execute(
+        "UPDATE knowledge_articles SET title='Notifications', category='Notifications', "
+        "body='Open Notifications from the sidebar to see in-app updates. Notification reminders appear in the portal while you are signed in.' "
+        "WHERE slug='notifications' AND created_by IS NULL"
+    )
     # Seed each standard help article independently. This is safe on every startup and
     # also adds newly introduced guides to portals that already contain custom articles.
     for title, slug, category, body in DEFAULT_KNOWLEDGE_ARTICLES:
@@ -1942,7 +1890,6 @@ def ensure_extended_schema(db) -> None:
 def ensure_performance_indexes(db) -> None:
     """Create additive indexes used by the busiest dashboard and list queries."""
     statements = (
-        "CREATE INDEX IF NOT EXISTS idx_analytics_event_type_created ON analytics_events(event_type, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_attendance_work_date ON attendance(work_date, check_in)",
         "CREATE INDEX IF NOT EXISTS idx_reports_work_date ON reports(work_date)",
         "CREATE INDEX IF NOT EXISTS idx_reports_submitted_at ON reports(submitted_at DESC)",
@@ -2428,22 +2375,10 @@ def insert_audit(db, action: str, entity_type: str = "", entity_id: object = "",
 
 
 def insert_notification(db, user_id: int, title: str, message: str = "", link: str = "") -> None:
-    """Create an in-app notification and queue optional email delivery in the same transaction."""
-    cursor = db.execute(
-        "INSERT INTO user_notifications (user_id, title, message, link, is_read, created_at) VALUES (?, ?, ?, ?, 0, ?) RETURNING id",
-        (user_id, title[:160], message[:1000], link[:500], now_text()),
-    )
-    notification_id = cursor.fetchone()["id"]
-    if not smtp_configured():
-        return
-    user = db.execute("SELECT email, full_name FROM users WHERE id=? AND active=1", (user_id,)).fetchone()
-    if not user or not user["email"]:
-        return
-    email_body = f"Hello {user['full_name']},\n\n{message}\n\nOpen OfficeFlow using your saved portal address.".strip()
+    """Create an in-app notification without sending notification emails."""
     db.execute(
-        "INSERT INTO notification_email_outbox (notification_id, user_id, link, to_address, subject, body, status, attempts, next_attempt_at, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, 'Pending', 0, 0, ?, ?)",
-        (notification_id, user_id, link[:500], user["email"], f"OfficeFlow: {title}"[:180], email_body, now_text(), now_text()),
+        "INSERT INTO user_notifications (user_id, title, message, link, is_read, created_at) VALUES (?, ?, ?, ?, 0, ?)",
+        (user_id, title[:160], message[:1000], link[:500], now_text()),
     )
 
 
@@ -2522,67 +2457,12 @@ def notify_user(user_id: int, title: str, message: str = "", link: str = "") -> 
         app.logger.exception("Could not create notification for user %s", user_id)
 
 
-def dispatch_notification_emails(limit: int = 50) -> int:
-    """Send queued SMTP notifications with bounded retries. Returns the sent count."""
-    if not smtp_configured():
-        return 0
-    limit = max(1, min(int(limit), 200))
-    stale_before = (now_dt() - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
-    with db_session() as db:
-        db.execute("UPDATE notification_email_outbox SET status='Pending', updated_at=? WHERE status='Sending' AND updated_at<?",
-                   (now_text(), stale_before))
-        rows = db.execute(
-            "SELECT * FROM notification_email_outbox WHERE status='Pending' AND next_attempt_at<=? ORDER BY created_at, id LIMIT ?",
-            (time.time(), limit),
-        ).fetchall()
-    sent = 0
-    for row in rows:
-        with db_session() as db:
-            claimed = db.execute("UPDATE notification_email_outbox SET status='Sending', updated_at=? WHERE id=? AND status='Pending'",
-                                 (now_text(), row["id"]))
-            if claimed.rowcount != 1:
-                continue
-        try:
-            # Always use an explicitly configured public URL. A scheduler's request
-            # context may be localhost and must never leak that address into emails.
-            base_url = configured_public_base_url()
-            link = row["link"] or ""
-            target = f"{base_url}{link}" if base_url and link.startswith("/") else (link if link.startswith("https://") else "")
-            email_body = row["body"]
-            if target:
-                email_body += f"\n\nOpen OfficeFlow: {target}"
-            send_email(row["to_address"], row["subject"], email_body)
-            with db_session() as db:
-                db.execute("UPDATE notification_email_outbox SET status='Sent', sent_at=?, updated_at=?, last_error='' WHERE id=? AND status='Sending'",
-                           (now_text(), now_text(), row["id"]))
-            sent += 1
-        except Exception as exc:
-            attempts = int(row["attempts"]) + 1
-            next_status = "Failed" if attempts >= 5 else "Pending"
-            delay = min(3600, 60 * (2 ** attempts))
-            with db_session() as db:
-                db.execute("UPDATE notification_email_outbox SET status=?, attempts=?, next_attempt_at=?, last_error=?, updated_at=? WHERE id=?",
-                           (next_status, attempts, time.time() + delay, str(exc)[:500], now_text(), row["id"]))
-            app.logger.exception("Notification email delivery failed for outbox row %s", row["id"])
-    return sent
-
-
 def notify_roles(roles: set[str], title: str, message: str, link: str = "") -> None:
     with db_session() as db:
         placeholders = ",".join("?" for _ in roles)
         recipients = db.execute(f"SELECT id FROM users WHERE active=1 AND role IN ({placeholders})", tuple(roles)).fetchall()
     for recipient in recipients:
         notify_user(recipient["id"], title, message, link)
-
-
-def log_analytics(event_type: str, route_name: str, search_term: str = "", result_count: int | None = None) -> None:
-    try:
-        user = getattr(g, "user", None)
-        with db_session() as db:
-            db.execute("INSERT INTO analytics_events (user_id, role, event_type, route_name, search_term, result_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                       (user["id"] if user else None, user["role"] if user else "guest", event_type[:40], route_name[:160], search_term[:100], result_count, now_text()))
-    except Exception:
-        app.logger.exception("Usage analytics event could not be recorded")
 
 
 def init_db() -> None:
@@ -3224,16 +3104,6 @@ def enforce_executive_identity_document_completion():
     if request.endpoint in allowed:
         return
     return redirect(url_for("my_profile", _anchor="identity-document"))
-
-
-@app.before_request
-def record_page_view():
-    if not env_flag("ENABLE_PAGE_VIEW_ANALYTICS", False):
-        return
-    if request.method != "GET" or not getattr(g, "user", None) or request.endpoint in {"static", "health", "profile_photo", "report_attachment", "meeting_attachment_download", "document_download", "notification_poll"}:
-        return
-    route_name = request.url_rule.rule if request.url_rule else request.path[:160]
-    log_analytics("page_view", route_name)
 
 
 def login_required(view):
@@ -4227,7 +4097,7 @@ def forgot_password():
                     except Exception:
                         app.logger.exception("Password reset email could not be sent")
                     write_audit("password_reset_requested", "user", audit_user, {}, actor_id=audit_user, actor_role="user")
-        flash("If an active account uses that email address, a password reset link will be sent when email delivery is configured.", "success")
+        flash("If an active account uses that email address, a password reset link will be sent when SMTP is configured.", "success")
         return redirect(url_for("login"))
     return render_template("forgot_password.html")
 
@@ -4505,42 +4375,6 @@ def support_ticket_detail(ticket_id: int):
     return render_template("support_ticket_detail.html", ticket=ticket, comments=comments, events=events, is_manager=is_manager, managers=managers)
 
 
-@app.get("/admin/notification-delivery")
-@admin_required
-def notification_delivery_page():
-    with db_session() as db:
-        counts = db.execute(
-            "SELECT SUM(CASE WHEN status='Pending' THEN 1 ELSE 0 END) AS pending, "
-            "SUM(CASE WHEN status='Failed' THEN 1 ELSE 0 END) AS failed, "
-            "SUM(CASE WHEN status='Sent' THEN 1 ELSE 0 END) AS sent FROM notification_email_outbox"
-        ).fetchone()
-        rows = db.execute(
-            "SELECT o.id, o.to_address, o.subject, o.status, o.attempts, o.last_error, o.created_at, o.updated_at, u.full_name "
-            "FROM notification_email_outbox o LEFT JOIN users u ON u.id=o.user_id "
-            "ORDER BY o.created_at DESC, o.id DESC LIMIT 100"
-        ).fetchall()
-    return render_template("admin_notification_delivery.html", rows=rows, counts=counts, smtp_enabled=smtp_configured())
-
-
-@app.post("/admin/notification-delivery/<int:outbox_id>/retry")
-@admin_required
-def retry_notification_email(outbox_id: int):
-    with db_session() as db:
-        row = db.execute("SELECT status FROM notification_email_outbox WHERE id=?", (outbox_id,)).fetchone()
-        if not row:
-            abort(404)
-        if row["status"] == "Sent":
-            flash("A delivered email cannot be queued again from this screen.", "error")
-        else:
-            db.execute(
-                "UPDATE notification_email_outbox SET status='Pending', attempts=0, next_attempt_at=0, last_error='', updated_at=? WHERE id=?",
-                (now_text(), outbox_id),
-            )
-            insert_audit(db, "notification_email_requeued", "notification_email", outbox_id, {}, actor_id=g.user["id"], actor_role=g.user["role"])
-            flash("Email queued for retry. The scheduled mail dispatcher will attempt delivery.", "success")
-    return redirect(url_for("notification_delivery_page"))
-
-
 @app.route("/help", methods=["GET", "POST"])
 @login_required
 def help_center():
@@ -4551,8 +4385,6 @@ def help_center():
             articles = db.execute("SELECT * FROM knowledge_articles WHERE title LIKE ? OR category LIKE ? OR body LIKE ? ORDER BY category, title", (pattern, pattern, pattern)).fetchall()
         else:
             articles = db.execute("SELECT * FROM knowledge_articles ORDER BY category, title").fetchall()
-    if query:
-        log_analytics("search", request.url_rule.rule if request.url_rule else "/help", query, len(articles))
     return render_template("help_center.html", articles=articles, query=query)
 
 
@@ -4677,36 +4509,6 @@ def document_delete(document_id: int):
     write_audit("document_deleted", "document", document_id, {}, actor_id=g.user["id"], actor_role=g.user["role"])
     flash("Document deleted.", "success")
     return redirect(url_for("documents_page"))
-
-
-@app.get("/privacy")
-def privacy_policy():
-    return render_template("privacy.html")
-
-
-@app.get("/admin/audit-log")
-@admin_required
-def audit_log_page():
-    action = request.args.get("action", "").strip()[:100]
-    with db_session() as db:
-        if action:
-            rows = db.execute("SELECT a.*, u.full_name FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id WHERE a.action LIKE ? ORDER BY a.created_at DESC LIMIT 250", (f"%{action}%",)).fetchall()
-        else:
-            rows = db.execute("SELECT a.*, u.full_name FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.created_at DESC LIMIT 250").fetchall()
-    return render_template("audit_log.html", entries=rows, action_filter=action)
-
-
-@app.get("/admin/analytics")
-@admin_required
-def analytics_dashboard():
-    with db_session() as db:
-        page_rows = db.execute("SELECT route_name, COUNT(*) AS hits FROM analytics_events WHERE event_type='page_view' AND created_at>=? GROUP BY route_name ORDER BY hits DESC LIMIT 15",
-                               ((now_dt() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S"),)).fetchall()
-        search_rows = db.execute("SELECT search_term, COUNT(*) AS searches, SUM(CASE WHEN result_count=0 THEN 1 ELSE 0 END) AS failed FROM analytics_events WHERE event_type='search' AND created_at>=? GROUP BY search_term ORDER BY searches DESC LIMIT 20",
-                                 ((now_dt() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S"),)).fetchall()
-        totals = db.execute("SELECT COUNT(*) AS views, COUNT(DISTINCT user_id) AS users FROM analytics_events WHERE event_type='page_view' AND created_at>=?",
-                            ((now_dt() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S"),)).fetchone()
-    return render_template("analytics.html", pages=page_rows, searches=search_rows, totals=totals)
 
 
 @app.route("/admin")
@@ -7750,7 +7552,7 @@ def export_startups():
     return csv_response("officeflow-startups.csv", ["Startup", "Sector", "Stage", "Founder", "Founder email", "Assigned mentor", "Status", "Milestones", "Completed milestones", "Meetings", "Summary", "Created"], data)
 
 
-BACKUP_TABLES = ["users", "intern_profiles", "staff_identity_documents", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_office_order_items", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
+BACKUP_TABLES = ["users", "intern_profiles", "staff_identity_documents", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_office_order_items", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents"]
 
 
 def row_dict(row) -> dict:
@@ -7921,9 +7723,6 @@ def backup_restore():
                 raise ValueError("The backup is missing required data tables.")
             for table in BACKUP_TABLES:
                 tables.setdefault(table, [])
-            for row in tables.get("notification_email_outbox", []):
-                row.setdefault("link", "")
-
             # Snapshot the current portal before replacing it with the uploaded backup.
             # If snapshot creation/storage fails, the restore is stopped before any records are deleted.
             pre_restore_content = backup_bytes()
@@ -8242,7 +8041,7 @@ def backup_restore():
                 user["profile_photo"] = filename
 
         with db_session() as db:
-            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "staff_identity_documents", "intern_profiles", "leave_requests", "inventory_goods_receipt_items", "inventory_goods_receipts", "inventory_purchase_order_items", "inventory_purchase_orders", "inventory_office_order_items", "inventory_office_orders", "inventory_suppliers", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
+            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "user_notifications", "audit_logs", "knowledge_articles", "login_limits", "password_reset_tokens", "staff_identity_documents", "intern_profiles", "leave_requests", "inventory_goods_receipt_items", "inventory_goods_receipts", "inventory_purchase_order_items", "inventory_purchase_orders", "inventory_office_order_items", "inventory_office_orders", "inventory_suppliers", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
                 db.execute(f"DELETE FROM {table}")
             field_order = {
                 "users": ["id", "username", "full_name", "password_hash", "role", "active", "created_at", "startup_id", "email", "phone", "address", "designation", "joining_date", "profile_photo", "totp_secret", "totp_enabled", "session_version"],
@@ -8275,13 +8074,11 @@ def backup_restore():
                 "startup_meeting_requests": ["id", "startup_id", "requested_by", "topic", "preferred_date", "preferred_time", "message", "status", "admin_response", "scheduled_meeting_id", "created_at", "updated_at"],
                 "audit_logs": ["id", "actor_user_id", "actor_role", "action", "entity_type", "entity_id", "details", "ip_address", "created_at"],
                 "user_notifications": ["id", "user_id", "title", "message", "link", "is_read", "created_at"],
-                "notification_email_outbox": ["id", "notification_id", "user_id", "link", "to_address", "subject", "body", "status", "attempts", "next_attempt_at", "last_error", "created_at", "updated_at", "sent_at"],
                 "support_tickets": ["id", "title", "description", "category", "priority", "status", "created_by", "assigned_to", "created_at", "updated_at"],
                 "support_ticket_comments": ["id", "ticket_id", "user_id", "comment", "created_at"],
                 "support_ticket_events": ["id", "ticket_id", "actor_user_id", "event_type", "old_status", "new_status", "old_assigned_to", "new_assigned_to", "note", "created_at"],
                 "knowledge_articles": ["id", "title", "slug", "category", "body", "updated_at", "created_by"],
                 "shared_documents": ["id", "title", "upload_name", "stored_name", "access_scope", "uploaded_by", "created_at"],
-                "analytics_events": ["id", "user_id", "role", "event_type", "route_name", "search_term", "result_count", "created_at"],
             }
             for table in BACKUP_TABLES:
                 fields = field_order[table]
@@ -8398,13 +8195,10 @@ def run_daily_backup_if_needed() -> None:
 
 
 def cleanup_expired_operational_data() -> None:
-    """Apply configurable retention to telemetry/security tokens, not business records."""
-    analytics_days = max(30, int(os.environ.get("ANALYTICS_RETENTION_DAYS", "180")))
+    """Apply configurable retention to internal security records and temporary auth data."""
     audit_days = max(90, int(os.environ.get("AUDIT_RETENTION_DAYS", "365")))
-    analytics_cutoff = (now_dt() - timedelta(days=analytics_days)).strftime("%Y-%m-%d %H:%M:%S")
     audit_cutoff = (now_dt() - timedelta(days=audit_days)).strftime("%Y-%m-%d %H:%M:%S")
     with db_session() as db:
-        db.execute("DELETE FROM analytics_events WHERE created_at<?", (analytics_cutoff,))
         db.execute("DELETE FROM audit_logs WHERE created_at<?", (audit_cutoff,))
         db.execute("DELETE FROM login_limits WHERE window_started<?", (time.time() - 172800,))
         db.execute("DELETE FROM password_reset_tokens WHERE expires_at<? OR used_at IS NOT NULL", (time.time() - 2592000,))
@@ -8445,7 +8239,7 @@ def daily_backup_and_retention():
 
 @app.get("/api/cron/daily-operations")
 def vercel_daily_operations():
-    """Secured daily backup, retention and queued-email task for Vercel Cron."""
+    """Secured daily backup and retention task for Vercel Cron."""
     expected = os.environ.get("CRON_SECRET", "").strip()
     supplied = request.headers.get("Authorization", "")
     if not expected or not hmac.compare_digest(supplied, f"Bearer {expected}"):
@@ -8453,7 +8247,6 @@ def vercel_daily_operations():
 
     # Reuse the existing tested maintenance routines without tying them to a user login.
     g.user = {"id": None, "role": "admin"}
-    emails_sent = dispatch_notification_emails()
     run_daily_backup_if_needed()
     today = today_text()
     with db_session() as db:
@@ -8469,7 +8262,6 @@ def vercel_daily_operations():
         "status": "ok",
         "backup": backup_row["file_name"],
         "backup_bytes": backup_row["size_bytes"],
-        "emails_sent": emails_sent,
     }
 
 
@@ -8482,8 +8274,7 @@ def vercel_social_media_post_approvals():
         abort(401)
     g.user = {"id": None, "role": "admin"}
     result = process_social_media_post_requests()
-    emails_sent = dispatch_notification_emails()
-    return {"status": "ok", **result, "emails_sent": emails_sent}
+    return {"status": "ok", **result}
 
 
 @app.errorhandler(400)

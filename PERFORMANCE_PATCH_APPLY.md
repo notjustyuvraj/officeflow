@@ -30,14 +30,7 @@ This is an overlay for the existing Flask project. It does not replace the live 
 
 ## Render settings
 
-The updated `render.yaml` declares:
-
-- `DB_POOL_MAX_SIZE=4`
-- `ENABLE_PAGE_VIEW_ANALYTICS=false`
-
-If the Blueprint does not sync these automatically, add them under Render → Environment. Both have safe defaults in code; the API secret values and database URL must not be changed by this patch.
-
-Page-view analytics is now opt-in. Set `ENABLE_PAGE_VIEW_ANALYTICS=true` only when the page-view chart is needed; it adds one synchronous insert to every logged-in GET request. Search analytics and audit logs are not disabled.
+The updated `render.yaml` declares `DB_POOL_MAX_SIZE=4`. Usage analytics and help-search telemetry have since been removed; the portal no longer records page-view or search analytics. Internal security records remain enabled for sensitive document and bank-detail access.
 
 ## Publish after tests pass
 

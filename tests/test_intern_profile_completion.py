@@ -272,7 +272,7 @@ class StaffIdentityTemplateTests(unittest.TestCase):
         self.assertIn("Masked Aadhaar", template)
         self.assertIn("Full Aadhaar", template)
         self.assertIn("admin_staff_identity_document_download", template)
-        self.assertIn("audit-logged", template)
+        self.assertIn("recorded for security", template)
 
     def test_executive_my_profile_has_secure_identity_upload(self):
         template = (ROOT / "templates" / "my_profile.html").read_text(encoding="utf-8")

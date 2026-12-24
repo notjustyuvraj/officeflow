@@ -13,7 +13,7 @@
 - Staff must be shown the purpose of collection, whether Aadhaar submission is mandatory or voluntary and the legal basis if mandatory, any available alternatives, and the intended access/retention before consent is recorded. Obtain the staff member's explicit consent.
 - Prefer masked Aadhaar. UIDAI describes Masked Aadhaar as hiding the first eight digits and showing only the last four.
 - Uploaded PDF/JPG/PNG bytes are encrypted by OfficeFlow before they are sent to the existing private Supabase Storage bucket. The encrypted file is stored at a random storage path; the original filename is not retained.
-- Only Admin can download submitted files. Each download is recorded in the audit log. Interns and Executives cannot view one another's documents.
+- Only Admin can download submitted files. Each download is recorded internally for security. Interns and Executives cannot view one another's documents.
 - Keep `SECRET_KEY` unchanged. It is used to derive the application-level encryption key; changing it makes existing identity files unreadable.
 - Maximum upload size is 3 MB. Accepted file formats are PDF, JPG/JPEG and PNG.
 - Do not make Aadhaar collection a condition of employment or onboarding unless NFED has confirmed a lawful basis for that requirement. Full Aadhaar should not be collected merely for convenience. Confirm NFED's lawful purpose, notice, consent, retention period, deletion schedule and any required alternatives with the organisation's compliance/legal adviser before rollout, especially before using the full-copy option.

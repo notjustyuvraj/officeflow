@@ -3,7 +3,7 @@
 ## Request lifecycle
 
 1. A Founder submits a social media post request from the Founder Portal. The request is linked to the Founder account's startup.
-2. Every active Admin and Executive receives an in-app notification. When SMTP is configured, notification emails are queued as well.
+2. Every active Admin and Executive receives an in-app notification.
 3. Admins and Executives review requests from Requests → Social media post requests. They can keep a request In Review, approve it, or decline it.
 4. At 48 hours, approver reminders start and repeat every 12 hours while the request remains Pending Approval or In Review.
 5. If it is still undecided at 72 hours, the scheduled processor marks it Auto-approved, records a system audit event, and notifies the Founder and approvers.
@@ -23,4 +23,4 @@ For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_social_
 
 ## Notifications
 
-The notification bell count updates while the site is open. The toast poller checks for new notifications every 45 seconds and when the tab becomes visible. Email delivery is optional and requires the existing SMTP settings.
+The notification bell count updates while the site is open. The toast poller checks for new notifications every 45 seconds and when the tab becomes visible. Notifications remain inside OfficeFlow; SMTP is used only for password-reset messages.

@@ -82,14 +82,15 @@ class SocialMediaRequestDeadlineTests(unittest.TestCase):
         self.assertIn("social_media_post_auto_approved", source)
         self.assertIn("VALUES (NULL, 'system', 'social_media_post_auto_approved'", source)
 
-    def test_scheduled_endpoint_is_secret_protected_and_sends_queued_emails(self):
+    def test_scheduled_endpoint_is_secret_protected_and_uses_in_app_notifications_only(self):
         node = function_node("vercel_social_media_post_approvals")
         self.assertTrue(any(isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "get" for d in node.decorator_list))
         source = ast.get_source_segment(APP_TEXT, node)
         self.assertIn("CRON_SECRET", source)
         self.assertIn("hmac.compare_digest", source)
         self.assertIn("process_social_media_post_requests", source)
-        self.assertIn("dispatch_notification_emails", source)
+        self.assertNotIn("dispatch_notification_emails", source)
+        self.assertNotIn("emails_sent", source)
 
     def test_vercel_schedule_runs_reconciliation_every_15_minutes(self):
         config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))

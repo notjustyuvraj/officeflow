@@ -4,8 +4,7 @@ Usage:
     python run_scheduled_backup.py
 
 The script is intended for Render Cron Jobs, a secured server scheduler, or
-Windows Task Scheduler. Schedule it every 5 minutes to dispatch queued optional
-SMTP notifications; the daily backup itself is created at most once per local day.
+Windows Task Scheduler. Schedule it once per day; the backup itself is created at most once per local day.
 Configure the same environment variables as the web app. It exits non-zero if a
 cloud upload or local backup fails.
 """
@@ -15,7 +14,7 @@ import sys
 
 from flask import g
 
-from app import app, cleanup_expired_operational_data, db_session, dispatch_notification_emails, run_daily_backup_if_needed, today_text
+from app import app, cleanup_expired_operational_data, db_session, run_daily_backup_if_needed, today_text
 
 
 def main() -> int:
@@ -23,7 +22,6 @@ def main() -> int:
     # context is only for the internal job and has no real user ID.
     with app.test_request_context("/internal/scheduled-backup"):
         g.user = {"id": None, "role": "admin"}
-        emails_sent = dispatch_notification_emails()
         run_daily_backup_if_needed()
         cleanup_expired_operational_data()
 
@@ -39,7 +37,6 @@ def main() -> int:
         return 1
 
     print(f"OfficeFlow scheduled backup completed: {row['file_name']} ({row['size_bytes']} bytes)")
-    print(f"Notification emails delivered in this run: {emails_sent}")
     return 0
 
 

@@ -19,9 +19,9 @@ TABLES = [
     "users", "intern_profiles", "staff_identity_documents", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings",
     "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments",
     "startup_milestones", "startup_requirements", "startup_meeting_requests",
-    "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_office_order_items", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "notification_email_outbox",
+    "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_office_order_items", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications",
     "support_tickets", "support_ticket_comments", "support_ticket_events",
-    "knowledge_articles", "shared_documents", "analytics_events", "backup_runs",
+    "knowledge_articles", "shared_documents", "backup_runs",
 ]
 
 
@@ -75,8 +75,6 @@ def main() -> int:
                 continue
             for row in rows:
                 row = dict(row)
-                if table == "notification_email_outbox":
-                    row.setdefault("link", "")
                 if table == "backup_runs":
                     backup_name = Path(row.get("file_name") or "").name
                     backup_type = row.get("backup_type") or ""

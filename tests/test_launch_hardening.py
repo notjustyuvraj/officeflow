@@ -50,63 +50,62 @@ class TrustedResetUrlTests(unittest.TestCase):
         self.assertIn('maximum=3, window_seconds=3600', forgot)
         self.assertIn('maximum=5, window_seconds=3600', forgot)
 
-    def test_email_dispatch_uses_validated_configured_origin_and_retry_states(self):
-        dispatch = function_source("dispatch_notification_emails")
-        self.assertIn("configured_public_base_url()", dispatch)
-        self.assertIn('link.startswith("/")', dispatch)
-        self.assertIn('next_status = "Failed" if attempts >= 5 else "Pending"', dispatch)
-        self.assertIn("next_attempt_at", dispatch)
+    def test_notification_email_dispatch_is_removed_but_password_reset_smtp_remains(self):
+        names = {n.name for n in APP_TREE.body if isinstance(n, ast.FunctionDef)}
+        self.assertNotIn("dispatch_notification_emails", names)
+        notification = function_source("insert_notification")
+        self.assertIn("user_notifications", notification)
+        self.assertNotIn("notification_email_outbox", notification)
+        self.assertIn("send_email(", function_source("forgot_password"))
 
 
 class AuditBackupAndMigrationTests(unittest.TestCase):
-    def test_restore_writes_an_audit_event_after_revoking_sessions(self):
+    def test_restore_writes_an_internal_security_event_after_revoking_sessions(self):
         restore = function_source("backup_restore")
         self.assertIn('db.execute("UPDATE users SET session_version=session_version+1")', restore)
         self.assertIn('"backup_restored"', restore)
         self.assertLess(restore.index('db.execute("UPDATE users SET session_version=session_version+1")'), restore.index('"backup_restored"'))
 
-    def test_extended_schema_has_outbox_and_backup_tables(self):
+    def test_extended_schema_no_longer_creates_retired_module_tables(self):
         schema = assignment("SQLITE_EXTENDED_TABLES")
-        with tempfile.TemporaryDirectory() as temp:
-            db = sqlite3.connect(Path(temp) / "schema.db")
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)")
-            db.executescript(schema)
-            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertTrue({
-                "audit_logs", "user_notifications", "notification_email_outbox",
-                "support_tickets", "support_ticket_events", "knowledge_articles",
-                "shared_documents", "analytics_events", "backup_runs",
-            }.issubset(tables))
-            columns = {r[1] for r in db.execute("PRAGMA table_info(notification_email_outbox)")}
-            self.assertIn("link", columns)
-            db.close()
-
-    def test_sqlite_upgrade_adds_outbox_link_for_existing_installations(self):
-        schema = assignment("SQLITE_EXTENDED_TABLES")
+        self.assertNotIn("notification_email_outbox", schema)
+        self.assertNotIn("analytics_events", schema)
         ensure = function_source("ensure_extended_schema")
-        self.assertIn('"ALTER TABLE notification_email_outbox ADD COLUMN link TEXT NOT NULL DEFAULT \'\'"', ensure)
-        self.assertIn('"link" not in outbox_columns', ensure)
-        # Also verify the migration script supplies the new value for older source DBs.
+        self.assertIn('DROP TABLE IF EXISTS notification_email_outbox', ensure)
+        self.assertIn('DROP TABLE IF EXISTS analytics_events', ensure)
+        self.assertIn("CREATE TABLE IF NOT EXISTS audit_logs", schema)
+        self.assertIn("CREATE TABLE IF NOT EXISTS user_notifications", schema)
+
+    def test_in_app_notifications_remain_and_only_password_reset_uses_smtp(self):
+        notification = function_source("insert_notification")
+        forgot = function_source("forgot_password")
+        names = {n.name for n in APP_TREE.body if isinstance(n, ast.FunctionDef)}
+        self.assertIn("user_notifications", notification)
+        self.assertNotIn("notification_email_outbox", notification)
+        self.assertNotIn("dispatch_notification_emails", names)
+        self.assertIn("send_email(", forgot)
+        self.assertNotIn("dispatch_notification_emails", forgot)
+
+    def test_backup_restore_and_cloud_migration_exclude_retired_module_tables(self):
+        backup_section = APP_TEXT[APP_TEXT.index("BACKUP_TABLES ="):APP_TEXT.index("def row_dict")]
         migrate = (ROOT / "migrate_to_cloud.py").read_text(encoding="utf-8")
-        self.assertIn('row.setdefault("link", "")', migrate)
+        self.assertIn('"audit_logs"', backup_section)
+        self.assertIn('"user_notifications"', backup_section)
+        self.assertNotIn('"notification_email_outbox"', backup_section)
+        self.assertNotIn('"analytics_events"', backup_section)
+        self.assertIn('"audit_logs"', migrate)
+        self.assertIn('"user_notifications"', migrate)
+        self.assertNotIn('"notification_email_outbox"', migrate)
+        self.assertNotIn('"analytics_events"', migrate)
 
-    def test_backup_restore_supports_older_outbox_rows_without_link(self):
-        restore = function_source("backup_restore")
-        self.assertIn('for row in tables.get("notification_email_outbox", []):', restore)
-        self.assertIn('row.setdefault("link", "")', restore)
-        self.assertIn('"notification_email_outbox": ["id", "notification_id", "user_id", "link"', restore)
-
-    def test_migration_includes_security_support_help_documents_and_analytics(self):
-        migrate = (ROOT / "migrate_to_cloud.py").read_text(encoding="utf-8")
-        for table in (
-            '"audit_logs"', '"user_notifications"', '"notification_email_outbox"',
-            '"support_tickets"', '"support_ticket_comments"', '"support_ticket_events"',
-            '"knowledge_articles"', '"shared_documents"', '"analytics_events"', '"backup_runs"',
-        ):
-            self.assertIn(table, migrate)
-        self.assertIn('row.setdefault("link", "")', migrate)
-
+    def test_existing_database_migration_drops_retired_tables_and_refreshes_help(self):
+        migration = (ROOT / "migrations" / "20261224_remove_notification_email_and_analytics.sql").read_text(encoding="utf-8")
+        self.assertIn("DROP TABLE IF EXISTS public.notification_email_outbox", migration)
+        self.assertIn("DROP TABLE IF EXISTS public.analytics_events", migration)
+        self.assertIn("DELETE FROM public.knowledge_articles", migration)
+        self.assertIn("privacy-and-data", migration)
+        self.assertIn("UPDATE public.knowledge_articles", migration)
+        self.assertIn("in-app updates", migration)
 
     def test_pre_restore_snapshot_and_stored_backup_download_are_admin_only(self):
         restore = function_source("backup_restore")
@@ -133,9 +132,9 @@ class AuditBackupAndMigrationTests(unittest.TestCase):
         self.assertIn('row["status"] = "Unavailable"', migrate)
         self.assertIn('Manual backup was downloaded to a browser', migrate)
 
-    def test_scheduled_job_dispatches_emails_and_runs_backup_cleanup(self):
+    def test_scheduled_job_runs_backup_and_security_cleanup_without_email_dispatch(self):
         script = (ROOT / "run_scheduled_backup.py").read_text(encoding="utf-8")
-        self.assertIn("dispatch_notification_emails()", script)
+        self.assertNotIn("dispatch_notification_emails", script)
         self.assertIn("run_daily_backup_if_needed()", script)
         self.assertIn("cleanup_expired_operational_data()", script)
         self.assertTrue((ROOT / "run_scheduled_backup.bat").exists())

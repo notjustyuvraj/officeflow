@@ -15,7 +15,6 @@ The evidence points to multiple causes rather than one slow page or one oversize
 1. **A new PostgreSQL connection was opened for every `db_session()`.** `connect_db()` called `psycopg.connect(...)` directly. The page lifecycle creates multiple independent `db_session()` contexts, so it repeatedly paid connection setup and TLS/network costs.
 2. **Authenticated static assets triggered a database user lookup.** The `load_user` hook ran for `/static/...` requests as well as normal pages. That meant CSS, logos and images could each cause an unnecessary database connection and user query.
 3. **The shared template context added two more database calls.** On every rendered page, `inject_globals()` queried unread notifications and also called `setup_needed()`, even for a logged-in user.
-4. **Every authenticated GET inserted an analytics row synchronously.** `record_page_view()` called `log_analytics()` and opened another database session on each page view.
 5. **The Admin dashboard issued 18 sequential SQL statements.** With Render in Oregon and Supabase in London, serial statements amplify network round-trip latency.
 6. **Admin housekeeping ran on every authenticated Admin request.** The daily-backup status and retention marker were checked repeatedly even after the daily work had already been done. The first Admin request of a day may also create and upload a backup.
 7. **Static assets had no explicit browser cache lifetime.** Repeat visits could revalidate assets more often than necessary.
@@ -25,10 +24,10 @@ The evidence points to multiple causes rather than one slow page or one oversize
 - Added a small Psycopg connection pool (default maximum: four connections).
 - Static files and `/health` no longer load the authenticated user from PostgreSQL.
 - Unread notification count is retrieved as a scalar subquery in the same user lookup. Authenticated template renders no longer run the setup-state query.
-- Page-view analytics is opt-in and disabled by default. To restore it, set `ENABLE_PAGE_VIEW_ANALYTICS=true` in Render. This affects page-view telemetry only; search analytics and business audit events remain active.
+- Usage analytics and help-search telemetry have been removed; business/security event records remain internal for sensitive operations.
 - Admin housekeeping is cached once per local day per Gunicorn worker.
 - Dashboard KPI counts are combined into one SQL statement; the five detail queries remain separate.
-- Added indexes for common date/status filters and analytics aggregation.
+- Added indexes for common date/status filters.
 - Static assets receive a 7-day cache lifetime. When changing static assets, bump the version query strings in `templates/base.html` to invalidate browsers' caches.
 
 ## What these changes cannot fix

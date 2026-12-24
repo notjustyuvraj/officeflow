@@ -27,12 +27,12 @@
 - [ ] `SUPABASE_SERVICE_ROLE_KEY` is kept server-side only.
 - [ ] HTTPS works; session cookies are Secure, HttpOnly and SameSite.
 - [ ] Login and password-reset rate limiting work.
-- [ ] Privacy notice, data retention and contact details have been reviewed by the organization.
+- [ ] Data handling, retention and contact details have been documented and reviewed by the organization outside the portal.
 - [ ] Logs and backup access is restricted.
 
 ## Operational readiness
 - [ ] `/health` succeeds against the production database.
-- [ ] Scheduled backup/email-dispatch worker is configured on an always-on scheduler or supported Cron service.
+- [ ] Scheduled backup and security-retention worker is configured on an always-on scheduler or supported Cron service.
 - [ ] Backup completion and failure alerts are monitored.
 - [ ] A backup restore and incident recovery procedure is documented.
 - [ ] Mobile GPS attendance is tested using the production HTTPS URL and real devices.

@@ -1,3 +1,13 @@
+# Changelog
+
+## 2.12.29 — Remove unused admin modules
+
+- Removed the Admin sidebar entries and routes for Audit log, Email delivery, Analytics and Privacy, along with their page templates.
+- Retired optional notification-email queuing, retry controls and dispatcher; in-app notifications continue to work. SMTP remains available for password-reset messages.
+- Removed page-view/search analytics collection and analytics storage. Added a migration for existing Supabase databases that run with `OFFICEFLOW_SKIP_DB_INIT=true`.
+- Kept internal security event records for sensitive identity-document and bank-detail access; these records are no longer exposed through an Admin audit-log page.
+- Kept the operational charts and KPIs already shown on role dashboards.
+
 ## 2.12.28 — Sidebar horizontal scrolling for long navigation labels
 
 - Added horizontal scrolling to the workspace sidebar navigation while retaining vertical scrolling.
@@ -20,8 +30,6 @@
 - Displays saved descriptions beneath item names in the manager inventory register and the staff item catalogue.
 - Added live search to both the Admin / Executive master list and the staff catalogue; searches item name, category and description without a page reload.
 - Added an additive Supabase migration, `migrations/20261224_inventory_item_descriptions.sql`; existing items are preserved with a blank description.
-
-# Changelog
 
 ## 2.12.25 — Manual assignees
 

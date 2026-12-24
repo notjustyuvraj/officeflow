@@ -21,8 +21,10 @@ class PerformanceOptimizationTests(unittest.TestCase):
         self.assertIn("AS unread_notification_count", self.app)
         self.assertIn('user["unread_notification_count"] if user else 0', self.app)
 
-    def test_page_view_analytics_is_opt_in(self):
-        self.assertIn('env_flag("ENABLE_PAGE_VIEW_ANALYTICS", False)', self.app)
+    def test_usage_analytics_collection_is_removed(self):
+        self.assertNotIn("record_page_view", self.app)
+        self.assertNotIn("log_analytics", self.app)
+        self.assertNotIn("INSERT INTO analytics_events", self.app)
 
     def test_admin_dashboard_uses_single_metrics_query(self):
         section = self.app.split('def admin_dashboard():', 1)[1].split('@app.route("/admin/interns"', 1)[0]

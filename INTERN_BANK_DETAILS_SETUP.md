@@ -29,7 +29,7 @@ The migration is additive. It keeps academic results and bank details. In Office
 
 - Preserve the existing `SECRET_KEY`; bank account numbers use the existing Fernet-based encryption helper. Changing the key without planned re-encryption would make previously stored bank numbers unreadable.
 - The Intern form never pre-fills the full account number. To replace it, the Intern enters and confirms the new number.
-- Admin access to the full account page is recorded in the audit log. Audit details contain only bank name, IFSC and last four digits, not the full number.
+- Admin access to the full account page is recorded internally for security. Audit details contain only bank name, IFSC and last four digits, not the full number.
 - No new environment variables or Supabase Storage bucket are required.
 
 ## Acceptance checks

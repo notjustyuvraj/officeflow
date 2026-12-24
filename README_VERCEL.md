@@ -25,7 +25,7 @@ This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 
 - Function region: `lhr1` (London), matching the current Supabase `eu-west-2` Session Pooler region. Vercel recommends placing functions close to their data source.
 - Static assets are copied to `public/static` for Vercel CDN delivery. Original `static/` remains for Flask template URL compatibility.
 - Database schema initialization is skipped at runtime only when `OFFICEFLOW_SKIP_DB_INIT=true`; run the one-time schema/index initialization against the existing database first.
-- Daily backup/email/retention work is handled by a secured Vercel Schedule at `/api/cron/daily-operations`. Social media request reminders and 72-hour auto-approval are handled by a separate secured 15-minute Vercel Schedule at `/api/cron/social-media-post-approvals`.
+- Daily backup and security-record retention are handled by a secured Vercel Schedule at `/api/cron/daily-operations`. Social media request reminders and 72-hour auto-approval are handled by a separate secured 15-minute Vercel Schedule at `/api/cron/social-media-post-approvals`.
 
 ## Environment variables
 
@@ -48,7 +48,7 @@ Recommended scratch directories (optional; these are also the Vercel defaults in
 - `OFFICEFLOW_INSTANCE_DIR=/tmp/officeflow-instance`
 - `OFFICEFLOW_UPLOAD_DIR=/tmp/officeflow-uploads`
 
-Optional email settings (only if SMTP is already configured): `SMTP_HOST`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_USE_TLS=true`.
+Optional SMTP settings (used only for password-reset emails): `SMTP_HOST`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_USE_TLS=true`. In-app notifications are not emailed.
 
 Do not set `RENDER` in Vercel. Vercel supplies its own `VERCEL` environment variable.
 
@@ -81,7 +81,7 @@ Founders can submit a social media post request with one or more platforms, a ti
 
 The decision window is 72 hours from submission. At 48 hours, reminders begin and repeat every 12 hours for requests still awaiting a decision. If still Pending Approval or In Review at the 72-hour deadline, the request becomes `Auto-approved`; this is approval of the request only and **does not publish** anything to a social platform. Manual approval/decline stops reminders.
 
-Vercel Schedules invokes the secured endpoint every 15 minutes. On Hobby, Schedules have a 15-minute jitter window, so the action may run up to roughly 15 minutes after its 72-hour eligibility time. The schedule uses the existing `CRON_SECRET` environment variable. Vercel sends it as `Authorization: Bearer <CRON_SECRET>` for path targets. The notification bell/toast poller displays newly-arrived notifications while a user has OfficeFlow open; queued email copies are attempted only when SMTP is configured.
+Vercel Schedules invokes the secured endpoint every 15 minutes. On Hobby, Schedules have a 15-minute jitter window, so the action may run up to roughly 15 minutes after its 72-hour eligibility time. The schedule uses the existing `CRON_SECRET` environment variable. Vercel sends it as `Authorization: Bearer <CRON_SECRET>` for path targets. The notification bell/toast poller displays new in-app notifications while a user has OfficeFlow open. Notification emails are not queued or sent.
 
 No new environment variable is required beyond the existing `CRON_SECRET`. Keep it configured in Vercel Production.
 
@@ -172,7 +172,7 @@ The account number is encrypted at rest using the existing `SECRET_KEY`; do not 
 
 ## Staff identity documents (2.12.22)
 
-For existing Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_staff_identity_documents.sql` once in Supabase before deploying. The previous in-person identity-review queue is retired. Interns now complete academics + bank details + Aadhaar document upload; Executives submit the document from My Profile before opening the Executive workspace. Masked Aadhaar is preferred; the upload form offers Masked Aadhaar or Full Aadhaar only. Uploaded files are application-encrypted before being written to the private `officeflow-uploads` bucket; only Admin can download them and each download is audit-logged. Preserve `SECRET_KEY`. Review `INTERN_PROFILE_SETUP.md` for consent, purpose, access and retention safeguards.
+For existing Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_staff_identity_documents.sql` once in Supabase before deploying. The previous in-person identity-review queue is retired. Interns now complete academics + bank details + Aadhaar document upload; Executives submit the document from My Profile before opening the Executive workspace. Masked Aadhaar is preferred; the upload form offers Masked Aadhaar or Full Aadhaar only. Uploaded files are application-encrypted before being written to the private `officeflow-uploads` bucket; only Admin can download them and each download is recorded for security. Preserve `SECRET_KEY`. Review `INTERN_PROFILE_SETUP.md` for consent, purpose, access and retention safeguards.
 
 ## Inventory descriptions and search (2.12.26)
 
@@ -193,3 +193,10 @@ Admins and Executives can upload an optional JPG, PNG or WEBP item photo (maximu
 Newly uploaded item photos are normalized and compressed to WebP, with a 320px thumbnail generated for the list/catalogue. The thumbnail appears beside the item name; clicking it opens the full-size optimized image in a new tab. No SQL migration is required.
 
 After deploying, optionally run `python scripts/optimize_inventory_images.py` once to convert existing inventory images and generate thumbnails. Take a database and Storage backup first. The script requires the same database and Supabase Storage environment variables as the application.
+
+## 2.12.29 module cleanup
+
+The Admin sidebar no longer includes Audit log, Email delivery, Analytics or Privacy. The corresponding pages/routes are removed. In-app notifications remain; optional notification-email queuing is retired. SMTP remains available only for password-reset messages. Internal security event records continue to protect sensitive staff-document and bank-detail access, but there is no Admin audit-log screen.
+
+For an existing Supabase deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_remove_notification_email_and_analytics.sql` in Supabase SQL Editor before deploying. This drops the retired notification outbox and analytics table. It deliberately retains `audit_logs` as an internal security record table.
+
