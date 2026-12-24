@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.25 — Vercel deployment package
+# NFED OfficeFlow 2.12.26 — Vercel deployment package
 
 This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile (with the former in-person identity approval now retired), and the 2.12.19 inventory procurement module.
 
@@ -165,6 +165,10 @@ The account number is encrypted at rest using the existing `SECRET_KEY`; do not 
 ## Staff identity documents (2.12.22)
 
 For existing Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_staff_identity_documents.sql` once in Supabase before deploying. The previous in-person identity-review queue is retired. Interns now complete academics + bank details + Aadhaar document upload; Executives submit the document from My Profile before opening the Executive workspace. Masked Aadhaar is preferred; the upload form offers Masked Aadhaar or Full Aadhaar only. Uploaded files are application-encrypted before being written to the private `officeflow-uploads` bucket; only Admin can download them and each download is audit-logged. Preserve `SECRET_KEY`. Review `INTERN_PROFILE_SETUP.md` for consent, purpose, access and retention safeguards.
+
+## Inventory descriptions and search (2.12.26)
+
+Before deploying with `OFFICEFLOW_SKIP_DB_INIT=true`, take a fresh database backup and run `migrations/20261224_inventory_item_descriptions.sql` once in Supabase SQL Editor. It adds `public.inventory_items.description` with an empty default, preserving all existing inventory items. Admins and Executives can enter or edit a description (up to 1,000 characters); it appears under the item name in the manager list and staff catalogue. Both views have instant search by item name, category or description. No new environment variable or Storage change is required.
 
 ## Manual assignees (2.12.25)
 

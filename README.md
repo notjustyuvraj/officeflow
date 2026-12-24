@@ -1,7 +1,11 @@
 
-# NFED OfficeFlow 2.12.25
+# NFED OfficeFlow 2.12.26
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
+
+## Inventory descriptions and search (2.12.26)
+
+Admins and Executives can add or edit an optional description of up to 1,000 characters for each inventory item. The description is shown under the item name in the master list and staff catalogue. Both inventory views include instant search across item name, category and description. Existing items remain available and receive a blank description until edited. For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_inventory_item_descriptions.sql` once in Supabase SQL Editor before deploying.
 
 ## Manual assignees (2.12.25)
 

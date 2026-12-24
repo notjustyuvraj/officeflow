@@ -544,3 +544,13 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 .action-form [data-manual-assignee]{display:grid;grid-template-columns:repeat(3,minmax(145px,1fr));gap:10px;flex:1 1 100%;min-width:0}
 .action-form [data-manual-assignee] .help-text{grid-column:1/-1;margin:0}
 @media(max-width:700px){.action-form [data-manual-assignee]{grid-template-columns:1fr}}
+
+/* Inventory descriptions and live search controls. */
+.inventory-search-tools{display:flex;align-items:end;justify-content:space-between;gap:12px;margin:12px 0 14px;flex-wrap:wrap}
+.inventory-search{display:grid;gap:5px;min-width:min(100%,320px);flex:1;color:var(--muted);font-size:11px;font-weight:800}
+.inventory-search input{width:100%;padding:10px 12px;border:1px solid #d2dfed;border-radius:9px;background:#fff;color:var(--ink);font:inherit;font-size:13px;outline-offset:2px}
+.inventory-search-count{padding:8px 10px;border-radius:999px;background:#f1f5fb;color:#50617a;font-size:11px;font-weight:800;white-space:nowrap}
+.inventory-item-description{max-width:360px;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.inventory-catalog-description{margin:2px 0 0;color:var(--muted);font-size:10px;line-height:1.5;overflow-wrap:anywhere}
+.inventory-table tbody tr[hidden],.inventory-catalog-card[hidden],.inventory-search-empty[hidden]{display:none!important}
+@media(max-width:560px){.inventory-search-tools{align-items:stretch}.inventory-search{min-width:100%}.inventory-search-count{align-self:flex-start}}

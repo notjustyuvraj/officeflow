@@ -97,6 +97,7 @@ def main() -> int:
                     # Insert users first without the back-reference, then restore it after startups exist.
                     row["startup_id"] = None
                 if table == "inventory_items":
+                    row.setdefault("description", "")
                     for field in ("image_path", "image_name", "image_type"):
                         row.setdefault(field, "")
                     if row.get("image_path"):

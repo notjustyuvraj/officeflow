@@ -43,12 +43,14 @@ class InventorySchemaTests(unittest.TestCase):
         assignment_columns = {row[1] for row in self.db.execute("PRAGMA table_info(inventory_assignments)")}
         self.assertTrue({"manual_user_name", "manual_user_contact", "manual_user_department"}.issubset(assignment_columns))
 
-    def test_inventory_items_have_optional_image_metadata(self):
+    def test_inventory_items_have_optional_image_metadata_and_description(self):
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inventory_items)")}
-        self.assertTrue({"image_path", "image_name", "image_type"}.issubset(columns))
+        self.assertTrue({"image_path", "image_name", "image_type", "description"}.issubset(columns))
         self.db.execute("INSERT INTO inventory_items (name, total_quantity, available_quantity, created_at, updated_at) VALUES ('Mouse', 3, 3, 'now', 'now')")
-        row = self.db.execute("SELECT image_path, image_name, image_type FROM inventory_items").fetchone()
-        self.assertEqual(tuple(row), ("", "", ""))
+        row = self.db.execute("SELECT image_path, image_name, image_type, description FROM inventory_items").fetchone()
+        self.assertEqual(tuple(row), ("", "", "", ""))
+        self.db.execute("UPDATE inventory_items SET description=? WHERE name='Mouse'", ("Wireless optical mouse with USB receiver",))
+        self.assertEqual(self.db.execute("SELECT description FROM inventory_items WHERE name='Mouse'").fetchone()[0], "Wireless optical mouse with USB receiver")
 
     def test_issue_and_return_update_available_stock(self):
         self.db.execute("INSERT INTO inventory_items (name, category, total_quantity, available_quantity, created_at, updated_at) VALUES ('Laptop', 'IT', 5, 5, 'now', 'now')")
@@ -133,6 +135,13 @@ class InventoryWiringTests(unittest.TestCase):
             self.assertIn(f'"{table}"', APP_TEXT[APP_TEXT.index("BACKUP_TABLES ="):APP_TEXT.index("def row_dict")])
             self.assertIn(f'"{table}"', (ROOT / "migrate_to_cloud.py").read_text(encoding="utf-8"))
 
+    def test_inventory_description_is_in_backup_restore_and_legacy_defaults(self):
+        field_order_start = APP_TEXT.index('"inventory_items": [', APP_TEXT.index("field_order = {"))
+        field_order_end = APP_TEXT.index('"inventory_requests": [', field_order_start)
+        self.assertIn('"description"', APP_TEXT[field_order_start:field_order_end])
+        restore_start = APP_TEXT.index('for row in tables.get("inventory_items", []):')
+        self.assertIn('row.setdefault("description", "")', APP_TEXT[restore_start:restore_start + 250])
+
     def test_sidebar_shows_inventory_only_for_admin_executive_and_intern(self):
         base = (ROOT / "templates" / "base.html").read_text(encoding="utf-8")
         self.assertIn("url_for('inventory_page')", base)
@@ -178,6 +187,8 @@ class InventoryWiringTests(unittest.TestCase):
         for field in ("image_path", "image_name", "image_type"):
             self.assertIn(field, (ROOT / "migrations" / "20261224_inventory_item_images.sql").read_text(encoding="utf-8"))
             self.assertIn(field, (ROOT / "migrate_to_cloud.py").read_text(encoding="utf-8"))
+        self.assertIn("description", (ROOT / "migrations" / "20261224_inventory_item_descriptions.sql").read_text(encoding="utf-8"))
+        self.assertIn('row.setdefault("description", "")', (ROOT / "migrate_to_cloud.py").read_text(encoding="utf-8"))
         self.assertIn('"image_path", "image_name", "image_type"', APP_TEXT[APP_TEXT.index('"inventory_items": [', APP_TEXT.index("field_order = {")):APP_TEXT.index('"inventory_requests": [', APP_TEXT.index("field_order = {"))])
         self.assertIn('files/inventory-item-', APP_TEXT)
         self.assertIn('inventory_items/restore/', APP_TEXT)
@@ -208,6 +219,25 @@ class InventoryWiringTests(unittest.TestCase):
         self.assertIn("inventory-item-thumb", template)
         self.assertIn("inventory-item-identity", template)
         self.assertIn("target=\"_blank\"", template)
+
+    def test_inventory_template_includes_description_and_live_search(self):
+        template = (ROOT / "templates" / "inventory.html").read_text(encoding="utf-8")
+        self.assertIn('name="description"', template)
+        self.assertIn('id="inventory-search"', template)
+        self.assertIn('id="inventory-catalog-search"', template)
+        self.assertIn('data-inventory-row', template)
+        self.assertIn('data-inventory-card', template)
+        self.assertIn("item.description", template)
+        self.assertIn("Search by item name, category or description", template)
+
+    def test_inventory_save_route_validates_and_persists_description(self):
+        start = APP_TEXT.index('def inventory_save_item():')
+        end = APP_TEXT.index('@app.get("/inventory/items/<int:item_id>/image")', start)
+        code = APP_TEXT[start:end]
+        self.assertIn('request.form.get("description", "").strip()', code)
+        self.assertIn('len(description) > 1000', code)
+        self.assertIn('description=?, total_quantity=?', code)
+        self.assertIn('category, description, total_quantity', code)
 
     def test_all_templates_parse(self):
         env = Environment(loader=FileSystemLoader(str(ROOT / "templates")))

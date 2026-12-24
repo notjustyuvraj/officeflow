@@ -550,6 +550,7 @@ CREATE TABLE IF NOT EXISTS inventory_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
     total_quantity INTEGER NOT NULL CHECK(total_quantity >= 0),
     available_quantity INTEGER NOT NULL CHECK(available_quantity >= 0 AND available_quantity <= total_quantity),
     image_path TEXT NOT NULL DEFAULT '',
@@ -597,6 +598,7 @@ CREATE TABLE IF NOT EXISTS inventory_items (
     id BIGSERIAL PRIMARY KEY,
     name TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
     total_quantity INTEGER NOT NULL CHECK(total_quantity >= 0),
     available_quantity INTEGER NOT NULL CHECK(available_quantity >= 0 AND available_quantity <= total_quantity),
     image_path TEXT NOT NULL DEFAULT '',
@@ -641,7 +643,7 @@ CREATE INDEX IF NOT EXISTS idx_inventory_assignments_item ON inventory_assignmen
 
 
 def ensure_inventory_schema(db) -> None:
-    """Create inventory tables and add optional image/manual-recipient metadata."""
+    """Create inventory tables and add optional item, image and recipient metadata."""
     db.executescript(POSTGRES_INVENTORY_TABLES if DATABASE_URL else SQLITE_INVENTORY_TABLES)
     assignment_columns = {
         "manual_user_name": "TEXT NOT NULL DEFAULT ''",
@@ -656,17 +658,18 @@ def ensure_inventory_schema(db) -> None:
         for name, definition in assignment_columns.items():
             if name not in existing_assignments:
                 db.execute(f"ALTER TABLE inventory_assignments ADD COLUMN {name} {definition}")
-    image_columns = {
+    item_columns = {
+        "description": "TEXT NOT NULL DEFAULT ''",
         "image_path": "TEXT NOT NULL DEFAULT ''",
         "image_name": "TEXT NOT NULL DEFAULT ''",
         "image_type": "TEXT NOT NULL DEFAULT ''",
     }
     if DATABASE_URL:
-        for name, definition in image_columns.items():
+        for name, definition in item_columns.items():
             db.execute(f"ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS {name} {definition}")
     else:
         existing = {row[1] for row in db.execute("PRAGMA table_info(inventory_items)").fetchall()}
-        for name, definition in image_columns.items():
+        for name, definition in item_columns.items():
             if name not in existing:
                 db.execute(f"ALTER TABLE inventory_items ADD COLUMN {name} {definition}")
 
@@ -6590,7 +6593,7 @@ def inventory_page():
             )
 
         request_items = db.execute(
-            "SELECT id, name, category, available_quantity, image_path FROM inventory_items WHERE active=1 ORDER BY name"
+            "SELECT id, name, category, description, available_quantity, image_path FROM inventory_items WHERE active=1 ORDER BY name"
         ).fetchall()
         own_requests = db.execute(
             "SELECT r.*, i.name AS item_name, i.category AS item_category "
@@ -6620,12 +6623,13 @@ def inventory_save_item():
         return redirect(url_for("inventory_page"))
     name = request.form.get("name", "").strip()
     category = request.form.get("category", "").strip()
+    description = request.form.get("description", "").strip()
     try:
         total_quantity = int(request.form.get("total_quantity", ""))
     except (TypeError, ValueError):
         total_quantity = -1
-    if not name or len(name) > 100 or len(category) > 60 or total_quantity < 0 or total_quantity > 100000:
-        flash("Enter an item name and a valid total quantity (0–100000).", "error")
+    if not name or len(name) > 100 or len(category) > 60 or len(description) > 1000 or total_quantity < 0 or total_quantity > 100000:
+        flash("Enter an item name, a description up to 1000 characters, and a valid total quantity (0–100000).", "error")
         return redirect(url_for("inventory_page"))
 
     image_upload = request.files.get("image")
@@ -6654,18 +6658,18 @@ def inventory_save_item():
                     old_image_to_delete = image_path
                     image_path = image_name = image_type = ""
                 db.execute(
-                    "UPDATE inventory_items SET name=?, category=?, total_quantity=?, available_quantity=?, image_path=?, image_name=?, image_type=?, updated_at=? WHERE id=?",
-                    (name, category, total_quantity, available_quantity, image_path, image_name, image_type, now_text(), existing["id"]),
+                    "UPDATE inventory_items SET name=?, category=?, description=?, total_quantity=?, available_quantity=?, image_path=?, image_name=?, image_type=?, updated_at=? WHERE id=?",
+                    (name, category, description, total_quantity, available_quantity, image_path, image_name, image_type, now_text(), existing["id"]),
                 )
                 insert_audit(db, "inventory_item_updated", "inventory_item", existing["id"],
-                             {"name": name, "category": category, "total_quantity": total_quantity,
+                             {"name": name, "category": category, "description": description, "total_quantity": total_quantity,
                               "image_updated": bool(has_new_image or remove_image)},
                              actor_id=g.user["id"], actor_role=g.user["role"])
                 flash("Inventory item updated.", "success")
             else:
                 cursor = db.execute(
-                    "INSERT INTO inventory_items (name, category, total_quantity, available_quantity, image_path, image_name, image_type, active, created_at, updated_at) VALUES (?, ?, ?, ?, '', '', '', 1, ?, ?) RETURNING id",
-                    (name, category, total_quantity, total_quantity, now_text(), now_text()),
+                    "INSERT INTO inventory_items (name, category, description, total_quantity, available_quantity, image_path, image_name, image_type, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '', '', '', 1, ?, ?) RETURNING id",
+                    (name, category, description, total_quantity, total_quantity, now_text(), now_text()),
                 )
                 item_id = cursor.fetchone()["id"]
                 if has_new_image:
@@ -6675,7 +6679,7 @@ def inventory_save_item():
                         (newly_stored_image, image_name, image_type, now_text(), item_id),
                     )
                 insert_audit(db, "inventory_item_created", "inventory_item", item_id,
-                             {"name": name, "category": category, "total_quantity": total_quantity,
+                             {"name": name, "category": category, "description": description, "total_quantity": total_quantity,
                               "image_uploaded": bool(has_new_image)},
                              actor_id=g.user["id"], actor_role=g.user["role"])
                 flash("Inventory item added.", "success")
@@ -7048,7 +7052,7 @@ def inventory_procurement_page():
         for receipt_doc in all_receipt_docs:
             document_archive.append({"document_label": "Supplier challan / delivery note", "reference": receipt_doc["grn_number"], "name": receipt_doc["challan_name"], "created_at": receipt_doc["created_at"], "entity_type": "goods_receipt", "entity_id": receipt_doc["id"], "file_kind": "challan"})
         document_archive.sort(key=lambda entry: entry["created_at"] or "", reverse=True)
-        stock_items = db.execute("SELECT id, name, category, total_quantity, available_quantity FROM inventory_items WHERE active=1 ORDER BY name").fetchall()
+        stock_items = db.execute("SELECT id, name, category, description, total_quantity, available_quantity FROM inventory_items WHERE active=1 ORDER BY name").fetchall()
         request_rows = db.execute(
             "SELECT r.id, r.quantity, r.reason, i.name AS item_name, u.full_name AS requester_name "
             "FROM inventory_requests r JOIN inventory_items i ON i.id=r.item_id "
@@ -7884,6 +7888,7 @@ def backup_restore():
                 row.setdefault("content_type", "application/octet-stream")
                 row.setdefault("uploaded_by", None)
             for row in tables.get("inventory_items", []):
+                row.setdefault("description", "")
                 row.setdefault("image_path", "")
                 row.setdefault("image_name", "")
                 row.setdefault("image_type", "")
@@ -8132,7 +8137,7 @@ def backup_restore():
                 "intern_profiles": ["user_id", "class_10_score_type", "class_10_score", "class_12_score_type", "class_12_score", "latest_semester", "latest_semester_score_type", "latest_semester_score", "bank_account_holder", "bank_name", "bank_account_number_encrypted", "bank_account_last4", "bank_ifsc", "bank_branch", "bank_account_type", "bank_details_updated_at", "identity_status", "identity_method", "identity_consent_at", "identity_requested_at", "identity_verified_by", "identity_verified_at", "identity_admin_note", "profile_completed_at", "created_at", "updated_at"],
                 "staff_identity_documents": ["user_id", "document_type", "upload_name", "stored_name", "content_type", "consent_at", "uploaded_at", "updated_at"],
                 "leave_requests": ["id", "requester_id", "leave_type", "start_date", "end_date", "day_part", "reason", "status", "decision_comment", "attachment_name", "attachment_path", "attachment_type", "created_at", "updated_at", "reviewed_by", "reviewed_at"],
-                "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "image_path", "image_name", "image_type", "active", "created_at", "updated_at"],
+                "inventory_items": ["id", "name", "category", "description", "total_quantity", "available_quantity", "image_path", "image_name", "image_type", "active", "created_at", "updated_at"],
                 "inventory_requests": ["id", "item_id", "requester_id", "quantity", "reason", "status", "reviewed_by", "admin_note", "created_at", "updated_at"],
                 "inventory_assignments": ["id", "item_id", "user_id", "request_id", "quantity", "returned_quantity", "assigned_by", "assigned_at", "returned_at", "notes", "manual_user_name", "manual_user_contact", "manual_user_department"],
                 "inventory_suppliers": ["id", "name", "gstin", "address", "contact_person", "email", "phone", "active", "created_by", "created_at", "updated_at"],

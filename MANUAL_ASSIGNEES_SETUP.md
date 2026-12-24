@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.25 — Manual Assignees
+# NFED OfficeFlow 2.12.26 — Manual Assignees
 
 ## What changed
 
@@ -31,7 +31,7 @@ For local SQLite or a deployment where application schema initialization is enab
 
 ## Deploy
 
-1. Replace the project source with the contents of `NFED_OfficeFlow_Vercel_2.12.25_Manual_Task_Assignees.zip`.
+1. Replace the project source with the contents of `NFED_OfficeFlow_Vercel_2.12.26_Inventory_Descriptions_Search.zip`.
 2. Keep the existing Vercel environment variables unchanged. Do not upload or commit a real `.env` file.
 3. Commit and push the update to the connected GitHub branch, then redeploy from Vercel if automatic deployment does not start.
 4. Sign in as Admin or Executive and test both assignment forms.
@@ -41,6 +41,6 @@ For local SQLite or a deployment where application schema initialization is enab
 Verified in this package:
 
 - `python -m py_compile app.py`
-- `python -m pytest -q` — **192 passed, 2 skipped**. One existing pytest warning remains in `tests/test_intern_profile_completion.py::test_env` because that test returns a Jinja environment instead of `None`.
+- `python -m pytest -q` — **196 passed, 2 skipped**. One existing pytest warning remains in `tests/test_intern_profile_completion.py::test_env` because that test returns a Jinja environment instead of `None`.
 
 This package has not been pushed to GitHub or deployed to Vercel.

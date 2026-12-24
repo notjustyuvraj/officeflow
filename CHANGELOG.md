@@ -1,3 +1,10 @@
+## 2.12.26 — Inventory descriptions and search
+
+- Added an optional item description (up to 1,000 characters) when Admins / Executives add or edit inventory items.
+- Displays saved descriptions beneath item names in the manager inventory register and the staff item catalogue.
+- Added live search to both the Admin / Executive master list and the staff catalogue; searches item name, category and description without a page reload.
+- Added an additive Supabase migration, `migrations/20261224_inventory_item_descriptions.sql`; existing items are preserved with a blank description.
+
 # Changelog
 
 ## 2.12.25 — Manual assignees
