@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.12.25 — Manual assignees
+
+- Kept the existing registered OfficeFlow user selection for task assignment.
+- Added a manual assignee option for any person outside the user list, with free-text name, contact and department fields.
+- Added the same manual option for meeting action items.
+- Manual assignees do not need an OfficeFlow account and do not receive in-app notifications; the task remains visible to the administrator and the manager who created it.
+- Added assignee details to the Admin task CSV export. Contact and department details appear in the task detail view only to the Admin or the Executive who created that task.
+- Apply `migrations/20261224_manual_task_assignees.sql` in Supabase SQL Editor before deploying when `OFFICEFLOW_SKIP_DB_INIT=true`.
+
 ## 2.12.24 — Optimized inventory photos and full-size preview
 - Compress newly uploaded item photos to WebP (maximum 1800px, quality 82).
 - Generate 320px WebP thumbnails for faster inventory list and catalogue loading.

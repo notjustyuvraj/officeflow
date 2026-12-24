@@ -263,6 +263,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     title TEXT NOT NULL,
     description TEXT DEFAULT '',
     assignee_id INTEGER NOT NULL,
+    manual_assignee_name TEXT NOT NULL DEFAULT '',
+    manual_assignee_contact TEXT NOT NULL DEFAULT '',
+    manual_assignee_department TEXT NOT NULL DEFAULT '',
     due_date TEXT DEFAULT '',
     priority TEXT NOT NULL DEFAULT 'Normal',
     status TEXT NOT NULL DEFAULT 'Not Started',
@@ -402,6 +405,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     title TEXT NOT NULL,
     description TEXT DEFAULT '',
     assignee_id BIGINT NOT NULL REFERENCES users(id),
+    manual_assignee_name TEXT NOT NULL DEFAULT '',
+    manual_assignee_contact TEXT NOT NULL DEFAULT '',
+    manual_assignee_department TEXT NOT NULL DEFAULT '',
     due_date TEXT DEFAULT '',
     priority TEXT NOT NULL DEFAULT 'Normal',
     status TEXT NOT NULL DEFAULT 'Not Started',
@@ -575,7 +581,10 @@ CREATE TABLE IF NOT EXISTS inventory_assignments (
     assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     assigned_at TEXT NOT NULL,
     returned_at TEXT DEFAULT NULL,
-    notes TEXT DEFAULT ''
+    notes TEXT DEFAULT '',
+    manual_user_name TEXT NOT NULL DEFAULT '',
+    manual_user_contact TEXT NOT NULL DEFAULT '',
+    manual_user_department TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_inventory_requests_user ON inventory_requests(requester_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_inventory_requests_status ON inventory_requests(status, created_at);
@@ -619,7 +628,10 @@ CREATE TABLE IF NOT EXISTS inventory_assignments (
     assigned_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
     assigned_at TEXT NOT NULL,
     returned_at TEXT DEFAULT NULL,
-    notes TEXT DEFAULT ''
+    notes TEXT DEFAULT '',
+    manual_user_name TEXT NOT NULL DEFAULT '',
+    manual_user_contact TEXT NOT NULL DEFAULT '',
+    manual_user_department TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_inventory_requests_user ON inventory_requests(requester_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_inventory_requests_status ON inventory_requests(status, created_at);
@@ -629,8 +641,21 @@ CREATE INDEX IF NOT EXISTS idx_inventory_assignments_item ON inventory_assignmen
 
 
 def ensure_inventory_schema(db) -> None:
-    """Create the inventory tables and safely add optional item-image metadata."""
+    """Create inventory tables and add optional image/manual-recipient metadata."""
     db.executescript(POSTGRES_INVENTORY_TABLES if DATABASE_URL else SQLITE_INVENTORY_TABLES)
+    assignment_columns = {
+        "manual_user_name": "TEXT NOT NULL DEFAULT ''",
+        "manual_user_contact": "TEXT NOT NULL DEFAULT ''",
+        "manual_user_department": "TEXT NOT NULL DEFAULT ''",
+    }
+    if DATABASE_URL:
+        for name, definition in assignment_columns.items():
+            db.execute(f"ALTER TABLE inventory_assignments ADD COLUMN IF NOT EXISTS {name} {definition}")
+    else:
+        existing_assignments = {row[1] for row in db.execute("PRAGMA table_info(inventory_assignments)").fetchall()}
+        for name, definition in assignment_columns.items():
+            if name not in existing_assignments:
+                db.execute(f"ALTER TABLE inventory_assignments ADD COLUMN {name} {definition}")
     image_columns = {
         "image_path": "TEXT NOT NULL DEFAULT ''",
         "image_name": "TEXT NOT NULL DEFAULT ''",
@@ -1811,6 +1836,29 @@ DEFAULT_KNOWLEDGE_ARTICLES = [
     ("Privacy, data access and retention", "privacy-and-data", "Privacy", "Open Privacy to see the current OfficeFlow privacy notice. Contact the organization operating the portal to request access, correction or deletion of your information. The notice is a template and does not itself certify legal compliance."),
 ]
 
+def ensure_task_manual_assignee_schema(db) -> None:
+    """Add optional external-person details to tasks without requiring a user account.
+
+    For compatibility with the existing NOT NULL assignee_id foreign key, a manual
+    assignment stores the creator's ID as the technical owner. All user-facing task
+    lists explicitly exclude manual assignments from that user's personal workload.
+    """
+    definitions = {
+        "manual_assignee_name": "TEXT NOT NULL DEFAULT ''",
+        "manual_assignee_contact": "TEXT NOT NULL DEFAULT ''",
+        "manual_assignee_department": "TEXT NOT NULL DEFAULT ''",
+    }
+    if DATABASE_URL:
+        columns = {row["column_name"] for row in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='tasks'"
+        ).fetchall()}
+    else:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)").fetchall()}
+    for name, definition in definitions.items():
+        if name not in columns:
+            db.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
+
+
 def ensure_extended_schema(db) -> None:
     db.executescript(POSTGRES_EXTENDED_TABLES if DATABASE_URL else SQLITE_EXTENDED_TABLES)
     if DATABASE_URL:
@@ -2520,6 +2568,7 @@ def init_db() -> None:
     with db_session() as db:
         db.executescript(POSTGRES_SCHEMA if DATABASE_URL else SQLITE_SCHEMA)
         ensure_meeting_schema(db)
+        ensure_task_manual_assignee_schema(db)
         ensure_office_schema(db)
         if DATABASE_URL:
             ensure_postgres_founder_schema(db)
@@ -2919,7 +2968,8 @@ def meeting_people(db, meeting_id: int):
 
 def meeting_task_rows(db, meeting_id: int):
     return db.execute(
-        "SELECT t.*, u.full_name AS assignee_name FROM tasks t JOIN users u ON u.id=t.assignee_id "
+        "SELECT t.*, COALESCE(NULLIF(t.manual_assignee_name,''), u.full_name) AS assignee_name "
+        "FROM tasks t LEFT JOIN users u ON u.id=t.assignee_id "
         "WHERE t.meeting_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, t.due_date, t.id",
         (meeting_id,),
     ).fetchall()
@@ -3899,7 +3949,7 @@ def my_data_export():
         ).fetchall()
         tasks = db.execute(
             "SELECT id, title, description, due_date, priority, status, created_at, updated_at "
-            "FROM tasks WHERE assignee_id=? ORDER BY created_at DESC", (user_id,)
+            "FROM tasks WHERE assignee_id=? AND COALESCE(manual_assignee_name,'')='' ORDER BY created_at DESC", (user_id,)
         ).fetchall()
         notifications = db.execute(
             "SELECT title, message, link, is_read, created_at FROM user_notifications WHERE user_id=? ORDER BY created_at DESC", (user_id,)
@@ -3922,7 +3972,7 @@ def my_data_export():
         ).fetchall()
         inventory_assignments = db.execute(
             "SELECT id, item_id, request_id, quantity, returned_quantity, assigned_at, returned_at, notes "
-            "FROM inventory_assignments WHERE user_id=? ORDER BY assigned_at DESC", (user_id,)
+            "FROM inventory_assignments WHERE user_id=? AND COALESCE(manual_user_name, '')='' ORDER BY assigned_at DESC", (user_id,)
         ).fetchall()
         ticket_comments = db.execute(
             "SELECT c.ticket_id, c.comment, c.created_at FROM support_ticket_comments c "
@@ -4953,7 +5003,7 @@ def startup_detail(startup_id: int):
         startup = db.execute("SELECT * FROM startups WHERE id=?", (startup_id,)).fetchone()
         milestones = db.execute("SELECT * FROM startup_milestones WHERE startup_id=? ORDER BY CASE WHEN status='Completed' THEN 1 ELSE 0 END, CASE WHEN due_date='' THEN 1 ELSE 0 END, due_date, id", (startup_id,)).fetchall()
         meetings = db.execute("SELECT id, title, meeting_date, start_time, status, is_startup FROM meetings WHERE startup_id=? ORDER BY meeting_date DESC, start_time DESC LIMIT 8", (startup_id,)).fetchall()
-        tasks = db.execute("SELECT t.id, t.title, t.due_date, t.status, u.full_name AS assignee_name FROM tasks t JOIN users u ON u.id=t.assignee_id WHERE t.startup_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, t.due_date LIMIT 8", (startup_id,)).fetchall()
+        tasks = db.execute("SELECT t.id, t.title, t.due_date, t.status, COALESCE(NULLIF(t.manual_assignee_name,''), u.full_name) AS assignee_name FROM tasks t LEFT JOIN users u ON u.id=t.assignee_id WHERE t.startup_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, t.due_date LIMIT 8", (startup_id,)).fetchall()
         completed = sum(1 for row in milestones if row["status"] == "Completed")
         founder_users = db.execute("SELECT id, username, full_name, active, created_at FROM users WHERE role='founder' AND startup_id=? ORDER BY full_name", (startup_id,)).fetchall()
         mentors = db.execute("SELECT id, full_name FROM users WHERE role='mentor' AND active=1 ORDER BY full_name").fetchall()
@@ -5336,7 +5386,7 @@ def founder_dashboard():
             (startup["id"], today_text()),
         ).fetchall()
         tasks = db.execute(
-            "SELECT t.title, t.due_date, t.status, t.priority, u.full_name AS assignee_name FROM tasks t JOIN users u ON u.id=t.assignee_id WHERE t.startup_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, t.due_date LIMIT 8",
+            "SELECT t.title, t.due_date, t.status, t.priority, COALESCE(NULLIF(t.manual_assignee_name,''), u.full_name) AS assignee_name FROM tasks t LEFT JOIN users u ON u.id=t.assignee_id WHERE t.startup_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, t.due_date LIMIT 8",
             (startup["id"],),
         ).fetchall()
         requirements = db.execute("SELECT * FROM startup_requirements WHERE startup_id=? AND COALESCE(request_type,'support')<>'social_media_post' ORDER BY created_at DESC LIMIT 10", (startup["id"],)).fetchall()
@@ -5630,24 +5680,39 @@ def meeting_detail(meeting_id: int):
                     abort(403)
                 description = request.form.get("description", "").strip()
                 due_date = request.form.get("due_date", "").strip()
+                assignee_mode = request.form.get("assignee_mode", "internal").strip().lower()
+                manual_name = request.form.get("manual_assignee_name", "").strip()[:160]
+                manual_contact = request.form.get("manual_assignee_contact", "").strip()[:180]
+                manual_department = request.form.get("manual_assignee_department", "").strip()[:160]
                 try:
                     assignee_id = int(request.form.get("assignee_id", ""))
-                except ValueError:
+                except (TypeError, ValueError):
                     assignee_id = 0
-                assignee = db.execute("SELECT id FROM users WHERE id=? AND active=1 AND role IN ('admin','intern','executive','mentor')", (assignee_id,)).fetchone()
-                if not description or not assignee:
-                    flash("Enter an action item and choose an active internal assignee.", "error")
+                assignee = None
+                if assignee_mode == "internal":
+                    assignee = db.execute("SELECT id FROM users WHERE id=? AND active=1 AND role IN ('admin','intern','executive','mentor')", (assignee_id,)).fetchone()
+                elif assignee_mode == "manual":
+                    assignee_id = g.user["id"]
+                if not description or (assignee_mode == "internal" and not assignee) or (assignee_mode == "manual" and not manual_name) or assignee_mode not in {"internal", "manual"}:
+                    flash("Enter an action item and choose an OfficeFlow user or provide a manual person's name.", "error")
                 else:
                     title = description[:120]
                     task_cursor = db.execute(
-                        "INSERT INTO tasks (title, description, assignee_id, due_date, priority, status, created_by, created_at, updated_at, meeting_id, startup_id) "
-                        "VALUES (?, ?, ?, ?, 'Normal', 'Not Started', ?, ?, ?, ?, ?) RETURNING id",
-                        (title, description, assignee_id, due_date, g.user["id"], now_text(), now_text(), meeting_id, meeting["startup_id"]),
+                        "INSERT INTO tasks (title, description, assignee_id, manual_assignee_name, manual_assignee_contact, manual_assignee_department, due_date, priority, status, created_by, created_at, updated_at, meeting_id, startup_id) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, 'Normal', 'Not Started', ?, ?, ?, ?, ?) RETURNING id",
+                        (title, description, assignee_id, manual_name if assignee_mode == "manual" else "", manual_contact if assignee_mode == "manual" else "", manual_department if assignee_mode == "manual" else "", due_date, g.user["id"], now_text(), now_text(), meeting_id, meeting["startup_id"]),
                     )
                     task_id = task_cursor.fetchone()["id"]
-                    insert_audit(db, "meeting_action_item_created", "task", task_id, {"meeting_id": meeting_id, "assignee_id": assignee_id}, actor_id=g.user["id"], actor_role=g.user["role"])
-                    insert_notification(db, assignee_id, "Meeting action item assigned", title, url_for("task_detail", task_id=task_id))
-                    flash("Action item added and assigned.", "success")
+                    audit_data = {"meeting_id": meeting_id, "assignment_type": assignee_mode}
+                    if assignee_mode == "internal":
+                        audit_data["assignee_id"] = assignee_id
+                        insert_notification(db, assignee_id, "Meeting action item assigned", title, url_for("task_detail", task_id=task_id))
+                        flash("Action item added and assigned to the selected OfficeFlow user.", "success")
+                    else:
+                        audit_data["assignee_name"] = manual_name
+                        audit_data["department"] = manual_department
+                        flash("Action item added for the manually entered person. They do not need an OfficeFlow account.", "success")
+                    insert_audit(db, "meeting_action_item_created", "task", task_id, audit_data, actor_id=g.user["id"], actor_role=g.user["role"])
                 return redirect(url_for("meeting_detail", meeting_id=meeting_id))
 
             if not can_manage:
@@ -5887,9 +5952,9 @@ def _render_staff_dashboard():
             "ORDER BY m.meeting_date, m.start_time LIMIT 5",
             (today, g.user["id"], g.user["id"]),
         ).fetchall()
-        tasks = db.execute("SELECT * FROM tasks WHERE assignee_id=? AND status NOT IN ('Completed') ORDER BY CASE WHEN due_date='' THEN 1 ELSE 0 END, due_date LIMIT 5", (g.user["id"],)).fetchall()
-        task_total = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE assignee_id=?", (g.user["id"],)).fetchone()["n"]
-        task_completed = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE assignee_id=? AND status='Completed'", (g.user["id"],)).fetchone()["n"]
+        tasks = db.execute("SELECT * FROM tasks WHERE assignee_id=? AND COALESCE(manual_assignee_name,'')='' AND status NOT IN ('Completed') ORDER BY CASE WHEN due_date='' THEN 1 ELSE 0 END, due_date LIMIT 5", (g.user["id"],)).fetchall()
+        task_total = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE assignee_id=? AND COALESCE(manual_assignee_name,'')=''", (g.user["id"],)).fetchone()["n"]
+        task_completed = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE assignee_id=? AND COALESCE(manual_assignee_name,'')='' AND status='Completed'", (g.user["id"],)).fetchone()["n"]
         attendance_days = db.execute("SELECT COUNT(*) AS n FROM attendance WHERE user_id=?", (g.user["id"],)).fetchone()["n"]
         office_settings = db.execute("SELECT office_name, latitude, longitude, radius_m FROM office_settings WHERE id=1").fetchone()
         leave_requests = db.execute(
@@ -6366,12 +6431,15 @@ def leave_attachment(leave_id: int):
 @login_required
 def tasks_page():
     with db_session() as db:
+        assignee_name_sql = "COALESCE(NULLIF(t.manual_assignee_name,''), u.full_name)"
+        assignee_role_sql = "CASE WHEN COALESCE(t.manual_assignee_name,'')<>'' THEN 'external' ELSE u.role END"
+        select_sql = f"SELECT t.*, {assignee_name_sql} AS assignee_name, {assignee_role_sql} AS assignee_role, s.name AS startup_name FROM tasks t LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id"
         if g.user["role"] == "admin":
-            tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date, t.created_at DESC").fetchall()
+            tasks = db.execute(select_sql + " ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date, t.created_at DESC").fetchall()
         elif g.user["role"] == "executive":
-            tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.assignee_id=? OR (t.created_by=? AND u.role='intern') ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date, t.created_at DESC", (g.user["id"], g.user["id"])).fetchall()
+            tasks = db.execute(select_sql + " WHERE (t.assignee_id=? AND COALESCE(t.manual_assignee_name,'')='') OR (t.created_by=? AND (u.role='intern' OR COALESCE(t.manual_assignee_name,'')<>'')) ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date, t.created_at DESC", (g.user["id"], g.user["id"])).fetchall()
         else:
-            tasks = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.assignee_id=? ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date", (g.user["id"],)).fetchall()
+            tasks = db.execute(select_sql + " WHERE t.assignee_id=? AND COALESCE(t.manual_assignee_name,'')='' ORDER BY CASE WHEN t.status='Completed' THEN 1 ELSE 0 END, CASE WHEN t.due_date='' THEN 1 ELSE 0 END, t.due_date", (g.user["id"],)).fetchall()
     can_assign_tasks = g.user["role"] in {"admin", "executive"}
     return render_template("tasks.html", tasks=tasks, can_assign_tasks=can_assign_tasks)
 
@@ -6382,7 +6450,7 @@ def new_task():
     selected_startup_id = request.values.get("startup_id", "").strip()
     with db_session() as db:
         if g.user["role"] == "executive":
-            # Executives assign work to Interns only; Admins retain the broader staff assignment option.
+            # Executives retain their existing registered-user restriction: Interns only.
             interns = db.execute("SELECT id, full_name, role FROM users WHERE role='intern' AND active=1 ORDER BY full_name").fetchall()
         else:
             interns = db.execute("SELECT id, full_name, role FROM users WHERE role IN ('intern','executive') AND active=1 ORDER BY full_name").fetchall()
@@ -6392,7 +6460,11 @@ def new_task():
         if request.method == "POST":
             title = request.form.get("title", "").strip()
             description = request.form.get("description", "").strip()
-            assignee_id = request.form.get("assignee_id", "")
+            assignee_mode = request.form.get("assignee_mode", "internal").strip().lower()
+            assignee_id_raw = request.form.get("assignee_id", "").strip()
+            manual_name = request.form.get("manual_assignee_name", "").strip()[:160]
+            manual_contact = request.form.get("manual_assignee_contact", "").strip()[:180]
+            manual_department = request.form.get("manual_assignee_department", "").strip()[:160]
             due_date = request.form.get("due_date", "").strip()
             priority = request.form.get("priority", "Normal")
             startup_raw = request.form.get("startup_id", "").strip()
@@ -6406,23 +6478,41 @@ def new_task():
                     startup_id = -1
             if priority not in {"Low", "Normal", "High"}:
                 priority = "Normal"
-            try:
-                assignee_id = int(assignee_id)
-                if g.user["role"] == "executive":
-                    valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role='intern' AND active=1", (assignee_id,)).fetchone()
-                else:
-                    valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role IN ('intern','executive') AND active=1", (assignee_id,)).fetchone()
-            except (TypeError, ValueError):
-                valid_assignee = None
-            if not title or not valid_assignee or startup_id == -1:
-                flash("Enter a task title, choose an eligible active team member, and select a valid startup if applicable.", "error")
+
+            valid_assignee = None
+            if assignee_mode == "internal":
+                try:
+                    assignee_id = int(assignee_id_raw)
+                    if g.user["role"] == "executive":
+                        valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role='intern' AND active=1", (assignee_id,)).fetchone()
+                    else:
+                        valid_assignee = db.execute("SELECT id FROM users WHERE id=? AND role IN ('intern','executive') AND active=1", (assignee_id,)).fetchone()
+                except (TypeError, ValueError):
+                    assignee_id = 0
+                is_valid_assignee = bool(valid_assignee)
+                manual_name = manual_contact = manual_department = ""
+            elif assignee_mode == "manual":
+                # External/manual names are free text and do not need a user account or role match.
+                assignee_id = g.user["id"]  # technical FK owner; manual fields are the displayed assignee
+                is_valid_assignee = bool(manual_name)
             else:
-                db.execute("INSERT INTO tasks (title, description, assignee_id, due_date, priority, status, created_by, created_at, updated_at, startup_id) VALUES (?, ?, ?, ?, ?, 'Not Started', ?, ?, ?, ?)",
-                           (title, description, assignee_id, due_date, priority, g.user["id"], now_text(), now_text(), startup_id))
+                assignee_id = 0
+                is_valid_assignee = False
+
+            if not title or not is_valid_assignee or startup_id == -1:
+                flash("Enter a task title and a valid assignee. For a manual assignee, enter their name.", "error")
+            else:
+                db.execute("INSERT INTO tasks (title, description, assignee_id, manual_assignee_name, manual_assignee_contact, manual_assignee_department, due_date, priority, status, created_by, created_at, updated_at, startup_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Not Started', ?, ?, ?, ?)",
+                           (title, description, assignee_id, manual_name, manual_contact, manual_department, due_date, priority, g.user["id"], now_text(), now_text(), startup_id))
                 task_id = db.execute("SELECT id FROM tasks WHERE created_by=? AND title=? ORDER BY id DESC LIMIT 1", (g.user["id"], title)).fetchone()["id"]
-                insert_notification(db, assignee_id, "New task assigned", f"{g.user['full_name']} assigned you: {title}", url_for("task_detail", task_id=task_id))
-                insert_audit(db, "task_assigned", "task", task_id, {"assignee_id": assignee_id, "title": title}, actor_id=g.user["id"], actor_role=g.user["role"])
-                flash("Task assigned.", "success")
+                if assignee_mode == "internal":
+                    insert_notification(db, assignee_id, "New task assigned", f"{g.user['full_name']} assigned you: {title}", url_for("task_detail", task_id=task_id))
+                    audit_data = {"assignee_id": assignee_id, "assignment_type": "internal", "title": title}
+                    flash("Task assigned to the selected OfficeFlow user.", "success")
+                else:
+                    audit_data = {"assignment_type": "manual", "assignee_name": manual_name, "department": manual_department, "title": title}
+                    flash("Task assigned to the manually entered person. They do not need an OfficeFlow account.", "success")
+                insert_audit(db, "task_assigned", "task", task_id, audit_data, actor_id=g.user["id"], actor_role=g.user["role"])
                 return redirect(url_for("tasks_page"))
     return render_template("task_form.html", interns=interns, startups=startups, selected_startup_id=selected_startup_id, assigning_role=g.user["role"])
 
@@ -6431,12 +6521,12 @@ def new_task():
 @login_required
 def task_detail(task_id: int):
     with db_session() as db:
-        task = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.id=?", (task_id,)).fetchone()
+        task = db.execute("SELECT t.*, COALESCE(NULLIF(t.manual_assignee_name,''), u.full_name) AS assignee_name, CASE WHEN COALESCE(t.manual_assignee_name,'')<>'' THEN 'external' ELSE u.role END AS assignee_role, s.name AS startup_name FROM tasks t LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.id=?", (task_id,)).fetchone()
         if not task:
             abort(404)
         can_manage_task = (
             g.user["role"] == "admin"
-            or (g.user["role"] == "executive" and task["created_by"] == g.user["id"] and task["assignee_role"] == "intern")
+            or (g.user["role"] == "executive" and task["created_by"] == g.user["id"] and (task["assignee_role"] == "intern" or task["assignee_role"] == "external"))
         )
         if not can_manage_task and task["assignee_id"] != g.user["id"]:
             abort(403)
@@ -6454,7 +6544,7 @@ def task_detail(task_id: int):
             insert_audit(db, "task_status_updated", "task", task_id, {"status": status}, actor_id=g.user["id"], actor_role=g.user["role"])
             flash("Task status updated.", "success")
             return redirect(url_for("task_detail", task_id=task_id))
-        task = db.execute("SELECT t.*, u.full_name AS assignee_name, u.role AS assignee_role, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.id=?", (task_id,)).fetchone()
+        task = db.execute("SELECT t.*, COALESCE(NULLIF(t.manual_assignee_name,''), u.full_name) AS assignee_name, CASE WHEN COALESCE(t.manual_assignee_name,'')<>'' THEN 'external' ELSE u.role END AS assignee_role, s.name AS startup_name FROM tasks t LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id WHERE t.id=?", (task_id,)).fetchone()
     return render_template("task_detail.html", task=task, can_manage_task=can_manage_task)
 
 
@@ -6478,7 +6568,8 @@ def inventory_page():
             ).fetchall()
             assignments = db.execute(
                 "SELECT a.*, i.name AS item_name, i.category AS item_category, "
-                "u.full_name AS user_name, u.role AS user_role "
+                "COALESCE(NULLIF(a.manual_user_name, ''), u.full_name) AS user_name, "
+                "CASE WHEN COALESCE(a.manual_user_name, '')<>'' THEN 'external' ELSE u.role END AS user_role "
                 "FROM inventory_assignments a JOIN inventory_items i ON i.id=a.item_id "
                 "JOIN users u ON u.id=a.user_id WHERE a.returned_quantity < a.quantity "
                 "ORDER BY a.assigned_at DESC"
@@ -6509,7 +6600,7 @@ def inventory_page():
         own_assignments = db.execute(
             "SELECT a.*, i.name AS item_name, i.category AS item_category "
             "FROM inventory_assignments a JOIN inventory_items i ON i.id=a.item_id "
-            "WHERE a.user_id=? ORDER BY a.assigned_at DESC", (g.user["id"],)
+            "WHERE a.user_id=? AND COALESCE(a.manual_user_name, '')='' ORDER BY a.assigned_at DESC", (g.user["id"],)
         ).fetchall()
     return render_template(
         "inventory.html", manager_view=False, items=[], requests=[], assignments=[],
@@ -6766,23 +6857,51 @@ def inventory_reject_request(request_id: int):
 @app.post("/inventory/assign")
 @inventory_manager_required
 def inventory_assign_item():
+    assignment_mode = request.form.get("assignment_mode", "internal").strip().lower()
     try:
         item_id = int(request.form.get("item_id", ""))
-        user_id = int(request.form.get("user_id", ""))
         quantity = int(request.form.get("quantity", "1"))
     except (TypeError, ValueError):
-        flash("Choose an item, a user and a valid quantity.", "error")
+        flash("Choose an item and enter a valid quantity.", "error")
         return redirect(url_for("inventory_page"))
+
     notes = request.form.get("notes", "").strip()[:500]
+    manual_name = manual_contact = manual_department = ""
+    user_id = None
+    if assignment_mode == "manual":
+        manual_name = request.form.get("manual_user_name", "").strip()[:160]
+        manual_contact = request.form.get("manual_user_contact", "").strip()[:180]
+        manual_department = request.form.get("manual_user_department", "").strip()[:160]
+        if not manual_name:
+            flash("Enter the person's name for a manual assignment.", "error")
+            return redirect(url_for("inventory_page"))
+        # inventory_assignments.user_id is a legacy NOT NULL FK. The assigning
+        # manager is stored as the technical owner; manual recipient details are
+        # stored separately and are never treated as a login account.
+        user_id = g.user["id"]
+    elif assignment_mode == "internal":
+        try:
+            user_id = int(request.form.get("user_id", ""))
+        except (TypeError, ValueError):
+            flash("Choose a person from the OfficeFlow user list.", "error")
+            return redirect(url_for("inventory_page"))
+    else:
+        flash("Choose a valid assignment method.", "error")
+        return redirect(url_for("inventory_page"))
+
     if quantity < 1 or quantity > 1000:
         flash("Enter a quantity between 1 and 1000.", "error")
         return redirect(url_for("inventory_page"))
+
+    notify_assignee = None
     try:
         with db_session() as db:
             item = db.execute("SELECT * FROM inventory_items WHERE id=? AND active=1", (item_id,)).fetchone()
-            user = db.execute("SELECT id FROM users WHERE id=? AND active=1", (user_id,)).fetchone()
-            if not item or not user:
-                raise ValueError("Choose an active inventory item and active user.")
+            user = db.execute("SELECT id, full_name FROM users WHERE id=? AND active=1", (user_id,)).fetchone() if assignment_mode == "internal" else None
+            if not item:
+                raise ValueError("Choose an active inventory item.")
+            if assignment_mode == "internal" and not user:
+                raise ValueError("Choose an active OfficeFlow user.")
             if int(item["available_quantity"]) < quantity:
                 raise ValueError("There is not enough available stock for this assignment.")
             changed = db.execute(
@@ -6792,19 +6911,28 @@ def inventory_assign_item():
             if changed.rowcount != 1:
                 raise ValueError("Stock changed while assigning. Refresh and try again.")
             cursor = db.execute(
-                "INSERT INTO inventory_assignments (item_id, user_id, quantity, returned_quantity, assigned_by, assigned_at, notes) VALUES (?, ?, ?, 0, ?, ?, ?) RETURNING id",
-                (item_id, user_id, quantity, g.user["id"], now_text(), notes),
+                "INSERT INTO inventory_assignments (item_id, user_id, quantity, returned_quantity, assigned_by, assigned_at, notes, manual_user_name, manual_user_contact, manual_user_department) "
+                "VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?) RETURNING id",
+                (item_id, user_id, quantity, g.user["id"], now_text(), notes, manual_name, manual_contact, manual_department),
             )
             assignment_id = cursor.fetchone()["id"]
-            insert_audit(db, "inventory_item_assigned", "inventory_assignment", assignment_id, {"item_id": item_id, "user_id": user_id, "quantity": quantity}, actor_id=g.user["id"], actor_role=g.user["role"])
-            assigned_user = db.execute("SELECT full_name FROM users WHERE id=?", (user_id,)).fetchone()
+            audit_details = {"item_id": item_id, "quantity": quantity, "assignment_type": assignment_mode}
+            if assignment_mode == "manual":
+                audit_details.update({"manual_user_name": manual_name, "manual_user_department": manual_department})
+            else:
+                audit_details["user_id"] = user_id
+                notify_assignee = user_id
+            insert_audit(db, "inventory_item_assigned", "inventory_assignment", assignment_id, audit_details, actor_id=g.user["id"], actor_role=g.user["role"])
             assigned_item = item["name"]
-        notify_user(user_id, "Inventory item assigned", f"{quantity} × {assigned_item} has been assigned to you.", url_for("inventory_page"))
-        flash("Inventory item assigned successfully.", "success")
+        if notify_assignee:
+            notify_user(notify_assignee, "Inventory item assigned", f"{quantity} × {assigned_item} has been assigned to you.", url_for("inventory_page"))
+        if assignment_mode == "manual":
+            flash(f"Inventory item assigned to {manual_name}. This is a manual record; no OfficeFlow account or notification was created.", "success")
+        else:
+            flash("Inventory item assigned successfully.", "success")
     except ValueError as exc:
         flash(str(exc), "error")
     return redirect(url_for("inventory_page"))
-
 
 @app.post("/inventory/assignments/<int:assignment_id>/return")
 @inventory_manager_required
@@ -6838,9 +6966,10 @@ def inventory_return_assignment(assignment_id: int):
                 (quantity_to_return, now_text(), assignment["item_id"]),
             )
             insert_audit(db, "inventory_item_returned", "inventory_assignment", assignment_id, {"item_id": assignment["item_id"], "quantity_returned": quantity_to_return}, actor_id=g.user["id"], actor_role=g.user["role"])
-            owner_id = assignment["user_id"]
+            owner_id = assignment["user_id"] if not (assignment["manual_user_name"] or "").strip() else None
             item_name = assignment["item_name"]
-        notify_user(owner_id, "Inventory item returned", f"{quantity_to_return} × {item_name} was recorded as returned.", url_for("inventory_page"))
+        if owner_id:
+            notify_user(owner_id, "Inventory item returned", f"{quantity_to_return} × {item_name} was recorded as returned.", url_for("inventory_page"))
         flash("Returned quantity recorded and stock updated.", "success")
     except ValueError as exc:
         flash(str(exc), "error")
@@ -7446,9 +7575,9 @@ def export_reports():
 @admin_required
 def export_tasks():
     with db_session() as db:
-        rows = db.execute("SELECT t.title, t.description, u.full_name, t.due_date, t.priority, t.status, t.created_at, t.updated_at, t.meeting_id, s.name AS startup_name FROM tasks t JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id ORDER BY t.created_at DESC").fetchall()
-    data = [(r["title"], r["description"], r["full_name"], r["due_date"], r["priority"], r["status"], r["meeting_id"] or "", r["startup_name"] or "", r["created_at"], r["updated_at"]) for r in rows]
-    return csv_response("officeflow-tasks.csv", ["Task", "Description", "Assigned to", "Due date", "Priority", "Status", "Meeting ID", "Startup", "Created", "Last updated"], data)
+        rows = db.execute("SELECT t.title, t.description, COALESCE(NULLIF(t.manual_assignee_name,''), u.full_name) AS full_name, t.manual_assignee_contact, t.manual_assignee_department, t.due_date, t.priority, t.status, t.created_at, t.updated_at, t.meeting_id, s.name AS startup_name FROM tasks t LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN startups s ON s.id=t.startup_id ORDER BY t.created_at DESC").fetchall()
+    data = [(r["title"], r["description"], r["full_name"], r["manual_assignee_contact"], r["manual_assignee_department"], r["due_date"], r["priority"], r["status"], r["meeting_id"] or "", r["startup_name"] or "", r["created_at"], r["updated_at"]) for r in rows]
+    return csv_response("officeflow-tasks.csv", ["Task", "Description", "Assigned to", "Assignee contact", "Assignee department", "Due date", "Priority", "Status", "Meeting ID", "Startup", "Created", "Last updated"], data)
 
 
 @app.get("/admin/exports/meetings.csv")
@@ -8005,7 +8134,7 @@ def backup_restore():
                 "leave_requests": ["id", "requester_id", "leave_type", "start_date", "end_date", "day_part", "reason", "status", "decision_comment", "attachment_name", "attachment_path", "attachment_type", "created_at", "updated_at", "reviewed_by", "reviewed_at"],
                 "inventory_items": ["id", "name", "category", "total_quantity", "available_quantity", "image_path", "image_name", "image_type", "active", "created_at", "updated_at"],
                 "inventory_requests": ["id", "item_id", "requester_id", "quantity", "reason", "status", "reviewed_by", "admin_note", "created_at", "updated_at"],
-                "inventory_assignments": ["id", "item_id", "user_id", "request_id", "quantity", "returned_quantity", "assigned_by", "assigned_at", "returned_at", "notes"],
+                "inventory_assignments": ["id", "item_id", "user_id", "request_id", "quantity", "returned_quantity", "assigned_by", "assigned_at", "returned_at", "notes", "manual_user_name", "manual_user_contact", "manual_user_department"],
                 "inventory_suppliers": ["id", "name", "gstin", "address", "contact_person", "email", "phone", "active", "created_by", "created_at", "updated_at"],
                 "inventory_office_orders": ["id", "order_number", "subject", "purpose", "issued_to", "department", "reference_request_id", "order_date", "effective_date", "authorised_signatory", "remarks", "status", "created_by", "approved_by", "approved_at", "rejected_by", "rejected_at", "closed_at", "signed_document_name", "signed_document_path", "signed_document_type", "created_at", "updated_at"],
                 "inventory_purchase_orders": ["id", "po_number", "supplier_id", "supplier_name", "supplier_gstin", "supplier_address", "supplier_contact", "supplier_email", "supplier_phone", "office_order_id", "order_date", "delivery_date", "delivery_location", "payment_terms", "delivery_terms", "notes", "status", "subtotal", "tax_total", "grand_total", "created_by", "approved_by", "approved_at", "sent_at", "quotation_name", "quotation_path", "quotation_type", "signed_po_name", "signed_po_path", "signed_po_type", "created_at", "updated_at"],
@@ -8019,7 +8148,7 @@ def backup_restore():
                 "attendance": ["id", "user_id", "work_date", "check_in", "check_out", "location_verified", "distance_m", "accuracy_m", "verification_method"],
                 "office_settings": ["id", "office_name", "latitude", "longitude", "radius_m", "max_accuracy_m", "updated_at"],
                 "reports": ["id", "user_id", "work_date", "work_done", "blockers", "next_plan", "upload_name", "stored_name", "submitted_at", "review_status", "supervisor_comment"],
-                "tasks": ["id", "title", "description", "assignee_id", "due_date", "priority", "status", "created_by", "created_at", "updated_at", "meeting_id", "startup_id"],
+                "tasks": ["id", "title", "description", "assignee_id", "due_date", "priority", "status", "created_by", "created_at", "updated_at", "meeting_id", "startup_id", "manual_assignee_name", "manual_assignee_contact", "manual_assignee_department"],
                 "meeting_attendees": ["id", "meeting_id", "user_id", "email", "role"],
                 "meeting_attendance": ["id", "meeting_id", "user_id", "check_in", "check_out"],
                 "meeting_attachments": ["id", "meeting_id", "upload_name", "stored_name", "created_at"],

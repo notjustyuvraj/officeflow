@@ -535,3 +535,12 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 .inventory-image-open{display:inline-flex;cursor:zoom-in;border-radius:10px;outline-offset:3px}.inventory-image-open img{transition:transform .15s ease}.inventory-image-open:hover img{transform:scale(1.04)}.inventory-catalog-card>.inventory-image-open{display:block;width:100%}.inventory-catalog-card>.inventory-image-open img{display:block;width:100%;height:135px;object-fit:cover}.inventory-item-thumb{cursor:zoom-in}
 
 .inventory-item-identity{display:flex;align-items:center;gap:11px;min-width:180px}.inventory-item-identity>span{display:grid;gap:3px}.inventory-item-identity>span>small{font-size:10px;color:var(--muted)}.inventory-catalog-card{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:10px;padding:9px}.inventory-catalog-card>.inventory-image-open,.inventory-catalog-card>.inventory-catalog-placeholder{width:76px;height:76px;border-radius:9px;overflow:hidden}.inventory-catalog-card>.inventory-image-open img{width:76px;height:76px;object-fit:cover}.inventory-catalog-copy{padding:4px 0}
+
+/* Manual task assignee fields */
+#task-manual-assignee{padding:16px;border:1px solid #dbe5f1;border-radius:11px;background:#f8fbff}
+#task-manual-assignee[hidden],.action-form [data-internal-assignee][hidden],.action-form [data-manual-assignee][hidden]{display:none!important}
+.action-form [data-internal-assignee]{flex:1 1 190px;min-width:190px}
+.action-form [data-internal-assignee] label{width:100%}
+.action-form [data-manual-assignee]{display:grid;grid-template-columns:repeat(3,minmax(145px,1fr));gap:10px;flex:1 1 100%;min-width:0}
+.action-form [data-manual-assignee] .help-text{grid-column:1/-1;margin:0}
+@media(max-width:700px){.action-form [data-manual-assignee]{grid-template-columns:1fr}}

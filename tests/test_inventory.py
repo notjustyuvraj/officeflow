@@ -40,6 +40,8 @@ class InventorySchemaTests(unittest.TestCase):
     def test_schema_creates_three_inventory_tables(self):
         names = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({"inventory_items", "inventory_requests", "inventory_assignments"}.issubset(names))
+        assignment_columns = {row[1] for row in self.db.execute("PRAGMA table_info(inventory_assignments)")}
+        self.assertTrue({"manual_user_name", "manual_user_contact", "manual_user_department"}.issubset(assignment_columns))
 
     def test_inventory_items_have_optional_image_metadata(self):
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inventory_items)")}
@@ -179,6 +181,22 @@ class InventoryWiringTests(unittest.TestCase):
         self.assertIn('"image_path", "image_name", "image_type"', APP_TEXT[APP_TEXT.index('"inventory_items": [', APP_TEXT.index("field_order = {")):APP_TEXT.index('"inventory_requests": [', APP_TEXT.index("field_order = {"))])
         self.assertIn('files/inventory-item-', APP_TEXT)
         self.assertIn('inventory_items/restore/', APP_TEXT)
+
+    def test_manual_inventory_assignment_fields_and_migration_are_wired(self):
+        template = (ROOT / "templates" / "inventory.html").read_text(encoding="utf-8")
+        for field in ("manual_user_name", "manual_user_contact", "manual_user_department"):
+            self.assertIn(f'name="{field}"', template)
+            self.assertIn(field, APP_TEXT)
+        self.assertIn('name="assignment_mode"', template)
+        self.assertIn("Manually enter a person", template)
+        self.assertIn("No OfficeFlow account is required", template)
+        migration = (ROOT / "migrations" / "20261224_manual_task_assignees.sql").read_text(encoding="utf-8")
+        self.assertIn("ALTER TABLE public.inventory_assignments", migration)
+        self.assertIn("ALTER TABLE public.tasks", migration)
+        self.assertIn("COALESCE(NULLIF(a.manual_user_name, '')", APP_TEXT)
+        self.assertIn('manual_user_name, manual_user_contact, manual_user_department', APP_TEXT)
+        backup = APP_TEXT[APP_TEXT.index('"inventory_assignments": [', APP_TEXT.index("field_order = {")):APP_TEXT.index('"inventory_suppliers": [', APP_TEXT.index("field_order = {"))]
+        self.assertIn("manual_user_contact", backup)
 
     def test_inventory_template_supports_upload_edit_and_catalogue_images(self):
         template = (ROOT / "templates" / "inventory.html").read_text(encoding="utf-8")

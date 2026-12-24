@@ -1,7 +1,11 @@
 
-# NFED OfficeFlow 2.12.24
+# NFED OfficeFlow 2.12.25
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
+
+## Manual assignees (2.12.25)
+
+The existing “Choose from OfficeFlow users” option is retained. Admins and Executives can switch to manual entry to record any person's name, contact and department, even when the person is not in the account list and has no OfficeFlow login. This is available for Tasks, Meeting action items, and the direct “Assign an item” inventory workflow. Manual assignees are tracking records only; they do not receive an OfficeFlow login or notification. Manual Inventory recipients appear in the manager's current-loans register and returns update stock normally. For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_manual_task_assignees.sql` once in Supabase SQL Editor before deploying.
 
 ## Inventory item photos (2.12.24)
 

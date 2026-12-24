@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.24 — Vercel deployment package
+# NFED OfficeFlow 2.12.25 — Vercel deployment package
 
 This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile (with the former in-person identity approval now retired), and the 2.12.19 inventory procurement module.
 
@@ -165,6 +165,10 @@ The account number is encrypted at rest using the existing `SECRET_KEY`; do not 
 ## Staff identity documents (2.12.22)
 
 For existing Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_staff_identity_documents.sql` once in Supabase before deploying. The previous in-person identity-review queue is retired. Interns now complete academics + bank details + Aadhaar document upload; Executives submit the document from My Profile before opening the Executive workspace. Masked Aadhaar is preferred; the upload form offers Masked Aadhaar or Full Aadhaar only. Uploaded files are application-encrypted before being written to the private `officeflow-uploads` bucket; only Admin can download them and each download is audit-logged. Preserve `SECRET_KEY`. Review `INTERN_PROFILE_SETUP.md` for consent, purpose, access and retention safeguards.
+
+## Manual assignees (2.12.25)
+
+Before deploying with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_manual_task_assignees.sql` once in Supabase SQL Editor. It adds optional manual-recipient columns to `public.tasks` and `public.inventory_assignments`; existing records are retained. Admins and Executives keep the existing registered-user selectors and can also manually enter a person's name, contact and free-text department for Tasks, Meeting action items and direct Inventory assignments. Manual recipients do not need an OfficeFlow account and do not receive login credentials or in-app notifications. Inventory manual recipients remain visible to managers in the current-loans register, and returns correctly replenish stock.
 
 ## Inventory item photos (2.12.24)
 

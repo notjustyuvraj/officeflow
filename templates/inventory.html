@@ -36,11 +36,41 @@
     <form class="form-stack" method="post" action="{{ url_for('inventory_assign_item') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Item<select name="item_id" required><option value="">Choose an item</option>{% for item in items %}<option value="{{ item.id }}" {% if item.available_quantity < 1 %}disabled{% endif %}>{{ item.name }} · {{ item.available_quantity }} available</option>{% endfor %}</select></label>
-      <label>Assign to<select name="user_id" required><option value="">Choose a user</option>{% for person in assignable_users %}<option value="{{ person.id }}">{{ person.full_name }} ({{ person.role|title }})</option>{% endfor %}</select></label>
+      <label>Assignment method<select name="assignment_mode" id="inventory-assignment-mode"><option value="internal">Choose from OfficeFlow users</option><option value="manual">Manually enter a person (not in the list)</option></select></label>
+      <div id="inventory-internal-assignee">
+        <label>Assign to<select name="user_id" id="inventory-user-id" required><option value="">Choose a user</option>{% for person in assignable_users %}<option value="{{ person.id }}">{{ person.full_name }} ({{ person.role|title }})</option>{% endfor %}</select></label>
+      </div>
+      <div id="inventory-manual-assignee" hidden>
+        <label>Person's name<input name="manual_user_name" id="inventory-manual-name" type="text" maxlength="160" placeholder="Enter full name" disabled></label>
+        <label>Contact details<input name="manual_user_contact" type="text" maxlength="180" placeholder="Phone number, email or other contact" disabled></label>
+        <label>Department<input name="manual_user_department" type="text" maxlength="160" placeholder="Enter any department or team" disabled></label>
+        <p class="help-text">No OfficeFlow account is required. Enter any name, contact and department. This creates a tracking record only; the person will not receive an OfficeFlow login or notification.</p>
+      </div>
       <label>Quantity<input name="quantity" type="number" min="1" max="1000" value="1" required></label>
       <label>Note (optional)<input name="notes" maxlength="500" placeholder="e.g. Desk setup"></label>
       <button class="btn btn-success" type="submit">＋ Assign item</button>
     </form>
+    <script>
+      (() => {
+        const mode = document.getElementById('inventory-assignment-mode');
+        const internalFields = document.getElementById('inventory-internal-assignee');
+        const manualFields = document.getElementById('inventory-manual-assignee');
+        const userSelect = document.getElementById('inventory-user-id');
+        const manualName = document.getElementById('inventory-manual-name');
+        if (!mode || !internalFields || !manualFields || !userSelect || !manualName) return;
+        const syncAssigneeMode = () => {
+          const manual = mode.value === 'manual';
+          internalFields.hidden = manual;
+          manualFields.hidden = !manual;
+          userSelect.disabled = manual;
+          userSelect.required = !manual;
+          manualFields.querySelectorAll('input').forEach((field) => { field.disabled = !manual; });
+          manualName.required = manual;
+        };
+        mode.addEventListener('change', syncAssigneeMode);
+        syncAssigneeMode();
+      })();
+    </script>
   </section>
 </div>
 
@@ -64,7 +94,7 @@
 <section class="panel table-panel inventory-section">
   <div class="panel-heading"><div><div class="eyebrow">CURRENT LOANS</div><h2>Items currently assigned</h2><p class="muted">Record returns here to put the quantity back into available stock.</p></div></div>
   {% if assignments %}<div class="table-wrap"><table><thead><tr><th>Assigned to</th><th>Item</th><th>Issued</th><th>Still out</th><th>Issued on</th><th>Return</th></tr></thead><tbody>
-    {% for assignment in assignments %}{% set outstanding = assignment.quantity - assignment.returned_quantity %}<tr><td><b>{{ assignment.user_name }}</b><small>{{ assignment.user_role|title }}</small></td><td>{{ assignment.item_name }}<small>{{ assignment.item_category or '—' }}</small></td><td>{{ assignment.quantity }}</td><td><b>{{ outstanding }}</b></td><td>{{ assignment.assigned_at }}</td><td><form method="post" action="{{ url_for('inventory_return_assignment', assignment_id=assignment.id) }}" class="inventory-return-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input aria-label="Quantity to return" type="number" name="return_quantity" min="1" max="{{ outstanding }}" value="{{ outstanding }}" required><button class="btn btn-outline btn-small" type="submit">Return</button></form></td></tr>{% endfor %}
+    {% for assignment in assignments %}{% set outstanding = assignment.quantity - assignment.returned_quantity %}<tr><td><b>{{ assignment.user_name }}</b><small>{{ 'Manual recipient' if assignment.user_role == 'external' else assignment.user_role|title }}</small>{% if assignment.manual_user_department %}<small>{{ assignment.manual_user_department }}</small>{% endif %}{% if assignment.manual_user_contact %}<small>Contact: {{ assignment.manual_user_contact }}</small>{% endif %}</td><td>{{ assignment.item_name }}<small>{{ assignment.item_category or '—' }}</small></td><td>{{ assignment.quantity }}</td><td><b>{{ outstanding }}</b></td><td>{{ assignment.assigned_at }}</td><td><form method="post" action="{{ url_for('inventory_return_assignment', assignment_id=assignment.id) }}" class="inventory-return-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input aria-label="Quantity to return" type="number" name="return_quantity" min="1" max="{{ outstanding }}" value="{{ outstanding }}" required><button class="btn btn-outline btn-small" type="submit">Return</button></form></td></tr>{% endfor %}
   </tbody></table></div>{% else %}<div class="empty-state">No items are currently assigned.</div>{% endif %}
 </section>
 

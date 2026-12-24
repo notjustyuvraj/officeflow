@@ -18,7 +18,7 @@
     <div class="task-column-head"><div><span class="task-column-dot task-dot-{{ status|lower|replace(' ', '-') }}"></span><h2>{{ status }}</h2></div><span class="task-column-count" data-column-count="{{ status }}">{{ tasks|selectattr('status', 'equalto', status)|list|length }}</span></div>
     <div class="task-column-body" data-column-body="{{ status }}">
       {% for task in tasks if task.status == status %}
-      {% set can_manage_task = g.user.role == 'admin' or (g.user.role == 'executive' and task.created_by == g.user.id and task.assignee_role == 'intern') %}
+      {% set can_manage_task = g.user.role == 'admin' or (g.user.role == 'executive' and task.created_by == g.user.id and task.assignee_role in ['intern','external']) %}
       <article class="task-card" draggable="{% if not can_manage_task and task.status == 'Completed' %}false{% else %}true{% endif %}" data-task-card data-can-manage="{{ 'true' if can_manage_task else 'false' }}" data-status="{{ task.status }}" data-priority="{{ task.priority|lower }}" data-search="{{ (task.title ~ ' ' ~ (task.description or '') ~ ' ' ~ (task.assignee_name or '') ~ ' ' ~ (task.startup_name or ''))|lower|e }}" data-update-url="{{ url_for('task_detail', task_id=task.id) }}">
         <div class="task-card-top"><span class="task-priority priority-{{ task.priority|lower }}">{{ task.priority }} priority</span>{% if task.startup_name %}<span class="task-project-tag">{{ task.startup_name }}</span>{% endif %}</div>
         <a class="task-card-title" href="{{ url_for('task_detail', task_id=task.id) }}">{{ task.title }}</a>

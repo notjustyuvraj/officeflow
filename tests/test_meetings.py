@@ -84,6 +84,99 @@ class MeetingWorkflowTests(unittest.TestCase):
 
 
 
+    def test_admin_can_create_manual_task_assignee_without_officeflow_account(self):
+        form = self.admin.get("/tasks/new")
+        self.assertEqual(form.status_code, 200)
+        form_text = form.get_data(as_text=True)
+        self.assertIn("Choose from OfficeFlow users", form_text)
+        self.assertIn("Manually enter a person", form_text)
+        response = self.admin.post("/tasks/new", data={
+            "csrf_token": "test-csrf", "title": "Collect vendor quotations",
+            "description": "Contact the listed vendor representative.", "assignee_mode": "manual",
+            "manual_assignee_name": "Aarav Sharma", "manual_assignee_contact": "+91 98765 43210",
+            "manual_assignee_department": "External Procurement Partner", "priority": "High",
+        })
+        self.assertEqual(response.status_code, 302)
+        with officeflow.db_session() as db:
+            task = db.execute("SELECT * FROM tasks WHERE title='Collect vendor quotations'").fetchone()
+        self.assertIsNotNone(task)
+        self.assertEqual(task["manual_assignee_name"], "Aarav Sharma")
+        self.assertEqual(task["manual_assignee_contact"], "+91 98765 43210")
+        self.assertEqual(task["manual_assignee_department"], "External Procurement Partner")
+        board = self.admin.get("/tasks").get_data(as_text=True)
+        self.assertIn("Aarav Sharma", board)
+        details = self.admin.get(f"/tasks/{task['id']}").get_data(as_text=True)
+        self.assertIn("+91 98765 43210", details)
+        self.assertIn("External Procurement Partner", details)
+
+        executive_response = self.executive.post("/tasks/new", data={
+            "csrf_token": "test-csrf", "title": "Coordinate external photographer",
+            "assignee_mode": "manual", "manual_assignee_name": "External Photographer",
+            "manual_assignee_contact": "photo@example.com", "manual_assignee_department": "Creative Services",
+        })
+        self.assertEqual(executive_response.status_code, 302)
+        executive_board = self.executive.get("/tasks").get_data(as_text=True)
+        self.assertIn("External Photographer", executive_board)
+
+    def test_meeting_action_item_supports_manual_person_details(self):
+        response = self.admin.post("/meetings/12", data={
+            "csrf_token": "test-csrf", "action": "add_action_item",
+            "description": "Share the meeting minutes with the consultant.",
+            "assignee_mode": "manual", "manual_assignee_name": "External Consultant",
+            "manual_assignee_contact": "consultant@example.com", "manual_assignee_department": "Legal",
+            "due_date": "2026-12-20",
+        })
+        self.assertEqual(response.status_code, 302)
+        with officeflow.db_session() as db:
+            task = db.execute("SELECT * FROM tasks WHERE manual_assignee_name='External Consultant'").fetchone()
+        self.assertIsNotNone(task)
+        self.assertEqual(task["meeting_id"], 12)
+        self.assertEqual(task["manual_assignee_contact"], "consultant@example.com")
+        self.assertEqual(task["manual_assignee_department"], "Legal")
+        detail = self.admin.get("/meetings/12").get_data(as_text=True)
+        self.assertIn("External Consultant", detail)
+
+    def test_admin_can_directly_assign_inventory_to_manual_person_and_record_return(self):
+        with officeflow.db_session() as db:
+            cursor = db.execute(
+                "INSERT INTO inventory_items (name, category, total_quantity, available_quantity, created_at, updated_at) "
+                "VALUES ('Manual Recipient Test Laptop', 'IT', 4, 4, '2026-12-24', '2026-12-24') RETURNING id"
+            )
+            item_id = cursor.fetchone()["id"]
+
+        response = self.admin.post("/inventory/assign", data={
+            "csrf_token": "test-csrf", "item_id": str(item_id), "assignment_mode": "manual",
+            "manual_user_name": "External IT Consultant", "manual_user_contact": "consultant@example.com",
+            "manual_user_department": "Technology Support - Contract", "quantity": "2", "notes": "Temporary workstation",
+        })
+        self.assertEqual(response.status_code, 302)
+        with officeflow.db_session() as db:
+            assignment = db.execute(
+                "SELECT * FROM inventory_assignments WHERE item_id=? AND manual_user_name=?",
+                (item_id, "External IT Consultant"),
+            ).fetchone()
+            item = db.execute("SELECT available_quantity FROM inventory_items WHERE id=?", (item_id,)).fetchone()
+        self.assertIsNotNone(assignment)
+        self.assertEqual(assignment["manual_user_contact"], "consultant@example.com")
+        self.assertEqual(assignment["manual_user_department"], "Technology Support - Contract")
+        self.assertEqual(item["available_quantity"], 2)
+
+        manager_page = self.admin.get("/inventory").get_data(as_text=True)
+        self.assertIn("External IT Consultant", manager_page)
+        self.assertIn("consultant@example.com", manager_page)
+        self.assertIn("Technology Support - Contract", manager_page)
+
+        returned = self.admin.post(
+            f"/inventory/assignments/{assignment['id']}/return",
+            data={"csrf_token": "test-csrf", "return_quantity": "2"},
+        )
+        self.assertEqual(returned.status_code, 302)
+        with officeflow.db_session() as db:
+            item = db.execute("SELECT available_quantity FROM inventory_items WHERE id=?", (item_id,)).fetchone()
+            assignment = db.execute("SELECT returned_quantity FROM inventory_assignments WHERE id=?", (assignment["id"],)).fetchone()
+        self.assertEqual(item["available_quantity"], 4)
+        self.assertEqual(assignment["returned_quantity"], 2)
+
     def test_executive_uses_shared_staff_panel_without_admin_or_founder_privileges(self):
         panel = self.executive.get("/executive")
         self.assertEqual(panel.status_code, 200)
