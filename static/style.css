@@ -472,9 +472,11 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 .procurement-action-stack{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .procurement-action-stack form{margin:0}
 .procurement-action-stack .btn{white-space:nowrap}
-.po-entry-table{min-width:850px}
+.po-entry-table{min-width:1120px}
 .po-entry-table input,.po-entry-table select{min-width:74px;width:100%;padding:8px 7px;border:1px solid #d2dceb;border-radius:7px;background:#fff;color:var(--ink);font:inherit;font-size:11px}
 .po-entry-table td:first-child select{min-width:160px}
+.po-entry-table td input + input{display:block;margin-top:5px}
+.po-entry-table td:nth-child(2){min-width:190px}
 .procurement-note{padding:12px 14px;border:1px solid #dbe4f3;border-left:3px solid var(--brand-black);border-radius:9px;background:#f5f7fb;color:#4b5b77;font-size:11px;line-height:1.6}
 .procurement-heading-actions{display:flex;gap:8px;flex-wrap:wrap}
 .procurement-detail-top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--line)}

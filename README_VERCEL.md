@@ -1,4 +1,8 @@
-# NFED OfficeFlow 2.12.26 — Vercel deployment package
+# NFED OfficeFlow 2.12.27 — Vercel deployment package
+
+## 2.12.27 — Procurement to Inventory automation
+
+Before deploying, take a backup and run `migrations/20261224_inventory_procurement_item_autocreate.sql` once in Supabase SQL Editor. It adds Office Order item lines. Office Order and Purchase Order forms can create new catalogue items directly at zero stock; linking an approved Office Order to a PO pre-fills the PO lines. Only accepted Goods Received Note quantities increase actual inventory. No existing stock is rewritten.
 
 This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile (with the former in-person identity approval now retired), and the 2.12.19 inventory procurement module.
 

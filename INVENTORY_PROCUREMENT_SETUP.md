@@ -10,17 +10,17 @@ Save a supplier's name, GSTIN (optional), billing address, contact person, email
 
 ### Office Orders
 
-Office Orders are internal approvals or administrative instructions. A record can include its subject, order and effective dates, purpose/instructions, issued-to person or department, linked inventory request, authorised signatory, remarks and a signed supporting document. The system assigns a financial-year number such as `NFED/OO/2026-27/00001`.
+Office Orders are internal approvals or administrative instructions. A record can include its subject, order and effective dates, purpose/instructions, issued-to person or department, linked inventory request, authorised signatory, remarks, signed supporting document and optional item lines. Each item line can select an existing Inventory catalogue item or define a new item with name, category and description, plus quantity and unit. A new catalogue item is created with zero stock as the Office Order is saved. Item lines appear in Print / PDF output. The system assigns a financial-year number such as `NFED/OO/2026-27/00001`.
 
 Workflow: **Draft → Submitted → Approved / Rejected**. An approved Office Order can later be closed. Only an approved Office Order can be selected as the linked authorisation on a new Purchase Order. Linking is optional if the purchase is not based on an Office Order.
 
 ### Purchase Orders
 
-A PO is the supplier-facing order. It snapshots the supplier's details and records the PO date, required delivery date/location, optional linked approved Office Order, payment terms, delivery terms, notes and up to 40 item lines. Each line records the inventory catalogue item, quantity, unit, rate, discount percentage and tax/GST percentage. Totals are calculated by the application. Attachments can include the supplier quotation and a signed PO.
+A PO is the supplier-facing order. It snapshots the supplier's details and records the PO date, required delivery date/location, optional linked approved Office Order, payment terms, delivery terms, notes and up to 40 item lines. Each line can select an existing catalogue item or enter a new item's name, category and catalogue description, along with quantity, unit, rate, discount percentage and tax/GST percentage. Totals are calculated by the application. Attachments can include the supplier quotation and a signed PO. When an approved Office Order with item lines is selected, those items and quantities automatically pre-fill the PO form; the lines remain editable.
 
 The generated reference follows `NFED/PO/<financial-year>/<serial>`. The status workflow is **Draft → Approved → Sent → Partially Received → Fully Received**. A Draft, Approved or Sent PO may be cancelled if no receipt has been recorded. Print / Save as PDF opens an NFED-branded document layout.
 
-A Purchase Order does not increase stock. Create the relevant inventory catalogue item first (it may start at zero quantity), then add it to the PO.
+You no longer need to create a new catalogue item manually before placing an order. Saving an Office Order or Purchase Order with a new item automatically adds or reuses the matching Inventory catalogue entry with `total_quantity=0` and `available_quantity=0`. A newly entered item therefore appears in Inventory, but cannot be issued while stock is zero. Rejected/cancelled procurement does not create stock. Only accepted GRN quantities increase the stock balance.
 
 ### Goods Received Notes (GRNs)
 
@@ -47,11 +47,12 @@ The procurement routes and file-download endpoints enforce the Admin/Executive i
 
 1. **Take a fresh OfficeFlow backup first.** Download it from the Admin backup area. Keep a separate copy outside the repository.
 2. Check which earlier OfficeFlow SQL migration files have already been applied in the live Supabase project. Do not run the same completed migration again unnecessarily.
-3. If the live database is already up to date through 2.12.18, open Supabase → SQL Editor and execute `migrations/20261223_inventory_procurement.sql` once. This creates six new procurement tables and their indexes. It does not delete or rewrite existing inventory records.
+3. The original procurement tables should already exist from `migrations/20261223_inventory_procurement.sql`. For OfficeFlow 2.12.27, open Supabase → SQL Editor and execute `migrations/20261224_inventory_procurement_item_autocreate.sql` once. It adds the Office Order item-line table and index without deleting or rewriting existing inventory records.
 4. Keep `OFFICEFLOW_SKIP_DB_INIT=true` in Vercel. The runtime will not create this schema when that flag is enabled; the one-time SQL migration must be applied first. Do not paste `DATABASE_URL` or the Supabase service-role key into chat or source files.
-5. Deploy the 2.12.19 source to a Vercel Preview first. Check `/health`, login as an Admin and an Executive, then verify that an Intern receives a forbidden response when opening `/inventory/procurement` directly.
-6. Create a test catalogue item with zero stock, create a supplier, create/submit/approve an Office Order, create/approve/send a PO, and record a GRN with a mixture of accepted and rejected units. Confirm only accepted units appear in stock. Try a partial receipt and then a second GRN for the remaining balance.
-7. Test the print layouts, private attachment downloads, search and all three CSV exports. Confirm the documents stay accessible after a new deployment. Only then promote the Preview to Production.
+5. Deploy the 2.12.27 source to a Vercel Preview first. Check `/health`, login as an Admin and an Executive, then verify that an Intern receives a forbidden response when opening `/inventory/procurement` directly.
+6. Create an Office Order with a new item, submit and approve it, then create a linked PO and confirm the item lines are pre-filled. Also create a PO with an item entered directly. Verify that both new items appear in Inventory at zero stock.
+7. Approve and send a test PO. Record a GRN with a mixture of accepted and rejected units. Confirm only accepted units enter stock. Try a partial receipt and then a second GRN for the remaining balance.
+8. Test the print layouts, private attachment downloads, search and all three CSV exports. Confirm the documents stay accessible after a new deployment. Only then promote the Preview to Production.
 
 For a traditional local or long-running host where `OFFICEFLOW_SKIP_DB_INIT` is not enabled, the existing `init_db()` routine calls the new SQLite/PostgreSQL schema helper automatically on application start. Do not rely on a Vercel cold start for migrations.
 
@@ -61,4 +62,4 @@ The print layouts are generic NFED-branded Office Order and Purchase Order templ
 
 ## Verification
 
-The automated suite for this prepared source reports **175 passed, 2 skipped**. The skips are route-level integration tests, including the end-to-end procurement workflow, because Flask is not installed in the current test runner. One existing pytest warning comes from `tests/test_intern_profile_completion.py::test_env` returning a Jinja environment. Install the packages in `requirements.txt`, then run `python -m pytest -q` locally to execute the Flask integration tests too.
+The current prepared source's available automated checks report **197 passed, 2 skipped**. Flask route-level integration tests, including end-to-end procurement workflows, are skipped in the current build environment because Flask is not installed there. One pre-existing pytest warning comes from `tests/test_intern_profile_completion.py::test_env` returning a Jinja environment. Install the packages in `requirements.txt`, then run `python -m pytest -q` locally to execute the route-level integration tests.

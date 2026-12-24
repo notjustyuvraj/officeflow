@@ -715,6 +715,16 @@ CREATE TABLE IF NOT EXISTS inventory_office_orders (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_inventory_office_orders_status ON inventory_office_orders(status, order_date DESC);
+CREATE TABLE IF NOT EXISTS inventory_office_order_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    office_order_id INTEGER NOT NULL REFERENCES inventory_office_orders(id) ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES inventory_items(id) ON DELETE RESTRICT,
+    description TEXT NOT NULL DEFAULT '',
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    unit TEXT NOT NULL DEFAULT 'Nos',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_oo_items_order ON inventory_office_order_items(office_order_id, id);
 CREATE TABLE IF NOT EXISTS inventory_purchase_orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     po_number TEXT NOT NULL UNIQUE,
@@ -835,6 +845,16 @@ CREATE TABLE IF NOT EXISTS inventory_office_orders (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_inventory_office_orders_status ON inventory_office_orders(status, order_date DESC);
+CREATE TABLE IF NOT EXISTS inventory_office_order_items (
+    id BIGSERIAL PRIMARY KEY,
+    office_order_id BIGINT NOT NULL REFERENCES inventory_office_orders(id) ON DELETE CASCADE,
+    item_id BIGINT NOT NULL REFERENCES inventory_items(id) ON DELETE RESTRICT,
+    description TEXT NOT NULL DEFAULT '',
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    unit TEXT NOT NULL DEFAULT 'Nos',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_oo_items_order ON inventory_office_order_items(office_order_id, id);
 CREATE TABLE IF NOT EXISTS inventory_purchase_orders (
     id BIGSERIAL PRIMARY KEY,
     po_number TEXT NOT NULL UNIQUE,
@@ -7061,6 +7081,17 @@ def inventory_procurement_page():
         approved_office_orders = db.execute(
             "SELECT id, order_number, subject FROM inventory_office_orders WHERE status='Approved' ORDER BY order_date DESC, id DESC"
         ).fetchall()
+        office_order_items_by_id = {}
+        if approved_office_orders:
+            approved_ids = [int(row["id"]) for row in approved_office_orders]
+            placeholders = ",".join("?" for _ in approved_ids)
+            approved_item_rows = db.execute(
+                "SELECT l.office_order_id, l.item_id, l.description, l.quantity, l.unit, i.name AS item_name "
+                "FROM inventory_office_order_items l JOIN inventory_items i ON i.id=l.item_id "
+                f"WHERE l.office_order_id IN ({placeholders}) ORDER BY l.office_order_id, l.id", tuple(approved_ids)
+            ).fetchall()
+            for item_row in approved_item_rows:
+                office_order_items_by_id.setdefault(str(item_row["office_order_id"]), []).append(dict(item_row))
         metrics = {
             "suppliers": len(suppliers),
             "draft_office_orders": sum(1 for row in office_orders if row["status"] in {"Draft", "Submitted"}),
@@ -7070,7 +7101,7 @@ def inventory_procurement_page():
     return render_template(
         "inventory_procurement.html", suppliers=suppliers, office_orders=office_orders,
         purchase_orders=purchase_orders, recent_receipts=recent_receipts, document_archive=document_archive, stock_items=stock_items,
-        request_rows=request_rows, approved_office_orders=approved_office_orders, metrics=metrics,
+        request_rows=request_rows, approved_office_orders=approved_office_orders, office_order_items_by_id=office_order_items_by_id, metrics=metrics,
         now_date=today_text(),
     )
 
@@ -7164,6 +7195,51 @@ def inventory_supplier_create():
     return redirect(url_for("inventory_procurement_page") + "#suppliers")
 
 
+def procurement_resolve_catalogue_item(db, item_id, new_name: str = "", new_category: str = "", new_description: str = "") -> int:
+    """Return an existing item or create a zero-stock catalogue item for procurement.
+
+    Creating an order line never changes stock. Accepted GRN quantities remain the
+    only path that increases inventory quantities. Exact-name matching avoids
+    duplicate catalogue entries when the same new item is entered on an OO and PO.
+    """
+    item_id_text = str(item_id or "").strip()
+    new_name = (new_name or "").strip()[:180]
+    new_category = (new_category or "").strip()[:100]
+    new_description = (new_description or "").strip()[:1000]
+    if item_id_text and new_name:
+        raise ValueError("Choose an existing catalogue item or enter a new item name, not both.")
+    if item_id_text:
+        try:
+            numeric_id = int(item_id_text)
+        except (TypeError, ValueError):
+            raise ValueError("Choose a valid inventory item.")
+        item = db.execute("SELECT id FROM inventory_items WHERE id=? AND active=1", (numeric_id,)).fetchone()
+        if not item:
+            raise ValueError("One selected inventory item no longer exists or has been archived.")
+        return int(item["id"])
+    if not new_name:
+        raise ValueError("Choose an existing inventory item or enter a new item name.")
+    if not new_name.strip():
+        raise ValueError("Enter a valid new item name.")
+    existing = db.execute(
+        "SELECT id, description FROM inventory_items WHERE active=1 AND lower(trim(name))=lower(?) "
+        "AND (?='' OR lower(trim(category))=lower(?)) ORDER BY id LIMIT 1",
+        (new_name, new_category, new_category),
+    ).fetchone()
+    if existing:
+        if new_description and not (existing["description"] or "").strip():
+            db.execute("UPDATE inventory_items SET description=?, updated_at=? WHERE id=?", (new_description, now_text(), existing["id"]))
+        return int(existing["id"])
+    cursor = db.execute(
+        "INSERT INTO inventory_items (name, category, description, total_quantity, available_quantity, image_path, image_name, image_type, active, created_at, updated_at) "
+        "VALUES (?, ?, ?, 0, 0, '', '', '', 1, ?, ?) RETURNING id",
+        (new_name, new_category, new_description, now_text(), now_text()),
+    )
+    new_id = cursor.fetchone()["id"]
+    insert_audit(db, "inventory_item_created_from_procurement", "inventory_item", new_id, {"name": new_name, "category": new_category, "opening_quantity": 0}, actor_id=g.user["id"], actor_role=g.user["role"])
+    return int(new_id)
+
+
 @app.post("/inventory/procurement/office-orders/new")
 @inventory_manager_required
 def inventory_office_order_create():
@@ -7184,6 +7260,31 @@ def inventory_office_order_create():
             with db_session() as db:
                 if not db.execute("SELECT id FROM inventory_requests WHERE id=?", (reference_request_id,)).fetchone():
                     raise ValueError("The selected inventory request no longer exists.")
+
+        row_fields = ("oo_item_id", "oo_new_item_name", "oo_new_item_category", "oo_new_item_description", "oo_line_description", "oo_quantity", "oo_unit")
+        row_values = {field: request.form.getlist(field) for field in row_fields}
+        row_count = max((len(values) for values in row_values.values()), default=0)
+        office_order_lines = []
+        for idx in range(row_count):
+            value = {field: (values[idx] if idx < len(values) else "").strip() for field, values in row_values.items()}
+            if not value["oo_item_id"] and not value["oo_new_item_name"]:
+                if value["oo_new_item_category"] or value["oo_new_item_description"] or value["oo_line_description"]:
+                    raise ValueError("Select an existing item or enter a new item name for each Office Order line.")
+                continue
+            if value["oo_item_id"] and value["oo_new_item_name"]:
+                raise ValueError("For each Office Order line, choose an existing item or enter a new item name, not both.")
+            quantity = int(value["oo_quantity"] or "1")
+            if quantity < 1 or quantity > 100000:
+                raise ValueError("Office Order item quantities must be between 1 and 100000.")
+            office_order_lines.append({
+                "item_id": value["oo_item_id"], "new_name": value["oo_new_item_name"],
+                "new_category": value["oo_new_item_category"], "new_description": value["oo_new_item_description"],
+                "description": value["oo_line_description"][:240], "quantity": quantity,
+                "unit": (value["oo_unit"] or "Nos")[:20],
+            })
+        if len(office_order_lines) > 40:
+            raise ValueError("An Office Order can contain a maximum of 40 item lines.")
+
         document = request.files.get("signed_document")
         upload = store_procurement_upload(document, "office_orders") if document and document.filename else ("", "", "")
         with db_session() as db:
@@ -7195,15 +7296,20 @@ def inventory_office_order_create():
             office_order_id = cursor.fetchone()["id"]
             number = procurement_number("office_order", procurement_financial_year(order_date), office_order_id)
             db.execute("UPDATE inventory_office_orders SET order_number=? WHERE id=?", (number, office_order_id))
-            insert_audit(db, "inventory_office_order_created", "inventory_office_order", office_order_id, {"order_number": number, "subject": subject}, actor_id=g.user["id"], actor_role=g.user["role"])
-        flash(f"Office Order {number} saved as Draft. Submit it for approval when ready.", "success")
+            for line in office_order_lines:
+                item_id = procurement_resolve_catalogue_item(db, line["item_id"], line["new_name"], line["new_category"], line["new_description"])
+                db.execute(
+                    "INSERT INTO inventory_office_order_items (office_order_id, item_id, description, quantity, unit, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (office_order_id, item_id, line["description"], line["quantity"], line["unit"], now_text()),
+                )
+            insert_audit(db, "inventory_office_order_created", "inventory_office_order", office_order_id, {"order_number": number, "subject": subject, "item_count": len(office_order_lines)}, actor_id=g.user["id"], actor_role=g.user["role"])
+        flash(f"Office Order {number} saved as Draft. {len(office_order_lines)} item(s) have been added to the inventory catalogue with zero stock. Submit it for approval when ready.", "success")
     except (ValueError, TypeError) as exc:
         flash(str(exc), "error")
     except Exception:
         app.logger.exception("Office Order creation failed")
-        flash("The Office Order could not be saved. Check the attachment and try again.", "error")
+        flash("The Office Order could not be saved. Check the item rows, attachment and try again.", "error")
     return redirect(url_for("inventory_procurement_page") + "#office-orders")
-
 
 @app.post("/inventory/procurement/office-orders/<int:office_order_id>/action")
 @inventory_manager_required
@@ -7256,30 +7362,26 @@ def inventory_purchase_order_create():
         notes = request.form.get("notes", "").strip()
         if len(delivery_location) > 500 or len(payment_terms) > 1000 or len(delivery_terms) > 1000 or len(notes) > 2000:
             raise ValueError("One of the Purchase Order terms fields is too long.")
-        item_ids = request.form.getlist("item_id")
-        descriptions = request.form.getlist("description")
-        quantities = request.form.getlist("quantity")
-        units = request.form.getlist("unit")
-        rates = request.form.getlist("unit_rate")
-        discounts = request.form.getlist("discount_percent")
-        taxes = request.form.getlist("tax_percent")
+        list_fields = ("item_id", "new_item_name", "new_item_category", "new_item_description", "description", "quantity", "unit", "unit_rate", "discount_percent", "tax_percent")
+        values = {field: request.form.getlist(field) for field in list_fields}
+        count = max((len(items) for items in values.values()), default=0)
         line_inputs = []
-        count = max(map(len, (item_ids, descriptions, quantities, units, rates, discounts, taxes)), default=0)
         subtotal_total = Decimal("0.00")
         tax_total = Decimal("0.00")
         for idx in range(count):
-            raw_item = item_ids[idx] if idx < len(item_ids) else ""
-            raw_desc = descriptions[idx] if idx < len(descriptions) else ""
-            raw_qty = quantities[idx] if idx < len(quantities) else ""
-            if not raw_item and not raw_qty and not raw_desc.strip():
+            value = {field: (items[idx] if idx < len(items) else "").strip() for field, items in values.items()}
+            if not value["item_id"] and not value["new_item_name"]:
+                if value["new_item_category"] or value["new_item_description"] or value["description"]:
+                    raise ValueError("Choose an existing catalogue item or enter a new item name for each Purchase Order line.")
                 continue
-            item_id = int(raw_item)
-            quantity = int(raw_qty)
-            unit = (units[idx] if idx < len(units) else "Nos").strip()[:20] or "Nos"
-            description = (raw_desc or "").strip()[:240]
-            rate = procurement_money(rates[idx] if idx < len(rates) else "0")
-            discount = procurement_money(discounts[idx] if idx < len(discounts) else "0")
-            tax = procurement_money(taxes[idx] if idx < len(taxes) else "0")
+            if value["item_id"] and value["new_item_name"]:
+                raise ValueError("For each Purchase Order line, choose an existing item or enter a new item name, not both.")
+            quantity = int(value["quantity"] or "0")
+            unit = (value["unit"] or "Nos")[:20]
+            description = value["description"][:240]
+            rate = procurement_money(value["unit_rate"] or "0")
+            discount = procurement_money(value["discount_percent"] or "0")
+            tax = procurement_money(value["tax_percent"] or "0")
             if quantity < 1 or quantity > 100000 or discount > 100 or tax > 100:
                 raise ValueError("Each Purchase Order row needs a quantity from 1–100000, discount up to 100% and tax up to 100%.")
             taxable = (Decimal(quantity) * rate * (Decimal("1") - discount / Decimal("100"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -7287,7 +7389,13 @@ def inventory_purchase_order_create():
             line_total = taxable + tax_amount
             subtotal_total += taxable
             tax_total += tax_amount
-            line_inputs.append({"item_id": item_id, "description": description, "quantity": quantity, "unit": unit, "unit_rate": rate, "discount_percent": discount, "tax_percent": tax, "taxable_amount": taxable, "tax_amount": tax_amount, "line_total": line_total})
+            line_inputs.append({
+                "item_id": value["item_id"], "new_name": value["new_item_name"],
+                "new_category": value["new_item_category"], "new_description": value["new_item_description"],
+                "description": description, "quantity": quantity, "unit": unit,
+                "unit_rate": rate, "discount_percent": discount, "tax_percent": tax,
+                "taxable_amount": taxable, "tax_amount": tax_amount, "line_total": line_total,
+            })
         if not line_inputs:
             raise ValueError("Add at least one item row to the Purchase Order.")
         if len(line_inputs) > 40:
@@ -7300,12 +7408,13 @@ def inventory_purchase_order_create():
                 office_order = db.execute("SELECT id, order_number, status FROM inventory_office_orders WHERE id=?", (office_order_id,)).fetchone()
                 if not office_order or office_order["status"] != "Approved":
                     raise ValueError("A linked Office Order must exist and be approved before the Purchase Order is created.")
-            valid_items = {}
             for line in line_inputs:
-                item = db.execute("SELECT id, name FROM inventory_items WHERE id=? AND active=1", (line["item_id"],)).fetchone()
+                line["item_id"] = procurement_resolve_catalogue_item(db, line["item_id"], line["new_name"], line["new_category"], line["new_description"])
+                item = db.execute("SELECT id, name, description FROM inventory_items WHERE id=? AND active=1", (line["item_id"],)).fetchone()
                 if not item:
-                    raise ValueError("Every Purchase Order row must use an active item from the inventory catalogue.")
-                valid_items[int(item["id"])] = item["name"]
+                    raise ValueError("Every Purchase Order row must use an active catalogue item.")
+                if not line["description"]:
+                    line["description"] = item["description"] or item["name"]
             quote_upload = request.files.get("supplier_quotation")
             quote_saved = store_procurement_upload(quote_upload, "quotations") if quote_upload and quote_upload.filename else ("", "", "")
             signed_upload = request.files.get("signed_po")
@@ -7322,17 +7431,16 @@ def inventory_purchase_order_create():
                 db.execute(
                     "INSERT INTO inventory_purchase_order_items (purchase_order_id, item_id, description, quantity, received_quantity, unit, unit_rate, discount_percent, tax_percent, taxable_amount, tax_amount, line_total) "
                     "VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
-                    (purchase_order_id, line["item_id"], line["description"] or valid_items[line["item_id"]], line["quantity"], line["unit"], float(line["unit_rate"]), float(line["discount_percent"]), float(line["tax_percent"]), float(line["taxable_amount"]), float(line["tax_amount"]), float(line["line_total"])),
+                    (purchase_order_id, line["item_id"], line["description"], line["quantity"], line["unit"], float(line["unit_rate"]), float(line["discount_percent"]), float(line["tax_percent"]), float(line["taxable_amount"]), float(line["tax_amount"]), float(line["line_total"])),
                 )
-            insert_audit(db, "inventory_purchase_order_created", "inventory_purchase_order", purchase_order_id, {"po_number": number, "supplier": supplier["name"], "grand_total": str(subtotal_total + tax_total)}, actor_id=g.user["id"], actor_role=g.user["role"])
-        flash(f"Purchase Order {number} created as Draft. Review and approve it before sending it to the supplier.", "success")
+            insert_audit(db, "inventory_purchase_order_created", "inventory_purchase_order", purchase_order_id, {"po_number": number, "supplier": supplier["name"], "grand_total": str(subtotal_total + tax_total), "item_count": len(line_inputs)}, actor_id=g.user["id"], actor_role=g.user["role"])
+        flash(f"Purchase Order {number} created as Draft. New item(s), if any, have been added to the Inventory catalogue with zero stock. Approve and send the PO, then record accepted quantities on a GRN to add stock.", "success")
     except (ValueError, TypeError, InvalidOperation) as exc:
         flash(str(exc), "error")
     except Exception:
         app.logger.exception("Purchase Order creation failed")
-        flash("The Purchase Order could not be saved. Check the details and attachments and try again.", "error")
+        flash("The Purchase Order could not be saved. Check the item rows and attachments and try again.", "error")
     return redirect(url_for("inventory_procurement_page") + "#purchase-orders")
-
 
 @app.get("/inventory/procurement/purchase-orders/<int:purchase_order_id>")
 @inventory_manager_required
@@ -7521,9 +7629,13 @@ def inventory_office_order_print(office_order_id: int):
             "LEFT JOIN inventory_items i ON i.id=r.item_id LEFT JOIN users u ON u.id=o.created_by "
             "LEFT JOIN users a ON a.id=o.approved_by WHERE o.id=?", (office_order_id,)
         ).fetchone()
+        lines = db.execute(
+            "SELECT l.*, i.name AS item_name, i.category AS item_category FROM inventory_office_order_items l "
+            "JOIN inventory_items i ON i.id=l.item_id WHERE l.office_order_id=? ORDER BY l.id", (office_order_id,)
+        ).fetchall()
     if not doc:
         abort(404)
-    return render_template("procurement_print.html", document_type="office_order", doc=doc, lines=[], grns=[])
+    return render_template("procurement_print.html", document_type="office_order", doc=doc, lines=lines, grns=[])
 
 
 @app.get("/inventory/procurement/purchase-orders/<int:purchase_order_id>/print")
@@ -7638,7 +7750,7 @@ def export_startups():
     return csv_response("officeflow-startups.csv", ["Startup", "Sector", "Stage", "Founder", "Founder email", "Assigned mentor", "Status", "Milestones", "Completed milestones", "Meetings", "Summary", "Created"], data)
 
 
-BACKUP_TABLES = ["users", "intern_profiles", "staff_identity_documents", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
+BACKUP_TABLES = ["users", "intern_profiles", "staff_identity_documents", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_office_order_items", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "notification_email_outbox", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents", "analytics_events"]
 
 
 def row_dict(row) -> dict:
@@ -8130,7 +8242,7 @@ def backup_restore():
                 user["profile_photo"] = filename
 
         with db_session() as db:
-            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "staff_identity_documents", "intern_profiles", "leave_requests", "inventory_goods_receipt_items", "inventory_goods_receipts", "inventory_purchase_order_items", "inventory_purchase_orders", "inventory_office_orders", "inventory_suppliers", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
+            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "notification_email_outbox", "user_notifications", "audit_logs", "analytics_events", "knowledge_articles", "login_limits", "password_reset_tokens", "staff_identity_documents", "intern_profiles", "leave_requests", "inventory_goods_receipt_items", "inventory_goods_receipts", "inventory_purchase_order_items", "inventory_purchase_orders", "inventory_office_order_items", "inventory_office_orders", "inventory_suppliers", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
                 db.execute(f"DELETE FROM {table}")
             field_order = {
                 "users": ["id", "username", "full_name", "password_hash", "role", "active", "created_at", "startup_id", "email", "phone", "address", "designation", "joining_date", "profile_photo", "totp_secret", "totp_enabled", "session_version"],
@@ -8142,6 +8254,7 @@ def backup_restore():
                 "inventory_assignments": ["id", "item_id", "user_id", "request_id", "quantity", "returned_quantity", "assigned_by", "assigned_at", "returned_at", "notes", "manual_user_name", "manual_user_contact", "manual_user_department"],
                 "inventory_suppliers": ["id", "name", "gstin", "address", "contact_person", "email", "phone", "active", "created_by", "created_at", "updated_at"],
                 "inventory_office_orders": ["id", "order_number", "subject", "purpose", "issued_to", "department", "reference_request_id", "order_date", "effective_date", "authorised_signatory", "remarks", "status", "created_by", "approved_by", "approved_at", "rejected_by", "rejected_at", "closed_at", "signed_document_name", "signed_document_path", "signed_document_type", "created_at", "updated_at"],
+                "inventory_office_order_items": ["id", "office_order_id", "item_id", "description", "quantity", "unit", "created_at"],
                 "inventory_purchase_orders": ["id", "po_number", "supplier_id", "supplier_name", "supplier_gstin", "supplier_address", "supplier_contact", "supplier_email", "supplier_phone", "office_order_id", "order_date", "delivery_date", "delivery_location", "payment_terms", "delivery_terms", "notes", "status", "subtotal", "tax_total", "grand_total", "created_by", "approved_by", "approved_at", "sent_at", "quotation_name", "quotation_path", "quotation_type", "signed_po_name", "signed_po_path", "signed_po_type", "created_at", "updated_at"],
                 "inventory_purchase_order_items": ["id", "purchase_order_id", "item_id", "description", "quantity", "received_quantity", "unit", "unit_rate", "discount_percent", "tax_percent", "taxable_amount", "tax_amount", "line_total"],
                 "inventory_goods_receipts": ["id", "grn_number", "purchase_order_id", "receipt_date", "supplier_challan_number", "received_by", "notes", "challan_name", "challan_path", "challan_type", "created_by", "created_at"],

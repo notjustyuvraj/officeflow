@@ -265,11 +265,11 @@ class ProcurementSchemaTests(unittest.TestCase):
     def tearDown(self):
         self.db.close()
 
-    def test_procurement_schema_creates_six_linked_tables(self):
+    def test_procurement_schema_creates_seven_linked_tables(self):
         names = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         expected = {
             "inventory_suppliers", "inventory_office_orders", "inventory_purchase_orders",
-            "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items",
+            "inventory_office_order_items", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items",
         }
         self.assertTrue(expected.issubset(names))
 
@@ -318,7 +318,7 @@ class ProcurementWiringTests(unittest.TestCase):
     def test_procurement_tables_are_in_backup_and_cloud_migration(self):
         for table in (
             "inventory_suppliers", "inventory_office_orders", "inventory_purchase_orders",
-            "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items",
+            "inventory_office_order_items", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items",
         ):
             self.assertIn(f'"{table}"', APP_TEXT[APP_TEXT.index("BACKUP_TABLES ="):APP_TEXT.index("def row_dict")])
             self.assertIn(f'"{table}"', (ROOT / "migrate_to_cloud.py").read_text(encoding="utf-8"))
@@ -333,6 +333,23 @@ class ProcurementWiringTests(unittest.TestCase):
         self.assertIn("procurement-search", template)
         self.assertIn("inventory_procurement_export", template)
         self.assertIn("document-archive", template)
+
+    def test_office_order_item_lines_are_in_backup_restore_order(self):
+        source = APP_TEXT
+        self.assertIn("inventory_office_order_items", source[source.index("BACKUP_TABLES ="):source.index("def row_dict")])
+        self.assertIn('"inventory_office_order_items": ["id", "office_order_id", "item_id", "description", "quantity", "unit", "created_at"]', source)
+        delete_section = source[source.index('for table in ["support_ticket_events"'):source.index('field_order = {')]
+        self.assertLess(delete_section.index('"inventory_office_order_items"'), delete_section.index('"inventory_office_orders"'))
+
+    def test_procurement_forms_support_new_catalogue_items_and_office_order_prefill(self):
+        template = (ROOT / "templates" / "inventory_procurement.html").read_text(encoding="utf-8")
+        source = APP_TEXT
+        for field in ("oo_new_item_name", "oo_new_item_category", "new_item_name", "new_item_category"):
+            self.assertIn(field, template)
+        self.assertIn("office-order-items-map", template)
+        self.assertIn("linkedItems", template)
+        self.assertIn("procurement_resolve_catalogue_item", source)
+        self.assertIn("inventory_item_created_from_procurement", source)
         self.assertIn("item_summary", template)
         start = APP_TEXT.index("def inventory_procurement_export(")
         end = APP_TEXT.index('@app.post("/inventory/procurement/suppliers/new")', start)

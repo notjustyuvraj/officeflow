@@ -1,3 +1,12 @@
+## 2.12.27 — Procurement items automatically feed Inventory
+
+- Office Orders now support optional item lines, including existing catalogue items or new item name/category/description entries.
+- Purchase Orders now allow new items to be entered directly; the application creates/reuses the matching Inventory catalogue entry with zero opening stock.
+- When an approved Office Order is linked to a Purchase Order, its item lines automatically pre-fill the PO form; lines remain editable before saving.
+- Office Order print/PDF documents include their authorised item lines.
+- Accepted quantities on Goods Received Notes remain the only operation that increases inventory stock. Office Orders, Draft/Approved/Sent POs and rejected quantities do not increase stock.
+- Added `inventory_office_order_items` migration and included it in backup/restore and local-to-Supabase migration order.
+
 ## 2.12.26 — Inventory descriptions and search
 
 - Added an optional item description (up to 1,000 characters) when Admins / Executives add or edit inventory items.

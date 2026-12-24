@@ -29,7 +29,7 @@ class InventoryProcurementWorkflowTests(unittest.TestCase):
         with officeflow.db_session() as db:
             for table in (
                 "inventory_goods_receipt_items", "inventory_goods_receipts",
-                "inventory_purchase_order_items", "inventory_purchase_orders",
+                "inventory_purchase_order_items", "inventory_purchase_orders", "inventory_office_order_items",
                 "inventory_office_orders", "inventory_suppliers", "inventory_assignments",
                 "inventory_requests", "inventory_items", "audit_logs", "user_notifications", "users",
             ):
@@ -175,6 +175,83 @@ class InventoryProcurementWorkflowTests(unittest.TestCase):
         self.assertEqual(result.status_code, 302)
         with officeflow.db_session() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) AS n FROM inventory_purchase_orders").fetchone()["n"], 0)
+
+
+    def test_office_order_new_item_enters_catalogue_and_prefills_linked_po_without_stock(self):
+        response = self.post(self.admin, "/inventory/procurement/office-orders/new", {
+            "subject": "Approve new workstation purchase",
+            "order_date": "2026-12-24",
+            "oo_item_id": [""],
+            "oo_new_item_name": ["Workstation computer"],
+            "oo_new_item_category": ["IT Equipment"],
+            "oo_new_item_description": ["Desktop workstation for design work"],
+            "oo_line_description": ["16GB RAM, 512GB SSD"],
+            "oo_quantity": ["3"],
+            "oo_unit": ["Nos"],
+        })
+        self.assertEqual(response.status_code, 302)
+        with officeflow.db_session() as db:
+            order = db.execute("SELECT * FROM inventory_office_orders ORDER BY id DESC LIMIT 1").fetchone()
+            item = db.execute("SELECT * FROM inventory_items WHERE name='Workstation computer'").fetchone()
+            line = db.execute("SELECT * FROM inventory_office_order_items WHERE office_order_id=?", (order["id"],)).fetchone()
+        self.assertIsNotNone(item)
+        self.assertEqual((item["total_quantity"], item["available_quantity"]), (0, 0))
+        self.assertEqual(item["category"], "IT Equipment")
+        self.assertEqual(line["item_id"], item["id"])
+        self.assertEqual(line["quantity"], 3)
+
+        self.post(self.admin, f"/inventory/procurement/office-orders/{order['id']}/action", {"action": "submit"})
+        self.post(self.executive, f"/inventory/procurement/office-orders/{order['id']}/action", {"action": "approve"})
+        page = self.admin.get("/inventory/procurement")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Workstation computer", page.data)
+        self.assertIn(b"office-order-items-map", page.data)
+        print_page = self.admin.get(f"/inventory/procurement/office-orders/{order['id']}/print")
+        self.assertIn(b"16GB RAM, 512GB SSD", print_page.data)
+
+        po_response = self.post(self.admin, "/inventory/procurement/purchase-orders/new", {
+            "supplier_id": "1", "office_order_id": str(order["id"]), "order_date": "2026-12-24",
+            "item_id": [str(item["id"])], "new_item_name": [""], "new_item_category": [""],
+            "new_item_description": [""], "description": ["16GB RAM, 512GB SSD"], "quantity": ["3"],
+            "unit": ["Nos"], "unit_rate": ["45000"], "discount_percent": ["0"], "tax_percent": ["18"],
+        })
+        self.assertEqual(po_response.status_code, 302)
+        with officeflow.db_session() as db:
+            po = db.execute("SELECT * FROM inventory_purchase_orders ORDER BY id DESC LIMIT 1").fetchone()
+            po_line = db.execute("SELECT * FROM inventory_purchase_order_items WHERE purchase_order_id=?", (po["id"],)).fetchone()
+            item_count = db.execute("SELECT COUNT(*) AS n FROM inventory_items WHERE name='Workstation computer'").fetchone()["n"]
+        self.assertEqual(po_line["item_id"], item["id"])
+        self.assertEqual(item_count, 1)
+        self.assertEqual(po["status"], "Draft")
+
+    def test_purchase_order_can_create_new_catalogue_item_directly(self):
+        response = self.post(self.admin, "/inventory/procurement/purchase-orders/new", {
+            "supplier_id": "1", "order_date": "2026-12-24",
+            "item_id": [""], "new_item_name": ["Ergonomic office chair"],
+            "new_item_category": ["Furniture"], "new_item_description": ["Adjustable chair with lumbar support"],
+            "description": ["Black, high-back"], "quantity": ["6"], "unit": ["Nos"],
+            "unit_rate": ["7000"], "discount_percent": ["5"], "tax_percent": ["18"],
+        })
+        self.assertEqual(response.status_code, 302)
+        with officeflow.db_session() as db:
+            item = db.execute("SELECT * FROM inventory_items WHERE name='Ergonomic office chair'").fetchone()
+            po = db.execute("SELECT * FROM inventory_purchase_orders ORDER BY id DESC LIMIT 1").fetchone()
+            line = db.execute("SELECT * FROM inventory_purchase_order_items WHERE purchase_order_id=?", (po["id"],)).fetchone()
+        self.assertIsNotNone(item)
+        self.assertEqual((item["total_quantity"], item["available_quantity"]), (0, 0))
+        self.assertEqual(item["category"], "Furniture")
+        self.assertEqual(item["description"], "Adjustable chair with lumbar support")
+        self.assertEqual(line["item_id"], item["id"])
+        self.assertEqual(line["quantity"], 6)
+
+    def test_same_new_catalogue_item_is_reused_instead_of_duplicated(self):
+        with officeflow.db_session() as db:
+            first_id = officeflow.procurement_resolve_catalogue_item(db, "", "USB-C Dock", "IT", "Docking station")
+            second_id = officeflow.procurement_resolve_catalogue_item(db, "", "USB-C Dock", "IT", "")
+            count = db.execute("SELECT COUNT(*) AS n FROM inventory_items WHERE name='USB-C Dock'").fetchone()["n"]
+        self.assertEqual(first_id, second_id)
+        self.assertEqual(count, 1)
+
 
 
 if __name__ == "__main__":

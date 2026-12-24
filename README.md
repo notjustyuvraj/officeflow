@@ -1,5 +1,10 @@
+# NFED OfficeFlow 2.12.27
 
-# NFED OfficeFlow 2.12.26
+## Procurement-to-Inventory automation (2.12.27)
+
+Office Orders can contain optional item lines. Each line can select an existing inventory item or specify a new item name, category and catalogue description. New items are automatically created in the Inventory catalogue with zero stock. Purchase Orders support the same direct new-item entry. Linking an approved Office Order to a Purchase Order pre-fills its item lines, which can still be edited. Creating an order never increases stock; only accepted quantities entered on a Goods Received Note increase total and available stock. Rejected quantities never enter stock.
+
+Run `migrations/20261224_inventory_procurement_item_autocreate.sql` in Supabase SQL Editor before deploying this version when `OFFICEFLOW_SKIP_DB_INIT=true`.
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
 
