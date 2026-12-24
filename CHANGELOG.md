@@ -1,3 +1,11 @@
+# OfficeFlow 2.12.30 — Individual Attendance Exports
+
+- Added an Admin-only weekly attendance CSV export for a selected Intern or Executive, using ISO weeks (Monday through Sunday).
+- Added an Admin-only monthly attendance CSV export for a selected Intern or Executive.
+- Each report includes the person's identity, report dates, present-day count, total recorded hours, missing check-outs, approved leave totals, daily check-in/check-out details, and office-location verification details. Approved leave entries are listed separately.
+- Added server-side validation for staff selection and week/month values; exports remain restricted to Admin accounts and are scoped to one selected person and period.
+- No database migration is required. The existing all-staff attendance CSV and monthly attendance dashboard are unchanged.
+
 # Changelog
 
 ## 2.12.29 — Remove unused admin modules

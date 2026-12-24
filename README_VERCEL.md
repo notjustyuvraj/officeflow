@@ -1,4 +1,8 @@
-# NFED OfficeFlow 2.12.28 — Vercel deployment package
+# NFED OfficeFlow 2.12.30 — Vercel deployment package
+
+## 2.12.30 — Individual attendance exports
+
+The Admin Attendance page now includes separate Weekly and Monthly CSV download forms. Select one Intern or Executive and an ISO week or calendar month. The downloaded file contains period totals, daily check-in/check-out and location-verification records, missing check-outs, and approved leave details. Access is enforced by the Admin-only route. No new table or database migration is required.
 
 ## 2.12.28 — Sidebar horizontal scrolling
 

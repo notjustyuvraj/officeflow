@@ -1,4 +1,8 @@
-# NFED OfficeFlow 2.12.28
+# NFED OfficeFlow 2.12.30
+
+## 2.12.30 — Individual attendance exports
+
+Admins can select an Intern or Executive and download a weekly (ISO Monday–Sunday) or monthly attendance CSV. Each file includes present days, total recorded hours, missing check-outs, approved leave totals, daily attendance details and office-location verification. The existing all-staff export and monthly attendance dashboard remain available. No database migration is required.
 
 ## 2.12.28 — Sidebar horizontal scrolling
 

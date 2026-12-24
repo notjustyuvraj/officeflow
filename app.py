@@ -3221,6 +3221,35 @@ def next_month_start(month_text: str) -> str:
     return first.isoformat(), following.isoformat()
 
 
+def attendance_period_bounds(period_type: str, period_value: str) -> tuple[str, str, str]:
+    """Validate a selected ISO week or calendar month and return [start, end) dates."""
+    if period_type == "week":
+        match = re.fullmatch(r"(\d{4})-W(\d{2})", (period_value or "").strip())
+        if not match:
+            raise ValueError("Choose a valid week.")
+        year, week_number = int(match.group(1)), int(match.group(2))
+        try:
+            first = date.fromisocalendar(year, week_number, 1)
+            following = first + timedelta(days=7)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError("Choose a valid ISO calendar week.") from exc
+        label = f"Week {week_number:02d}, {year}"
+    elif period_type == "month":
+        match = re.fullmatch(r"(\d{4})-(\d{2})", (period_value or "").strip())
+        if not match:
+            raise ValueError("Choose a valid month.")
+        year, month = int(match.group(1)), int(match.group(2))
+        try:
+            first = date(year, month, 1)
+            following = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError("Choose a valid calendar month.") from exc
+        label = first.strftime("%B %Y")
+    else:
+        raise ValueError("Choose either a week or a month report.")
+    return first.isoformat(), following.isoformat(), label
+
+
 def duration_hours(check_in: str, check_out: str | None) -> float:
     if not check_in or not check_out:
         return 0.0
@@ -6012,8 +6041,11 @@ def admin_attendance():
             (following, first),
         ).fetchall()
         active_interns = db.execute("SELECT COUNT(*) AS n FROM users WHERE role IN ('intern','executive') AND active=1").fetchone()["n"]
-        interns = db.execute("SELECT id, full_name, role FROM users WHERE role IN ('intern','executive') ORDER BY full_name").fetchall()
-    summary_map = {intern["id"]: {"full_name": intern["full_name"], "role": intern["role"], "days": 0, "hours": 0.0, "missing_checkout": 0, "leave_days": 0.0} for intern in interns}
+        staff = db.execute("SELECT id, full_name, username, role FROM users WHERE role IN ('intern','executive') ORDER BY full_name").fetchall()
+    today = now_dt().date()
+    iso_calendar = today.isocalendar()
+    selected_week = f"{iso_calendar.year}-W{iso_calendar.week:02d}"
+    summary_map = {person["id"]: {"full_name": person["full_name"], "role": person["role"], "days": 0, "hours": 0.0, "missing_checkout": 0, "leave_days": 0.0} for person in staff}
     for record in records:
         item = summary_map.setdefault(record["staff_id"], {"full_name": record["full_name"], "role": record["staff_role"], "days": 0, "hours": 0.0, "missing_checkout": 0, "leave_days": 0.0})
         item["days"] += 1
@@ -6029,7 +6061,7 @@ def admin_attendance():
         item = dict(leave)
         item["days"] = leave_duration_days(item["start_date"], item["end_date"], item["day_part"], first, (date.fromisoformat(following) - timedelta(days=1)).isoformat())
         leave_rows.append(item)
-    return render_template("admin_attendance.html", records=records, selected_month=month, active_staff=active_interns, summary=summary, approved_leaves=leave_rows)
+    return render_template("admin_attendance.html", records=records, selected_month=month, selected_week=selected_week, staff=staff, active_staff=active_interns, summary=summary, approved_leaves=leave_rows)
 
 
 @app.route("/my-attendance")
@@ -7478,6 +7510,114 @@ def export_attendance():
         rows = db.execute("SELECT u.full_name, u.username, u.role, a.work_date, a.check_in, a.check_out, a.location_verified, a.distance_m, a.accuracy_m, a.verification_method FROM attendance a JOIN users u ON u.id=a.user_id ORDER BY a.work_date DESC, u.full_name").fetchall()
     data = [(r["full_name"], r["role"].title(), r["username"], r["work_date"], r["check_in"], r["check_out"] or "", round(duration_hours(r["check_in"], r["check_out"]), 2), "Yes" if r["location_verified"] else "No / legacy", r["distance_m"] if r["distance_m"] is not None else "", r["accuracy_m"] if r["accuracy_m"] is not None else "", r["verification_method"] or "Legacy record") for r in rows]
     return csv_response("officeflow-attendance.csv", ["Staff member", "Role", "Username", "Date", "Check in", "Check out", "Hours", "Office location verified", "Distance from office (m)", "GPS accuracy (m)", "Verification method"], data)
+
+
+@app.get("/admin/exports/individual-attendance.csv")
+@admin_required
+def export_person_attendance():
+    """Download one person's attendance totals and daily records for a selected week or month."""
+    try:
+        user_id = int(request.args.get("user_id", ""))
+    except (TypeError, ValueError):
+        abort(400, description="Choose a staff member for the attendance report.")
+
+    period_type = (request.args.get("period_type") or "").strip().lower()
+    period_value = (request.args.get("period_value") or "").strip()
+    try:
+        first, following, period_label = attendance_period_bounds(period_type, period_value)
+    except ValueError as exc:
+        abort(400, description=str(exc))
+    last = (date.fromisoformat(following) - timedelta(days=1)).isoformat()
+
+    with db_session() as db:
+        staff_member = db.execute(
+            "SELECT id, full_name, username, role FROM users WHERE id=? AND role IN ('intern','executive')",
+            (user_id,),
+        ).fetchone()
+        if not staff_member:
+            abort(404)
+        rows = db.execute(
+            "SELECT work_date, check_in, check_out, location_verified, distance_m, accuracy_m, verification_method "
+            "FROM attendance WHERE user_id=? AND work_date>=? AND work_date<? ORDER BY work_date, check_in",
+            (user_id, first, following),
+        ).fetchall()
+        approved_leaves = db.execute(
+            "SELECT leave_type, start_date, end_date, day_part, reason FROM leave_requests "
+            "WHERE requester_id=? AND status='Approved' AND start_date<? AND end_date>=? "
+            "ORDER BY start_date, id",
+            (user_id, following, first),
+        ).fetchall()
+
+    total_hours = sum(duration_hours(row["check_in"], row["check_out"]) for row in rows)
+    missing_checkouts = sum(1 for row in rows if not row["check_out"])
+    approved_leave_days = sum(
+        leave_duration_days(leave["start_date"], leave["end_date"], leave["day_part"], first, last)
+        for leave in approved_leaves
+    )
+
+    stream = StringIO()
+    writer = csv.writer(stream)
+
+    def write_row(values):
+        # Prevent spreadsheet applications from interpreting untrusted text as formulas.
+        safe_values = []
+        for value in values:
+            if isinstance(value, str) and value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
+                value = "'" + value
+            safe_values.append(value)
+        writer.writerow(safe_values)
+
+    write_row(["OfficeFlow — Individual Attendance Summary"])
+    write_row(["Staff member", staff_member["full_name"]])
+    write_row(["Role", staff_member["role"].title()])
+    write_row(["Username", staff_member["username"]])
+    write_row(["Period", period_label])
+    write_row(["Date range", first, "to", last])
+    write_row([])
+    write_row(["Summary"])
+    write_row(["Present days", len(rows)])
+    write_row(["Total hours", f"{total_hours:.2f}"])
+    write_row(["Missing check-outs", missing_checkouts])
+    write_row(["Approved leave days", f"{approved_leave_days:.1f}"])
+    write_row([])
+    write_row(["Daily Attendance"])
+    write_row([
+        "Date", "Check in", "Check out", "Hours", "Office location verified",
+        "Distance from office (m)", "GPS accuracy (m)", "Verification method",
+    ])
+    for row in rows:
+        write_row([
+            row["work_date"], row["check_in"], row["check_out"] or "",
+            f"{duration_hours(row['check_in'], row['check_out']):.2f}",
+            "Yes" if row["location_verified"] else "No / legacy",
+            row["distance_m"] if row["distance_m"] is not None else "",
+            row["accuracy_m"] if row["accuracy_m"] is not None else "",
+            row["verification_method"] or "Legacy record",
+        ])
+    if not rows:
+        write_row(["No attendance records for this period."])
+
+    if approved_leaves:
+        write_row([])
+        write_row(["Approved Leave"])
+        write_row(["Leave type", "Start date", "End date", "Day part", "Days in report period", "Reason"])
+        for leave in approved_leaves:
+            write_row([
+                leave["leave_type"], leave["start_date"], leave["end_date"], leave["day_part"],
+                f"{leave_duration_days(leave['start_date'], leave['end_date'], leave['day_part'], first, last):.1f}",
+                leave["reason"],
+            ])
+
+    safe_username = secure_filename(staff_member["username"] or f"staff-{user_id}")
+    filename = f"officeflow-attendance-{safe_username}-{period_type}-{period_value.lower()}.csv"
+    return Response(
+        "\ufeff" + stream.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @app.get("/admin/exports/reports.csv")

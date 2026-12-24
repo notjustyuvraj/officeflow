@@ -1,6 +1,40 @@
 {% extends 'base.html' %}{% block title %}Attendance · OfficeFlow{% endblock %}
 {% block content %}
-<div class="page-heading"><div><div class="eyebrow">ATTENDANCE</div><h1>Attendance summary</h1><p class="muted">Monthly totals and daily check-in/check-out records.</p></div><a class="btn btn-outline" href="{{ url_for('export_attendance') }}">Download CSV</a></div>
+<div class="page-heading"><div><div class="eyebrow">ATTENDANCE</div><h1>Attendance summary</h1><p class="muted">Monthly totals and daily check-in/check-out records.</p></div><a class="btn btn-outline" href="{{ url_for('export_attendance') }}">Download all attendance CSV</a></div>
+<div class="panel">
+  <h2>Download an individual attendance report</h2>
+  <p class="muted">Choose an Intern or Executive and download their attendance summary for a specific ISO week or calendar month. The CSV includes totals, daily check-in/check-out details, location verification and approved leave.</p>
+  {% if staff %}
+  <div class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));align-items:start">
+    <form method="get" action="{{ url_for('export_person_attendance') }}" class="form-stack">
+      <h3>Weekly report</h3>
+      <label>Staff member
+        <select name="user_id" required>
+          <option value="">Select a person</option>
+          {% for person in staff %}<option value="{{ person.id }}">{{ person.full_name }} · {{ person.role|title }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Week<input type="week" name="period_value" value="{{ selected_week }}" required></label>
+      <input type="hidden" name="period_type" value="week">
+      <button class="btn btn-primary" type="submit">Download weekly CSV</button>
+    </form>
+    <form method="get" action="{{ url_for('export_person_attendance') }}" class="form-stack">
+      <h3>Monthly report</h3>
+      <label>Staff member
+        <select name="user_id" required>
+          <option value="">Select a person</option>
+          {% for person in staff %}<option value="{{ person.id }}">{{ person.full_name }} · {{ person.role|title }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Month<input type="month" name="period_value" value="{{ selected_month }}" required></label>
+      <input type="hidden" name="period_type" value="month">
+      <button class="btn btn-primary" type="submit">Download monthly CSV</button>
+    </form>
+  </div>
+  {% else %}
+  <div class="empty-state">No Intern or Executive accounts are available for attendance reporting.</div>
+  {% endif %}
+</div>
 <div class="panel"><form method="get" class="inline-form"><label>Month<input type="month" name="month" value="{{ selected_month }}"></label><button class="btn btn-primary" type="submit">Show month</button><span class="muted attendance-count">{{ active_staff }} active staff members</span></form>
 <h2 class="top-space">Monthly summary</h2>
 {% if summary %}<div class="table-wrap top-space"><table><thead><tr><th>Staff member</th><th>Role</th><th>Present days</th><th>Total hours</th><th>Approved leave days</th><th>Missing check-outs</th></tr></thead><tbody>{% for item in summary %}<tr><td><b>{{ item.full_name }}</b></td><td>{{ item.role|title }}</td><td>{{ item.days }}</td><td>{{ '%.1f'|format(item.hours) }}</td><td>{{ "%.1f"|format(item.leave_days) }}</td><td>{{ item.missing_checkout }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="empty-state">No active intern or executive accounts yet.</div>{% endif %}
