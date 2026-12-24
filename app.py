@@ -2648,27 +2648,59 @@ INVENTORY_ITEM_IMAGE_TYPES = {
 
 
 def store_inventory_item_image(file_storage, item_id: int) -> tuple[str, str, str]:
-    """Validate and store one inventory item's photo in private storage."""
+    """Validate, compress and store a WebP full image plus a small catalogue thumbnail."""
     original = secure_filename(file_storage.filename or "")
     suffix = Path(original).suffix.lower()
     if suffix not in INVENTORY_ITEM_IMAGE_TYPES:
         raise ValueError("Item images must be JPG, PNG or WEBP files.")
-    content = file_storage.read(INVENTORY_ITEM_IMAGE_MAX_BYTES + 1)
-    if not content:
+    raw = file_storage.read(INVENTORY_ITEM_IMAGE_MAX_BYTES + 1)
+    if not raw:
         raise ValueError("Choose an item image first.")
-    if len(content) > INVENTORY_ITEM_IMAGE_MAX_BYTES:
+    if len(raw) > INVENTORY_ITEM_IMAGE_MAX_BYTES:
         raise ValueError("Item images must be 3 MB or smaller.")
-    content_type, signature_check = INVENTORY_ITEM_IMAGE_TYPES[suffix]
-    if not signature_check(content):
+    _, signature_check = INVENTORY_ITEM_IMAGE_TYPES[suffix]
+    if not signature_check(raw):
         raise ValueError("The selected file does not match its image type. Choose a valid JPG, PNG or WEBP image.")
-    stored_name = f"inventory-item-{int(item_id)}-{uuid.uuid4().hex}{suffix}"
+    try:
+        from PIL import Image, ImageOps
+        source = Image.open(BytesIO(raw))
+        source = ImageOps.exif_transpose(source)
+        source.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+        if source.mode not in ("RGB", "RGBA"):
+            source = source.convert("RGBA" if "transparency" in source.info else "RGB")
+        full_buffer = BytesIO()
+        source.save(full_buffer, format="WEBP", quality=82, method=6)
+        thumb = source.copy()
+        thumb.thumbnail((320, 320), Image.Resampling.LANCZOS)
+        thumb_buffer = BytesIO()
+        thumb.save(thumb_buffer, format="WEBP", quality=72, method=5)
+    except Exception as exc:
+        raise ValueError("This image could not be processed. Please upload a valid JPG, PNG or WEBP file.") from exc
+
+    stored_name = f"inventory-item-{int(item_id)}-{uuid.uuid4().hex}.webp"
     if DATABASE_URL:
         stored_path = f"inventory_items/{int(item_id)}/{stored_name}"
-        storage_upload(stored_path, content, content_type)
+        storage_upload(stored_path, full_buffer.getvalue(), "image/webp")
+        storage_upload(inventory_item_thumbnail_path(stored_path), thumb_buffer.getvalue(), "image/webp")
     else:
         stored_path = stored_name
-        (UPLOAD_DIR / stored_name).write_bytes(content)
-    return stored_path, original[:180], content_type
+        (UPLOAD_DIR / stored_name).write_bytes(full_buffer.getvalue())
+        (UPLOAD_DIR / Path(inventory_item_thumbnail_path(stored_path)).name).write_bytes(thumb_buffer.getvalue())
+    return stored_path, original[:180], "image/webp"
+
+
+def inventory_item_thumbnail_path(image_path: str) -> str:
+    return f"{image_path.rsplit('.', 1)[0]}_thumb.webp"
+
+
+def delete_inventory_item_images(image_path: str) -> None:
+    if not image_path:
+        return
+    for path in (image_path, inventory_item_thumbnail_path(image_path)):
+        try:
+            storage_delete(path)
+        except FileNotFoundError:
+            pass
 
 
 def store_profile_photo(file_storage, user_id: int) -> tuple[str, str]:
@@ -6559,7 +6591,7 @@ def inventory_save_item():
     except ValueError as exc:
         if newly_stored_image:
             try:
-                storage_delete(newly_stored_image)
+                delete_inventory_item_images(newly_stored_image)
             except Exception:
                 app.logger.exception("New item image could not be removed after a failed save")
         flash(str(exc), "error")
@@ -6567,14 +6599,14 @@ def inventory_save_item():
     except Exception:
         if newly_stored_image:
             try:
-                storage_delete(newly_stored_image)
+                delete_inventory_item_images(newly_stored_image)
             except Exception:
                 app.logger.exception("New item image could not be removed after a failed save")
         raise
 
     if old_image_to_delete and old_image_to_delete != newly_stored_image:
         try:
-            storage_delete(old_image_to_delete)
+            delete_inventory_item_images(old_image_to_delete)
         except Exception:
             app.logger.exception("Replaced inventory image could not be deleted")
     return redirect(url_for("inventory_page"))
@@ -6591,14 +6623,28 @@ def inventory_item_image(item_id: int):
         ).fetchone()
     if not row or not row["image_path"]:
         abort(404)
+    image_path = row["image_path"]
+    is_thumbnail = request.args.get("size") == "thumb"
+    requested_path = inventory_item_thumbnail_path(image_path) if is_thumbnail else image_path
     try:
-        content = storage_download(row["image_path"])
+        content = storage_download(requested_path)
     except FileNotFoundError:
-        abort(404)
+        if not is_thumbnail:
+            abort(404)
+        # Older backups may contain only the full image; create a lightweight thumbnail on demand.
+        try:
+            from PIL import Image
+            source = Image.open(BytesIO(storage_download(image_path)))
+            source.thumbnail((320, 320), Image.Resampling.LANCZOS)
+            buffer = BytesIO()
+            source.save(buffer, format="WEBP", quality=72, method=5)
+            content = buffer.getvalue()
+        except Exception:
+            abort(404)
     except Exception:
         app.logger.exception("Inventory item image could not be retrieved for item %s", item_id)
         abort(404)
-    response = send_file(BytesIO(content), mimetype=row["image_type"] or "application/octet-stream", max_age=60)
+    response = send_file(BytesIO(content), mimetype="image/webp" if is_thumbnail or image_path.lower().endswith(".webp") else (row["image_type"] or "application/octet-stream"), max_age=3600)
     response.headers["Cache-Control"] = "private, max-age=60"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response

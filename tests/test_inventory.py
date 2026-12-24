@@ -170,7 +170,8 @@ class InventoryWiringTests(unittest.TestCase):
         position = APP_TEXT.index("def inventory_item_image(")
         decorators = APP_TEXT[max(0, position - 160):position]
         self.assertIn("@inventory_access_required", decorators)
-        self.assertIn('storage_download(row["image_path"])', APP_TEXT[position:position + 1000])
+        self.assertIn('storage_download(requested_path)', APP_TEXT[position:position + 1000])
+        self.assertIn('inventory_item_thumbnail_path(image_path)', APP_TEXT[position:position + 1000])
         self.assertIn('"image_path": "TEXT NOT NULL DEFAULT', APP_TEXT)
         for field in ("image_path", "image_name", "image_type"):
             self.assertIn(field, (ROOT / "migrations" / "20261224_inventory_item_images.sql").read_text(encoding="utf-8"))
@@ -187,6 +188,8 @@ class InventoryWiringTests(unittest.TestCase):
         self.assertIn("inventory_item_image", template)
         self.assertIn("inventory-catalog-grid", template)
         self.assertIn("inventory-item-thumb", template)
+        self.assertIn("inventory-item-identity", template)
+        self.assertIn("target=\"_blank\"", template)
 
     def test_all_templates_parse(self):
         env = Environment(loader=FileSystemLoader(str(ROOT / "templates")))

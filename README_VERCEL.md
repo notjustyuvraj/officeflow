@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.23 — Vercel deployment package
+# NFED OfficeFlow 2.12.24 — Vercel deployment package
 
 This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile (with the former in-person identity approval now retired), and the 2.12.19 inventory procurement module.
 
@@ -166,8 +166,14 @@ The account number is encrypted at rest using the existing `SECRET_KEY`; do not 
 
 For existing Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_staff_identity_documents.sql` once in Supabase before deploying. The previous in-person identity-review queue is retired. Interns now complete academics + bank details + Aadhaar document upload; Executives submit the document from My Profile before opening the Executive workspace. Masked Aadhaar is preferred; the upload form offers Masked Aadhaar or Full Aadhaar only. Uploaded files are application-encrypted before being written to the private `officeflow-uploads` bucket; only Admin can download them and each download is audit-logged. Preserve `SECRET_KEY`. Review `INTERN_PROFILE_SETUP.md` for consent, purpose, access and retention safeguards.
 
-## Inventory item photos (2.12.23)
+## Inventory item photos (2.12.24)
 
-For Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`, take a database backup and run `migrations/20261224_inventory_item_images.sql` once in Supabase SQL Editor before deploying 2.12.23. The migration adds optional image metadata columns to `public.inventory_items`; existing inventory item names, categories, quantities, requests and assignments are retained.
+For Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`, take a database backup and run `migrations/20261224_inventory_item_images.sql` once in Supabase SQL Editor before deploying 2.12.24. The migration adds optional image metadata columns to `public.inventory_items`; existing inventory item names, categories, quantities, requests and assignments are retained.
 
 Admins and Executives can upload an optional JPG, PNG or WEBP item photo (maximum 3 MB) while adding or editing an Inventory item. The image is shown in the Admin / Executive master list and in the Intern catalogue. Replacing or removing an image updates its private storage object. Images use the existing private `officeflow-uploads` bucket and are served only through a signed-in Admin, Executive or Intern session; no public bucket policy or new environment variable is required. The image is optional, so existing items continue to display a placeholder until a photo is added.
+
+
+## Inventory photo optimization (2.12.24)
+Newly uploaded item photos are normalized and compressed to WebP, with a 320px thumbnail generated for the list/catalogue. The thumbnail appears beside the item name; clicking it opens the full-size optimized image in a new tab. No SQL migration is required.
+
+After deploying, optionally run `python scripts/optimize_inventory_images.py` once to convert existing inventory images and generate thumbnails. Take a database and Storage backup first. The script requires the same database and Supabase Storage environment variables as the application.

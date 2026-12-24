@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.12.24 — Optimized inventory photos and full-size preview
+- Compress newly uploaded item photos to WebP (maximum 1800px, quality 82).
+- Generate 320px WebP thumbnails for faster inventory list and catalogue loading.
+- Display the thumbnail beside the item name. Clicking it opens the full optimized image in a new browser tab.
+- Added `scripts/optimize_inventory_images.py` to convert existing item photos and create thumbnails after deployment.
+- No database migration required.
+
+# Changelog
+
 ## 2.12.23 — Inventory item images
 
 - Added an optional JPG, PNG or WEBP image upload to the Admin / Executive inventory item form, alongside item name, category and opening stock quantity.

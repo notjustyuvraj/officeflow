@@ -1,9 +1,9 @@
 
-# NFED OfficeFlow 2.12.23
+# NFED OfficeFlow 2.12.24
 
 This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
 
-## Inventory item photos (2.12.23)
+## Inventory item photos (2.12.24)
 
 Admins and Executives can add an optional JPG, PNG or WEBP photo (maximum 3 MB) alongside each inventory item's name, category and opening stock quantity. The image appears in the stock register and Intern item catalogue. Photos are stored in the existing private Supabase Storage bucket and served through an authenticated Inventory route; existing items can continue without a photo. For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_inventory_item_images.sql` once before deploying. See `README_VERCEL.md` for details.
 
@@ -79,3 +79,9 @@ For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_startup
 ## Intern bank details (2.12.21)
 
 Interns now enter their account holder name, bank, account number, account type and IFSC in the existing profile-completion page; branch is optional. The account number is encrypted at rest, not prefilled back into the form, and displayed only as its last four digits to the Intern. Full details are accessible to Admin only through an audited route. Bank details are required for Intern profile completion. The former in-person identity approval step is retired; the separate staff Aadhaar document upload is now required. Apply `migrations/20261223_intern_bank_details.sql` once in Supabase before deploying when `OFFICEFLOW_SKIP_DB_INIT=true`. See [INTERN_BANK_DETAILS_SETUP.md](INTERN_BANK_DETAILS_SETUP.md) for deployment and acceptance checks. Academic records and legacy identity-review history are preserved; the old verification status is no longer used by the onboarding workflow.
+
+
+## Inventory photo optimization (2.12.24)
+Newly uploaded item photos are normalized and compressed to WebP, with a 320px thumbnail generated for the list/catalogue. The thumbnail appears beside the item name; clicking it opens the full-size optimized image in a new tab. No SQL migration is required.
+
+After deploying, optionally run `python scripts/optimize_inventory_images.py` once to convert existing inventory images and generate thumbnails. Take a database and Storage backup first. The script requires the same database and Supabase Storage environment variables as the application.
