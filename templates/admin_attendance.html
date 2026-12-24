@@ -5,8 +5,8 @@
   <h2>Download an individual attendance report</h2>
   <p class="muted">Choose an Intern or Executive and download their attendance summary for a specific ISO week or calendar month. The CSV includes totals, daily check-in/check-out details, location verification and approved leave.</p>
   {% if staff %}
-  <div class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));align-items:start">
-    <form method="get" action="{{ url_for('export_person_attendance') }}" class="form-stack">
+  <div class="attendance-export-grid">
+    <form method="get" action="{{ url_for('export_person_attendance') }}" class="form-stack attendance-export-form">
       <h3>Weekly report</h3>
       <label>Staff member
         <select name="user_id" required>
@@ -18,7 +18,7 @@
       <input type="hidden" name="period_type" value="week">
       <button class="btn btn-primary" type="submit">Download weekly CSV</button>
     </form>
-    <form method="get" action="{{ url_for('export_person_attendance') }}" class="form-stack">
+    <form method="get" action="{{ url_for('export_person_attendance') }}" class="form-stack attendance-export-form">
       <h3>Monthly report</h3>
       <label>Staff member
         <select name="user_id" required>

@@ -1,4 +1,4 @@
-# OfficeFlow 2.12.30 — Individual Attendance Exports
+# OfficeFlow 2.12.31 — Individual Attendance Exports
 
 - Added an Admin-only weekly attendance CSV export for a selected Intern or Executive, using ISO weeks (Monday through Sunday).
 - Added an Admin-only monthly attendance CSV export for a selected Intern or Executive.
