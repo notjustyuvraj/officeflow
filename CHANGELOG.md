@@ -1,3 +1,10 @@
+## 2.12.28 — Sidebar horizontal scrolling for long navigation labels
+
+- Added horizontal scrolling to the workspace sidebar navigation while retaining vertical scrolling.
+- Long navigation labels stay on a single line and can be fully viewed by scrolling horizontally; icons remain aligned with their labels.
+- Updated static asset cache-busting version to 2.12.28.
+- No database schema changes or Supabase migration are required.
+
 ## 2.12.27 — Procurement items automatically feed Inventory
 
 - Office Orders now support optional item lines, including existing catalogue items or new item name/category/description entries.

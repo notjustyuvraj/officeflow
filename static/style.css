@@ -203,9 +203,11 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 .sidebar-heading small{font-size:10px;text-transform:capitalize;color:#c8d7e9}
 .sidebar-close{display:grid;place-items:center;flex:none;width:34px;height:34px;border:1px solid rgba(188,52,126,.38);border-radius:10px;background:rgba(255,255,255,.07);color:#fff;font-size:23px;line-height:1;cursor:pointer}
 .sidebar-close:hover{background:var(--brand-black);color:#fff}
-.app-sidebar .nav-links{display:flex;flex:1 1 auto;flex-direction:column;align-items:stretch;gap:5px;min-height:0;margin:0;padding:17px 0;overflow-x:hidden;overflow-y:auto;order:0;scrollbar-width:thin;scrollbar-color:rgba(188,52,126,.5) transparent}
-.app-sidebar .nav-links a{display:flex;align-items:center;gap:12px;min-height:43px;padding:10px 12px;border:1px solid transparent;border-radius:10px;color:#eaf1fb;font-size:12px;font-weight:750;text-decoration:none;white-space:normal;transition:background .16s,border-color .16s,color .16s,transform .16s}
-.app-sidebar .nav-links a:hover{transform:translateX(2px);background:rgba(255,255,255,.09);border-color:rgba(188,52,126,.2);color:var(--brand-highlight)}
+.app-sidebar .nav-links{display:flex;flex:1 1 auto;flex-direction:column;align-items:stretch;gap:5px;min-height:0;min-width:0;margin:0;padding:17px 0;overflow-x:auto;overflow-y:auto;overscroll-behavior:contain;order:0;scrollbar-width:thin;scrollbar-color:rgba(188,52,126,.65) transparent;-webkit-overflow-scrolling:touch}
+/* Keep long navigation labels on one line and let the menu scroll sideways when needed. */
+.app-sidebar .nav-links a{display:flex;flex:0 0 auto;align-items:center;gap:12px;width:max-content;min-width:100%;max-width:none;min-height:43px;padding:10px 12px;border:1px solid transparent;border-radius:10px;color:#eaf1fb;font-size:12px;font-weight:750;text-decoration:none;white-space:nowrap;transition:background .16s,border-color .16s,color .16s}
+.app-sidebar .nav-links a>span:last-child{white-space:nowrap}
+.app-sidebar .nav-links a:hover{background:rgba(255,255,255,.09);border-color:rgba(188,52,126,.2);color:var(--brand-highlight)}
 .app-sidebar .nav-links a[aria-current="page"]{background:linear-gradient(100deg,rgba(188,52,126,.2),rgba(255,255,255,.08));border-color:rgba(188,52,126,.52);color:#fff;box-shadow:inset 3px 0 0 var(--brand-black)}
 .app-sidebar .nav-links a[hidden]{display:none!important}
 .nav-item-icon{display:grid;place-items:center;flex:none;width:27px;height:27px;border-radius:8px;background:rgba(255,255,255,.09);color:var(--brand-highlight);font-size:16px;font-weight:800}

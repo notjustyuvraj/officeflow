@@ -47,6 +47,16 @@ class InteractiveUITests(unittest.TestCase):
             self.assertIn('class="app-sidebar"', html)
             self.assertGreaterEqual(html.count('data-nav-label='), expected_min_links)
 
+    def test_sidebar_navigation_supports_horizontal_scrolling_for_long_labels(self):
+        css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".app-sidebar .nav-links", css)
+        nav_rule = css.split(".app-sidebar .nav-links{", 1)[1].split("}", 1)[0]
+        self.assertIn("overflow-x:auto", nav_rule)
+        self.assertIn("overflow-y:auto", nav_rule)
+        link_rule = css.split(".app-sidebar .nav-links a{", 1)[1].split("}", 1)[0]
+        self.assertIn("width:max-content", link_rule)
+        self.assertIn("white-space:nowrap", link_rule)
+
     def test_task_page_renders_board_filters_and_permission_aware_status_form(self):
         env = make_env()
         template = env.get_template("tasks.html")

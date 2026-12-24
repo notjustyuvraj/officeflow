@@ -203,9 +203,11 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 .sidebar-heading small{font-size:10px;text-transform:capitalize;color:#c8d7e9}
 .sidebar-close{display:grid;place-items:center;flex:none;width:34px;height:34px;border:1px solid rgba(188,52,126,.38);border-radius:10px;background:rgba(255,255,255,.07);color:#fff;font-size:23px;line-height:1;cursor:pointer}
 .sidebar-close:hover{background:var(--brand-black);color:#fff}
-.app-sidebar .nav-links{display:flex;flex:1 1 auto;flex-direction:column;align-items:stretch;gap:5px;min-height:0;margin:0;padding:17px 0;overflow-x:hidden;overflow-y:auto;order:0;scrollbar-width:thin;scrollbar-color:rgba(188,52,126,.5) transparent}
-.app-sidebar .nav-links a{display:flex;align-items:center;gap:12px;min-height:43px;padding:10px 12px;border:1px solid transparent;border-radius:10px;color:#eaf1fb;font-size:12px;font-weight:750;text-decoration:none;white-space:normal;transition:background .16s,border-color .16s,color .16s,transform .16s}
-.app-sidebar .nav-links a:hover{transform:translateX(2px);background:rgba(255,255,255,.09);border-color:rgba(188,52,126,.2);color:var(--brand-highlight)}
+.app-sidebar .nav-links{display:flex;flex:1 1 auto;flex-direction:column;align-items:stretch;gap:5px;min-height:0;min-width:0;margin:0;padding:17px 0;overflow-x:auto;overflow-y:auto;overscroll-behavior:contain;order:0;scrollbar-width:thin;scrollbar-color:rgba(188,52,126,.65) transparent;-webkit-overflow-scrolling:touch}
+/* Keep long navigation labels on one line and let the menu scroll sideways when needed. */
+.app-sidebar .nav-links a{display:flex;flex:0 0 auto;align-items:center;gap:12px;width:max-content;min-width:100%;max-width:none;min-height:43px;padding:10px 12px;border:1px solid transparent;border-radius:10px;color:#eaf1fb;font-size:12px;font-weight:750;text-decoration:none;white-space:nowrap;transition:background .16s,border-color .16s,color .16s}
+.app-sidebar .nav-links a>span:last-child{white-space:nowrap}
+.app-sidebar .nav-links a:hover{background:rgba(255,255,255,.09);border-color:rgba(188,52,126,.2);color:var(--brand-highlight)}
 .app-sidebar .nav-links a[aria-current="page"]{background:linear-gradient(100deg,rgba(188,52,126,.2),rgba(255,255,255,.08));border-color:rgba(188,52,126,.52);color:#fff;box-shadow:inset 3px 0 0 var(--brand-black)}
 .app-sidebar .nav-links a[hidden]{display:none!important}
 .nav-item-icon{display:grid;place-items:center;flex:none;width:27px;height:27px;border-radius:8px;background:rgba(255,255,255,.09);color:var(--brand-highlight);font-size:16px;font-weight:800}
@@ -472,9 +474,11 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 .procurement-action-stack{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .procurement-action-stack form{margin:0}
 .procurement-action-stack .btn{white-space:nowrap}
-.po-entry-table{min-width:850px}
+.po-entry-table{min-width:1120px}
 .po-entry-table input,.po-entry-table select{min-width:74px;width:100%;padding:8px 7px;border:1px solid #d2dceb;border-radius:7px;background:#fff;color:var(--ink);font:inherit;font-size:11px}
 .po-entry-table td:first-child select{min-width:160px}
+.po-entry-table td input + input{display:block;margin-top:5px}
+.po-entry-table td:nth-child(2){min-width:190px}
 .procurement-note{padding:12px 14px;border:1px solid #dbe4f3;border-left:3px solid var(--brand-black);border-radius:9px;background:#f5f7fb;color:#4b5b77;font-size:11px;line-height:1.6}
 .procurement-heading-actions{display:flex;gap:8px;flex-wrap:wrap}
 .procurement-detail-top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--line)}
@@ -530,3 +534,27 @@ body.sidebar-open .app-sidebar{transform:translateX(0);visibility:visible}
 .inventory-catalog-copy>b{color:var(--navy);font-size:12px}
 .inventory-catalog-copy>small{color:var(--muted);font-size:10px}
 .inventory-catalog-copy>span{color:#174d8b;font-size:10px;font-weight:800}
+
+/* Inventory image optimisation and full-size image links (2.12.24) */
+.inventory-image-open{display:inline-flex;cursor:zoom-in;border-radius:10px;outline-offset:3px}.inventory-image-open img{transition:transform .15s ease}.inventory-image-open:hover img{transform:scale(1.04)}.inventory-catalog-card>.inventory-image-open{display:block;width:100%}.inventory-catalog-card>.inventory-image-open img{display:block;width:100%;height:135px;object-fit:cover}.inventory-item-thumb{cursor:zoom-in}
+
+.inventory-item-identity{display:flex;align-items:center;gap:11px;min-width:180px}.inventory-item-identity>span{display:grid;gap:3px}.inventory-item-identity>span>small{font-size:10px;color:var(--muted)}.inventory-catalog-card{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:10px;padding:9px}.inventory-catalog-card>.inventory-image-open,.inventory-catalog-card>.inventory-catalog-placeholder{width:76px;height:76px;border-radius:9px;overflow:hidden}.inventory-catalog-card>.inventory-image-open img{width:76px;height:76px;object-fit:cover}.inventory-catalog-copy{padding:4px 0}
+
+/* Manual task assignee fields */
+#task-manual-assignee{padding:16px;border:1px solid #dbe5f1;border-radius:11px;background:#f8fbff}
+#task-manual-assignee[hidden],.action-form [data-internal-assignee][hidden],.action-form [data-manual-assignee][hidden]{display:none!important}
+.action-form [data-internal-assignee]{flex:1 1 190px;min-width:190px}
+.action-form [data-internal-assignee] label{width:100%}
+.action-form [data-manual-assignee]{display:grid;grid-template-columns:repeat(3,minmax(145px,1fr));gap:10px;flex:1 1 100%;min-width:0}
+.action-form [data-manual-assignee] .help-text{grid-column:1/-1;margin:0}
+@media(max-width:700px){.action-form [data-manual-assignee]{grid-template-columns:1fr}}
+
+/* Inventory descriptions and live search controls. */
+.inventory-search-tools{display:flex;align-items:end;justify-content:space-between;gap:12px;margin:12px 0 14px;flex-wrap:wrap}
+.inventory-search{display:grid;gap:5px;min-width:min(100%,320px);flex:1;color:var(--muted);font-size:11px;font-weight:800}
+.inventory-search input{width:100%;padding:10px 12px;border:1px solid #d2dfed;border-radius:9px;background:#fff;color:var(--ink);font:inherit;font-size:13px;outline-offset:2px}
+.inventory-search-count{padding:8px 10px;border-radius:999px;background:#f1f5fb;color:#50617a;font-size:11px;font-weight:800;white-space:nowrap}
+.inventory-item-description{max-width:360px;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.inventory-catalog-description{margin:2px 0 0;color:var(--muted);font-size:10px;line-height:1.5;overflow-wrap:anywhere}
+.inventory-table tbody tr[hidden],.inventory-catalog-card[hidden],.inventory-search-empty[hidden]{display:none!important}
+@media(max-width:560px){.inventory-search-tools{align-items:stretch}.inventory-search{min-width:100%}.inventory-search-count{align-self:flex-start}}

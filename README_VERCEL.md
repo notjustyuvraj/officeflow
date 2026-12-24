@@ -1,4 +1,8 @@
-# NFED OfficeFlow 2.12.27 — Vercel deployment package
+# NFED OfficeFlow 2.12.28 — Vercel deployment package
+
+## 2.12.28 — Sidebar horizontal scrolling
+
+Long workspace sidebar labels now remain on one line and can be fully viewed with horizontal scrolling. Vertical scrolling remains enabled. No database migration is required; the release only changes sidebar CSS and static asset cache versioning.
 
 ## 2.12.27 — Procurement to Inventory automation
 

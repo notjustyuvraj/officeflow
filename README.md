@@ -1,4 +1,8 @@
-# NFED OfficeFlow 2.12.27
+# NFED OfficeFlow 2.12.28
+
+## 2.12.28 — Sidebar horizontal scrolling
+
+Long labels in the workspace navigation sidebar now remain on one line and can be viewed using horizontal scrolling. Vertical scrolling remains available. This is a presentation-only update and requires no database migration.
 
 ## Procurement-to-Inventory automation (2.12.27)
 
