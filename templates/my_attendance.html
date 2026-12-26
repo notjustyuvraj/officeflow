@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block title %}My attendance · OfficeFlow{% endblock %}
+{% extends 'base.html' %}{% block title %}My attendance · NFED{% endblock %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">MY RECORDS</div><h1>My attendance</h1><p class="muted">Your recent check-in and check-out history.</p></div></div>
 <div class="panel table-panel">{% if records %}<div class="table-wrap"><table><thead><tr><th>Date</th><th>Check in</th><th>Check out</th><th>Office verification</th></tr></thead><tbody>{% for row in records %}<tr><td>{{ row.work_date }}</td><td>{{ row.check_in[11:16] }}</td><td>{{ row.check_out[11:16] if row.check_out else 'Not checked out' }}</td><td>{{ 'Verified in office' if row.location_verified else 'Legacy / unverified' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="empty-state">No attendance records yet.</div>{% endif %}</div>

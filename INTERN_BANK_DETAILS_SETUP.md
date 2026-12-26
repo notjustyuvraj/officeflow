@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.22 — Intern bank details setup
+# NFED 2.12.22 — Intern bank details setup
 
 ## What is included
 
@@ -23,7 +23,7 @@ For Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true`:
 4. Run `migrations/20261223_intern_bank_details.sql` once.
 5. Deploy the 2.12.22 source. Keep `OFFICEFLOW_SKIP_DB_INIT=true` after the migration.
 
-The migration is additive. It keeps academic results and bank details. In OfficeFlow 2.12.22, Interns upload a masked Aadhaar copy (preferred) or a full copy only where NFED has a documented lawful need. There is no Admin approval or in-person identity verification step. Executives upload the same type of document from My Profile. See `INTERN_PROFILE_SETUP.md` for the document migration and safeguards.
+The migration is additive. It keeps academic results and bank details. In NFED 2.12.22, Interns upload a masked Aadhaar copy (preferred) or a full copy only where NFED has a documented lawful need. There is no Admin approval or in-person identity verification step. Executives upload the same type of document from My Profile. See `INTERN_PROFILE_SETUP.md` for the document migration and safeguards.
 
 ## Security notes
 

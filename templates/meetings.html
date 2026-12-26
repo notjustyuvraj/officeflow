@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block title %}Meetings · OfficeFlow{% endblock %}
+{% extends 'base.html' %}{% block title %}Meetings · NFED{% endblock %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">MEETING RECORDS · TEAM CALENDAR</div><h1>All Meetings</h1><p class="muted">Internal team meetings and confidential startup pitches in one place.</p></div>{% if g.user.role == 'admin' %}<a class="btn btn-primary" href="{{ url_for('new_meeting') }}">＋ Schedule meeting</a>{% endif %}</div>
 <div class="meeting-toolbar">

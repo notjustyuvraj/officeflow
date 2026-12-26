@@ -1,4 +1,4 @@
-# Applying NFED / OfficeFlow performance patch 2.12.8
+# Applying NFED / NFED performance patch 2.12.8
 
 This is an overlay for the existing Flask project. It does not replace the live database or migrate records.
 

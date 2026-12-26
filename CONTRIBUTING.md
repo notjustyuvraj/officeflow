@@ -1,6 +1,6 @@
-# Contributing to OfficeFlow
+# Contributing to NFED
 
-OfficeFlow is a single-organization office and startup-incubation portal. Keep changes incremental and preserve existing role permissions and workflows.
+NFED is a single-organization office and startup-incubation portal. Keep changes incremental and preserve existing role permissions and workflows.
 
 ## Local setup
 
@@ -15,7 +15,7 @@ OfficeFlow is a single-organization office and startup-incubation portal. Keep c
 - Do not commit real user data, local databases, uploads, backups, or secrets.
 - Add regression tests for role permissions, migrations and data access when changing those areas.
 - Back up and test migrations on a copy before applying them to existing data.
-- Keep user-facing pages responsive and consistent with the OfficeFlow brand palette.
+- Keep user-facing pages responsive and consistent with the NFED brand palette.
 - Update `CHANGELOG.md` and `README.md` when a change affects setup, configuration or user workflows.
 
 ## Pull requests

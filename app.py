@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+# NFED application designed and developed by Yuvraj Jha.
+
 import base64
 import csv
 import hashlib
@@ -147,7 +149,7 @@ def get_secret_key() -> str:
     if env_key:
         return env_key
     if DATABASE_URL or os.environ.get("RENDER"):
-        raise RuntimeError("Set SECRET_KEY in the environment before running OfficeFlow in cloud mode.")
+        raise RuntimeError("Set SECRET_KEY in the environment before running NFED in cloud mode.")
     key_file = INSTANCE_DIR / "secret_key.txt"
     if not key_file.exists():
         key_file.write_text(secrets.token_urlsafe(48), encoding="utf-8")
@@ -1492,7 +1494,7 @@ def ensure_intern_profile_schema(db) -> None:
             if name not in profile_columns:
                 db.execute(f"ALTER TABLE intern_profiles ADD COLUMN {name} {definition}")
     # Aadhaar documents are collected for active Intern and Executive staff only.
-    # The uploaded bytes are encrypted by OfficeFlow before they reach storage.
+    # The uploaded bytes are encrypted by NFED before they reach storage.
     if DATABASE_URL:
         db.execute("""CREATE TABLE IF NOT EXISTS staff_identity_documents (
             user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -1786,8 +1788,8 @@ CREATE INDEX IF NOT EXISTS idx_shared_documents_scope ON shared_documents(access
 """
 
 DEFAULT_KNOWLEDGE_ARTICLES = [
-    ("Getting started with OfficeFlow", "getting-started", "Getting Started", "Sign in using the account created by your administrator. Use the slide-out sidebar to open your dashboard, meetings, tasks, attendance, profile and other pages. Contact an Admin or Executive if you cannot access a required page."),
-    ("Office attendance and GPS check-in", "office-attendance", "Attendance", "To check in, open OfficeFlow using its HTTPS address, allow browser location permission, enter the current office PIN and tap Check In. Your device must be inside the configured office radius. If permission was denied earlier, reset the website Location permission in your browser settings."),
+    ("Getting started with NFED", "getting-started", "Getting Started", "Sign in using the account created by your administrator. Use the slide-out sidebar to open your dashboard, meetings, tasks, attendance, profile and other pages. Contact an Admin or Executive if you cannot access a required page."),
+    ("Office attendance and GPS check-in", "office-attendance", "Attendance", "To check in, open NFED using its HTTPS address, allow browser location permission, enter the current office PIN and tap Check In. Your device must be inside the configured office radius. If permission was denied earlier, reset the website Location permission in your browser settings."),
     ("Submitting a daily work report", "daily-work-report", "Interns and Executives", "Open your dashboard or Reports page, complete the work done, blockers and next plan fields, attach a permitted file if needed, then submit. Your supervisor can review the report and request a revision."),
     ("Updating task progress", "task-progress", "Tasks", "Open Tasks, select your assigned task and update its status. Add the requested deliverable or details in the task workflow where available. You can update only tasks assigned to your account."),
     ("Meetings and calendar invitations", "meetings-calendar", "Meetings", "Open Meetings to view meetings you are allowed to access. Use Join Meeting when an online link exists. Download the ICS calendar file to add the meeting to your calendar; the event includes a 30-minute reminder."),
@@ -2323,8 +2325,8 @@ def save_startup_profile(db, startup_id: int, actor_id: int, actor_role: str, fo
     return missing
 
 def totp_uri(secret: str, username: str) -> str:
-    label = quote(f"OfficeFlow:{username}")
-    issuer = quote("OfficeFlow")
+    label = quote(f"NFED:{username}")
+    issuer = quote("NFED")
     return f"otpauth://totp/{label}?secret={secret}&issuer={issuer}&digits=6&period=30"
 
 
@@ -3296,7 +3298,7 @@ def setup():
         try:
             if not ipaddress.ip_address(request.remote_addr or "").is_loopback:
                 return render_template("error.html", code=403,
-                                       message="For local setup, create the first Admin from the OfficeFlow laptop using http://127.0.0.1:5000/setup."), 403
+                                       message="For local setup, create the first Admin from the NFED laptop using http://127.0.0.1:5000/setup."), 403
         except ValueError:
             return render_template("error.html", code=403, message="Local first-admin setup is restricted to localhost."), 403
     if request.method == "POST":
@@ -4016,7 +4018,7 @@ def my_data_export():
 @app.get("/profile-photo/<int:user_id>")
 @login_required
 def profile_photo(user_id: int):
-    """Serve stored profile photos only to authenticated OfficeFlow users."""
+    """Serve stored profile photos only to authenticated NFED users."""
     with db_session() as db:
         record = db.execute("SELECT profile_photo FROM users WHERE id=? AND active=1", (user_id,)).fetchone()
     if not record or not record["profile_photo"]:
@@ -4119,8 +4121,8 @@ def forgot_password():
                     try:
                         if not send_email(
                             recipient,
-                            "Reset your OfficeFlow password",
-                            f"Hello {full_name},\n\nUse this one-time link within 30 minutes to reset your OfficeFlow password:\n{reset_url}\n\nIf you did not request this, ignore this email.",
+                            "Reset your NFED password",
+                            f"Hello {full_name},\n\nUse this one-time link within 30 minutes to reset your NFED password:\n{reset_url}\n\nIf you did not request this, ignore this email.",
                         ):
                             app.logger.warning("Password reset requested for user %s but SMTP is not configured.", user_id)
                     except Exception:
@@ -4744,6 +4746,49 @@ def startups_page():
     return render_template("startups.html", startups=startups, search=search, selected_status=status)
 
 
+@app.post("/admin/startups/<int:startup_id>/archive")
+@admin_required
+def archive_startup(startup_id: int):
+    """Safely remove a startup from active operations without deleting its history."""
+    with db_session() as db:
+        startup = db.execute(
+            "SELECT id, name, status FROM startups WHERE id=?", (startup_id,)
+        ).fetchone()
+        if not startup:
+            abort(404)
+        if startup["status"] == "Archived":
+            flash("This startup is already archived.", "info")
+            return redirect(url_for("startups_page", status="Archived"))
+
+        founder_ids = [row["id"] for row in db.execute(
+            "SELECT id FROM users WHERE role='founder' AND startup_id=? AND active=1 ORDER BY id",
+            (startup_id,),
+        ).fetchall()]
+        db.execute("UPDATE startups SET status='Archived' WHERE id=?", (startup_id,))
+        # Deactivate linked founder logins so archived startup users cannot continue
+        # accessing or modifying the portal. Their accounts and all related history remain.
+        db.execute(
+            "UPDATE users SET active=0 WHERE role='founder' AND startup_id=? AND active=1",
+            (startup_id,),
+        )
+        insert_audit(
+            db, "startup_archived", "startup", startup_id,
+            {"name": startup["name"], "founder_accounts_deactivated": len(founder_ids),
+             "history_preserved": True},
+            actor_id=g.user["id"], actor_role=g.user["role"],
+        )
+        for founder_id in founder_ids:
+            insert_audit(
+                db, "founder_account_deactivated_by_startup_archive", "user", founder_id,
+                {"startup_id": startup_id}, actor_id=g.user["id"], actor_role=g.user["role"],
+            )
+    flash(
+        f"{startup['name']} was archived. Founder access was deactivated; meetings, tasks, documents and history were preserved.",
+        "success",
+    )
+    return redirect(url_for("startups_page", status="Archived"))
+
+
 @app.route("/admin/startups/new", methods=["GET", "POST"])
 @admin_or_executive_required
 def new_startup():
@@ -5007,7 +5052,7 @@ def mentors_page():
     with db_session() as db:
         mentors = db.execute(
             "SELECT u.id, u.username, u.full_name, u.active, "
-            "(SELECT COUNT(*) FROM startups s WHERE s.mentor_id=u.id) AS startup_count "
+            "(SELECT COUNT(*) FROM startups s WHERE s.mentor_id=u.id AND s.status<>'Archived') AS startup_count "
             "FROM users u WHERE u.role='mentor' ORDER BY u.full_name"
         ).fetchall()
     return render_template("mentors.html", mentors=mentors)
@@ -5548,7 +5593,7 @@ def meeting_detail(meeting_id: int):
                 elif assignee_mode == "manual":
                     assignee_id = g.user["id"]
                 if not description or (assignee_mode == "internal" and not assignee) or (assignee_mode == "manual" and not manual_name) or assignee_mode not in {"internal", "manual"}:
-                    flash("Enter an action item and choose an OfficeFlow user or provide a manual person's name.", "error")
+                    flash("Enter an action item and choose an NFED user or provide a manual person's name.", "error")
                 else:
                     title = description[:120]
                     task_cursor = db.execute(
@@ -5561,11 +5606,11 @@ def meeting_detail(meeting_id: int):
                     if assignee_mode == "internal":
                         audit_data["assignee_id"] = assignee_id
                         insert_notification(db, assignee_id, "Meeting action item assigned", title, url_for("task_detail", task_id=task_id))
-                        flash("Action item added and assigned to the selected OfficeFlow user.", "success")
+                        flash("Action item added and assigned to the selected NFED user.", "success")
                     else:
                         audit_data["assignee_name"] = manual_name
                         audit_data["department"] = manual_department
-                        flash("Action item added for the manually entered person. They do not need an OfficeFlow account.", "success")
+                        flash("Action item added for the manually entered person. They do not need an NFED account.", "success")
                     insert_audit(db, "meeting_action_item_created", "task", task_id, audit_data, actor_id=g.user["id"], actor_role=g.user["role"])
                 return redirect(url_for("meeting_detail", meeting_id=meeting_id))
 
@@ -5736,7 +5781,7 @@ def meeting_calendar(meeting_id: int):
     end_utc = end_local.astimezone(datetime_timezone.utc)
     stamp = datetime.now(datetime_timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines = [
-        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//OfficeFlow//Meetings//EN", "CALSCALE:GREGORIAN",
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//NFED//Meetings//EN", "CALSCALE:GREGORIAN",
         "METHOD:REQUEST", "BEGIN:VEVENT", f"UID:officeflow-{meeting_id}@officeflow", f"DTSTAMP:{stamp}",
         f"DTSTART:{start_utc.strftime('%Y%m%dT%H%M%SZ')}", f"DTEND:{end_utc.strftime('%Y%m%dT%H%M%SZ')}",
         f"SUMMARY:{ics_escape(meeting['title'])}", f"LOCATION:{ics_escape(meeting['location'])}",
@@ -6033,8 +6078,26 @@ def report_attachment(report_id: int):
 def admin_attendance():
     month = request.args.get("month", today_text()[:7])
     first, following = next_month_start(month)
+
+    # Daily search is read-only: it displays existing check-ins for the selected
+    # office date and does not create, modify, or export attendance records.
+    selected_date = (request.args.get("date") or today_text()).strip()
+    try:
+        parsed_selected_date = date.fromisoformat(selected_date)
+        if parsed_selected_date.isoformat() != selected_date:
+            raise ValueError("Date must use YYYY-MM-DD format.")
+    except ValueError:
+        abort(400, description="Choose a valid attendance date.")
+
     with db_session() as db:
         records = db.execute("SELECT a.*, u.full_name, u.role AS staff_role, u.id AS staff_id FROM attendance a JOIN users u ON u.id=a.user_id WHERE a.work_date >= ? AND a.work_date < ? ORDER BY u.full_name, a.work_date", (first, following)).fetchall()
+        daily_present_rows = db.execute(
+            "SELECT a.*, u.full_name, u.role AS staff_role, u.id AS staff_id "
+            "FROM attendance a JOIN users u ON u.id=a.user_id "
+            "WHERE a.work_date=? AND a.check_in IS NOT NULL "
+            "ORDER BY LOWER(u.full_name), a.check_in",
+            (selected_date,),
+        ).fetchall()
         approved_leaves = db.execute(
             "SELECT lr.*, u.full_name, u.role AS staff_role FROM leave_requests lr JOIN users u ON u.id=lr.requester_id "
             "WHERE lr.status='Approved' AND lr.start_date<? AND lr.end_date>=? ORDER BY lr.start_date, u.full_name",
@@ -6042,6 +6105,11 @@ def admin_attendance():
         ).fetchall()
         active_interns = db.execute("SELECT COUNT(*) AS n FROM users WHERE role IN ('intern','executive') AND active=1").fetchone()["n"]
         staff = db.execute("SELECT id, full_name, username, role FROM users WHERE role IN ('intern','executive') ORDER BY full_name").fetchall()
+    daily_present = []
+    for row in daily_present_rows:
+        item = dict(row)
+        item["hours"] = duration_hours(item["check_in"], item["check_out"])
+        daily_present.append(item)
     today = now_dt().date()
     iso_calendar = today.isocalendar()
     selected_week = f"{iso_calendar.year}-W{iso_calendar.week:02d}"
@@ -6061,7 +6129,12 @@ def admin_attendance():
         item = dict(leave)
         item["days"] = leave_duration_days(item["start_date"], item["end_date"], item["day_part"], first, (date.fromisoformat(following) - timedelta(days=1)).isoformat())
         leave_rows.append(item)
-    return render_template("admin_attendance.html", records=records, selected_month=month, selected_week=selected_week, staff=staff, active_staff=active_interns, summary=summary, approved_leaves=leave_rows)
+    return render_template(
+        "admin_attendance.html", records=records, selected_month=month,
+        selected_week=selected_week, staff=staff, active_staff=active_interns,
+        summary=summary, approved_leaves=leave_rows,
+        selected_date=selected_date, daily_present=daily_present,
+    )
 
 
 @app.route("/my-attendance")
@@ -6365,10 +6438,10 @@ def new_task():
                 if assignee_mode == "internal":
                     insert_notification(db, assignee_id, "New task assigned", f"{g.user['full_name']} assigned you: {title}", url_for("task_detail", task_id=task_id))
                     audit_data = {"assignee_id": assignee_id, "assignment_type": "internal", "title": title}
-                    flash("Task assigned to the selected OfficeFlow user.", "success")
+                    flash("Task assigned to the selected NFED user.", "success")
                 else:
                     audit_data = {"assignment_type": "manual", "assignee_name": manual_name, "department": manual_department, "title": title}
-                    flash("Task assigned to the manually entered person. They do not need an OfficeFlow account.", "success")
+                    flash("Task assigned to the manually entered person. They do not need an NFED account.", "success")
                 insert_audit(db, "task_assigned", "task", task_id, audit_data, actor_id=g.user["id"], actor_role=g.user["role"])
                 return redirect(url_for("tasks_page"))
     return render_template("task_form.html", interns=interns, startups=startups, selected_startup_id=selected_startup_id, assigning_role=g.user["role"])
@@ -6741,7 +6814,7 @@ def inventory_assign_item():
         try:
             user_id = int(request.form.get("user_id", ""))
         except (TypeError, ValueError):
-            flash("Choose a person from the OfficeFlow user list.", "error")
+            flash("Choose a person from the NFED user list.", "error")
             return redirect(url_for("inventory_page"))
     else:
         flash("Choose a valid assignment method.", "error")
@@ -6759,7 +6832,7 @@ def inventory_assign_item():
             if not item:
                 raise ValueError("Choose an active inventory item.")
             if assignment_mode == "internal" and not user:
-                raise ValueError("Choose an active OfficeFlow user.")
+                raise ValueError("Choose an active NFED user.")
             if int(item["available_quantity"]) < quantity:
                 raise ValueError("There is not enough available stock for this assignment.")
             changed = db.execute(
@@ -6785,7 +6858,7 @@ def inventory_assign_item():
         if notify_assignee:
             notify_user(notify_assignee, "Inventory item assigned", f"{quantity} × {assigned_item} has been assigned to you.", url_for("inventory_page"))
         if assignment_mode == "manual":
-            flash(f"Inventory item assigned to {manual_name}. This is a manual record; no OfficeFlow account or notification was created.", "success")
+            flash(f"Inventory item assigned to {manual_name}. This is a manual record; no NFED account or notification was created.", "success")
         else:
             flash("Inventory item assigned successfully.", "success")
     except ValueError as exc:
@@ -7567,7 +7640,7 @@ def export_person_attendance():
             safe_values.append(value)
         writer.writerow(safe_values)
 
-    write_row(["OfficeFlow — Individual Attendance Summary"])
+    write_row(["NFED — Individual Attendance Summary"])
     write_row(["Staff member", staff_member["full_name"]])
     write_row(["Role", staff_member["role"].title()])
     write_row(["Username", staff_member["username"]])
@@ -7787,7 +7860,7 @@ def backup_page():
 @app.get("/admin/backup/stored/<int:backup_id>")
 @admin_required
 def backup_stored_download(backup_id: int):
-    """Download an automatic or pre-restore snapshot stored by OfficeFlow."""
+    """Download an automatic or pre-restore snapshot stored by NFED."""
     with db_session() as db:
         row = db.execute(
             "SELECT file_name, backup_type, status FROM backup_runs WHERE id=?", (backup_id,)
@@ -7841,7 +7914,7 @@ def backup_restore():
         return redirect(url_for("backup_page"))
     uploaded = request.files.get("backup_file")
     if not uploaded or not uploaded.filename:
-        flash("Choose an OfficeFlow backup ZIP first.", "error")
+        flash("Choose an NFED backup ZIP first.", "error")
         return redirect(url_for("backup_page"))
     raw = uploaded.read()
     if len(raw) > MAX_BACKUP_BYTES:
@@ -7853,7 +7926,7 @@ def backup_restore():
                 raise ValueError("The uncompressed backup exceeds the 100 MB limit.")
             names = set(archive.namelist())
             if "backup.json" not in names:
-                raise ValueError("This ZIP does not contain an OfficeFlow backup.")
+                raise ValueError("This ZIP does not contain an NFED backup.")
             backup = json.loads(archive.read("backup.json").decode("utf-8"))
             if backup.get("format") != "officeflow-backup-v1":
                 raise ValueError("This backup format is not supported by this version.")

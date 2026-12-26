@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block title %}Work report · OfficeFlow{% endblock %}
+{% extends 'base.html' %}{% block title %}Work report · NFED{% endblock %}
 {% block content %}
 <div class="content-narrow"><div class="page-heading"><div><div class="eyebrow">DAILY WORK REPORT</div><h1>{{ report.full_name }}</h1><p class="muted">Work date: {{ report.work_date }} · Submitted: {{ report.submitted_at[:16] }}</p></div><a class="text-link" href="{% if g.user.role in ['admin','executive'] %}{{ url_for('admin_reports') }}{% elif g.user.role == 'intern' %}{{ url_for('intern_dashboard') }}{% elif g.user.role == 'founder' %}{{ url_for('founder_dashboard') }}{% else %}{{ url_for('mentor_dashboard') }}{% endif %}">← Back</a></div>
 <div class="panel detail-panel"><div class="detail-top"><span class="status status-{{ report.review_status|lower|replace(' ', '-') }}">{{ report.review_status }}</span>{% if report.upload_name %}<a class="btn btn-outline btn-small" href="{{ url_for('report_attachment', report_id=report.id) }}">Download attachment</a>{% endif %}</div>

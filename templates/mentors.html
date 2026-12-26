@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block title %}Mentors · OfficeFlow{% endblock %}
+{% extends 'base.html' %}{% block title %}Mentors · NFED{% endblock %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">TEAM MANAGEMENT</div><h1>Mentors</h1><p class="muted">Create mentor logins and assign mentors to startup profiles.</p></div></div>
 <div class="two-column">
@@ -11,8 +11,8 @@
       <button class="btn btn-primary" type="submit">Create mentor</button>
     </form>
   </section>
-  <section class="panel"><div class="panel-heading"><h2>Mentor accounts</h2><span class="status">{{ mentors|length }} total</span></div>
-    {% if mentors %}<div class="simple-list">{% for mentor in mentors %}<div class="list-row"><div class="avatar">{{ mentor.full_name[:1]|upper }}</div><div class="list-main"><b>{{ mentor.full_name }}</b><span>{{ mentor.username }} · {{ mentor.startup_count }} assigned startup(s)</span></div><span class="status {{ 'status-reviewed' if mentor.active else 'status-cancelled' }}">{{ 'Active' if mentor.active else 'Disabled' }}</span><form method="post" action="{{ url_for('toggle_mentor', user_id=mentor.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-quiet btn-small" type="submit">{{ 'Disable' if mentor.active else 'Enable' }}</button></form></div>{% endfor %}</div>{% else %}<div class="empty-state">No mentor accounts yet. Create the first mentor account above.</div>{% endif %}
+  <section class="panel"><div class="panel-heading"><div><h2>Mentor accounts</h2><p class="muted">Removing access unassigns the mentor from startups; startup history remains.</p></div><span class="status">{{ mentors|length }} total</span></div>
+    {% if mentors %}<div class="simple-list">{% for mentor in mentors %}<div class="list-row"><div class="avatar">{{ mentor.full_name[:1]|upper }}</div><div class="list-main"><b>{{ mentor.full_name }}</b><span>{{ mentor.username }} · {{ mentor.startup_count }} assigned startup(s)</span></div><span class="status {{ 'status-reviewed' if mentor.active else 'status-cancelled' }}">{{ 'Active' if mentor.active else 'Disabled' }}</span><form method="post" action="{{ url_for('toggle_mentor', user_id=mentor.id) }}" onsubmit="return !{{ 'true' if mentor.active else 'false' }} || confirm('Remove this mentor’s access? The mentor will be unassigned from startups; existing meetings and history will be preserved.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-quiet btn-small" type="submit">{{ 'Remove access' if mentor.active else 'Restore access' }}</button></form></div>{% endfor %}</div>{% else %}<div class="empty-state">No mentor accounts yet. Create the first mentor account above.</div>{% endif %}
   </section>
 </div>
 {% endblock %}

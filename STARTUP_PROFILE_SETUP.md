@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.13 — Startup profile setup
+# NFED 2.12.13 — Startup profile setup
 
 ## What changes
 
@@ -37,7 +37,7 @@ If the startup already has more than one active Founder account from an earlier 
 
 - Because the two founders share one login, audit records show the shared startup Founder account. The application cannot tell which individual co-founder submitted an action.
 - PAN/Aadhaar and company tax identifiers are sensitive personal/financial data. Collect only what the organisation is authorised to process and restrict access to the startup profile and private document bucket.
-- Vercel Hobby Functions have a request body limit. Although OfficeFlow allows documents up to 10 MB, large uploads may exceed Vercel's function limit; test with small files or keep larger uploads on the existing Render service until direct-to-Supabase uploads are implemented.
+- Vercel Hobby Functions have a request body limit. Although NFED allows documents up to 10 MB, large uploads may exceed Vercel's function limit; test with small files or keep larger uploads on the existing Render service until direct-to-Supabase uploads are implemented.
 - Applying the SQL migration does not itself deploy the application. Deploy the matching 2.12.13 source package after the migration succeeds.
 
 

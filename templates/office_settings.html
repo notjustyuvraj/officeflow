@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Office check-in settings · OfficeFlow{% endblock %}
+{% block title %}Office check-in settings · NFED{% endblock %}
 {% block content %}
 <div class="page-heading">
   <div>
@@ -70,8 +70,8 @@
   const coordinatesLabel = document.getElementById('office-map-coordinates');
   if (!button || !status || !latitudeInput || !longitudeInput) return;
 
-  const secureMessage = 'Phone location requires HTTPS. Open the deployed OfficeFlow address beginning with https://. The local Wi-Fi address http://192.168.x.x:5000 cannot request GPS permission on mobile browsers.';
-  const deniedMessage = 'Location is blocked for this site. Open OfficeFlow directly in Chrome or Safari, then change the site Location permission to Allow or Ask. Also enable Location Services and Precise Location for your browser in phone settings.';
+  const secureMessage = 'Phone location requires HTTPS. Open the deployed NFED address beginning with https://. The local Wi-Fi address http://192.168.x.x:5000 cannot request GPS permission on mobile browsers.';
+  const deniedMessage = 'Location is blocked for this site. Open NFED directly in Chrome or Safari, then change the site Location permission to Allow or Ask. Also enable Location Services and Precise Location for your browser in phone settings.';
 
   function updateGoogleMapsLinks() {
     const lat = Number(latitudeInput.value);
@@ -125,7 +125,7 @@
   button.addEventListener('click', () => {
     // Geolocation is requested directly from this click to preserve the browser's user-gesture requirement.
     if (!window.isSecureContext) { status.textContent = secureMessage; status.classList.add('text-error'); return; }
-    if (!navigator.geolocation) { status.textContent = 'Location is unavailable. Open OfficeFlow in Chrome or Safari.'; return; }
+    if (!navigator.geolocation) { status.textContent = 'Location is unavailable. Open NFED in Chrome or Safari.'; return; }
     button.disabled = true;
     status.textContent = 'Requesting device location. Choose Allow if the browser asks…';
     navigator.geolocation.getCurrentPosition((position) => {

@@ -200,7 +200,7 @@ class InventoryWiringTests(unittest.TestCase):
             self.assertIn(field, APP_TEXT)
         self.assertIn('name="assignment_mode"', template)
         self.assertIn("Manually enter a person", template)
-        self.assertIn("No OfficeFlow account is required", template)
+        self.assertIn("No NFED account is required", template)
         migration = (ROOT / "migrations" / "20261224_manual_task_assignees.sql").read_text(encoding="utf-8")
         self.assertIn("ALTER TABLE public.inventory_assignments", migration)
         self.assertIn("ALTER TABLE public.tasks", migration)

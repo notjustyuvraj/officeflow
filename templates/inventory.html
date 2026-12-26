@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Inventory · OfficeFlow{% endblock %}
+{% block title %}Inventory · NFED{% endblock %}
 {% block content %}
 <div class="page-heading">
   <div>
@@ -37,7 +37,7 @@
     <form class="form-stack" method="post" action="{{ url_for('inventory_assign_item') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Item<select name="item_id" required><option value="">Choose an item</option>{% for item in items %}<option value="{{ item.id }}" {% if item.available_quantity < 1 %}disabled{% endif %}>{{ item.name }} · {{ item.available_quantity }} available</option>{% endfor %}</select></label>
-      <label>Assignment method<select name="assignment_mode" id="inventory-assignment-mode"><option value="internal">Choose from OfficeFlow users</option><option value="manual">Manually enter a person (not in the list)</option></select></label>
+      <label>Assignment method<select name="assignment_mode" id="inventory-assignment-mode"><option value="internal">Choose from NFED users</option><option value="manual">Manually enter a person (not in the list)</option></select></label>
       <div id="inventory-internal-assignee">
         <label>Assign to<select name="user_id" id="inventory-user-id" required><option value="">Choose a user</option>{% for person in assignable_users %}<option value="{{ person.id }}">{{ person.full_name }} ({{ person.role|title }})</option>{% endfor %}</select></label>
       </div>
@@ -45,7 +45,7 @@
         <label>Person's name<input name="manual_user_name" id="inventory-manual-name" type="text" maxlength="160" placeholder="Enter full name" disabled></label>
         <label>Contact details<input name="manual_user_contact" type="text" maxlength="180" placeholder="Phone number, email or other contact" disabled></label>
         <label>Department<input name="manual_user_department" type="text" maxlength="160" placeholder="Enter any department or team" disabled></label>
-        <p class="help-text">No OfficeFlow account is required. Enter any name, contact and department. This creates a tracking record only; the person will not receive an OfficeFlow login or notification.</p>
+        <p class="help-text">No NFED account is required. Enter any name, contact and department. This creates a tracking record only; the person will not receive an NFED login or notification.</p>
       </div>
       <label>Quantity<input name="quantity" type="number" min="1" max="1000" value="1" required></label>
       <label>Note (optional)<input name="notes" maxlength="500" placeholder="e.g. Desk setup"></label>

@@ -2,7 +2,7 @@
 {% block content %}
 <section class="login-hero">
   <div class="login-story">
-    <img class="login-brand" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.13') }}" alt="I.T.S Engineering College NFED Navrachna Foundation logo">
+    <img class="login-brand" src="{{ url_for('static', filename='images/nfed-official-logo.webp', v='2.12.36') }}" alt="I.T.S Engineering College NFED Navrachna Foundation logo">
     <h1>Where Ideas, Take Flight.</h1>
     <p>A connected workspace for startup incubation, mentorship, meetings, tasks and foundation operations.</p>
     <div class="login-story-points">
@@ -21,6 +21,7 @@
       <button class="btn btn-primary btn-wide" type="submit">Sign in</button>
       <p class="help-text"><a href="{{ url_for('forgot_password') }}">Forgot your password?</a></p>
     </form>
+    <p class="developer-credit login-developer-credit">Designed &amp; Developed by <strong>Yuvraj Jha</strong></p>
   </div>
 </section>
 {% endblock %}

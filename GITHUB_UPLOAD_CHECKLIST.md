@@ -6,7 +6,7 @@
 4. Run `git status --short` and inspect every staged file before committing.
 5. Search staged files for SMTP passwords, Supabase server keys, database connection strings, tokens and private keys. Do not rely only on `.gitignore`.
 6. Run `python -m pip install -r requirements.txt` and `python -m unittest discover -s tests -v` locally.
-7. Push to GitHub and confirm the **OfficeFlow checks** workflow passes.
+7. Push to GitHub and confirm the **NFED checks** workflow passes.
 8. If `.env`, a database or uploads were committed previously, `.gitignore` will not untrack them. Remove them from the Git index without deleting local data, for example `git rm --cached .env` or `git rm -r --cached instance uploads`, then commit that change.
 9. If a real secret was ever committed, revoke/rotate it and clean Git history before sharing the repository. A later deletion does not make a leaked secret safe.
 10. Do not add a `LICENSE` until the owner has deliberately chosen the rights under which the source may be reused.
@@ -22,5 +22,5 @@ git status --short
 git diff --cached --stat
 git diff --cached --name-only
 # Only after confirming no private files or secrets are staged:
-git commit -m "Prepare OfficeFlow source for GitHub"
+git commit -m "Prepare NFED source for GitHub"
 ```

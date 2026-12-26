@@ -1,4 +1,43 @@
-# OfficeFlow 2.12.31 — Individual Attendance Exports
+## 2.12.36 — Safe account and startup removal
+- Admin can remove/restore intern, executive and mentor access while preserving historical records.
+- Admin can archive startups; linked founder sign-ins are deactivated and operational history/documents are retained.
+- All removal actions are CSRF-protected POST actions with confirmation prompts and audit entries.
+- No hard deletes or database migrations are introduced.
+
+# NFED changelog
+
+## 2.12.35 — Calendar-based Task Workboard filters
+
+- Added due-date filters to the Task Workboard: overdue, today, this week, next week, this month, custom date range, and tasks without a due date.
+- Combined date filtering with the existing search, status, and priority filters.
+- Updated visible task totals, Kanban column counts, and empty-state messages to reflect active filters.
+- Date windows use the browser's local calendar; weeks run Monday through Sunday.
+- No database, task assignment, task status, role permission, or drag-and-drop behavior changes.
+
+
+## 2.12.34 — Developer attribution
+
+- Added “Designed & Developed by Yuvraj Jha” to the shared application footer and the sign-in form.
+- Added `meta name="author"` to shared page metadata and a non-executable attribution comment to the primary Python entry point.
+- Updated the static asset cache version to 2.12.34.
+- No routes, authentication, permissions, database structures, environment variables or business logic changed.
+
+
+## 2.12.33 — Daily attendance date search
+
+- Added an Admin attendance date selector that displays everyone with a recorded check-in on the selected date directly on the page.
+- Daily results include staff name, role, check-in/check-out, recorded hours, office verification and distance where available.
+- The daily search is read-only and adds no download/export action; existing attendance summaries and exports remain unchanged.
+- Invalid date query values are rejected, and date/month selections are preserved when switching between the daily search and monthly summary.
+
+## 2.12.32 — Branding-only rename
+
+- Replaced the visible “OfficeFlow” product name with “NFED” in page titles, help text, attendance/location guidance, account messages, email copy, and authenticator setup labels.
+- Updated the current deployment/readme and setup-guide wording to use NFED as the product name.
+- Kept all routes, handlers, database schemas, data, permissions, environment-variable names, storage bucket names, backup formats, and deployment identifiers unchanged.
+- No schema migration is required. A one-time data-only SQL update is included for existing system help articles.
+
+## 2.12.31 — Individual attendance exports
 
 - Added an Admin-only weekly attendance CSV export for a selected Intern or Executive, using ISO weeks (Monday through Sunday).
 - Added an Admin-only monthly attendance CSV export for a selected Intern or Executive.

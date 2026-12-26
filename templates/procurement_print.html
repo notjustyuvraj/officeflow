@@ -8,7 +8,7 @@
   </style>
 </head>
 <body>
-  <div class="print-toolbar"><span>NFED OfficeFlow · Print-ready document</span><div><button onclick="window.print()">Print / Save as PDF</button> <a href="javascript:window.close()">Close</a></div></div>
+  <div class="print-toolbar"><span>NFED NFED · Print-ready document</span><div><button onclick="window.print()">Print / Save as PDF</button> <a href="javascript:window.close()">Close</a></div></div>
   <main class="paper">
     <header class="doc-header"><div class="doc-brand">NFED<small>NAVRACHNA FOUNDATION FOR ENTREPRENEURSHIP DEVELOPMENT</small></div><div class="doc-meta">I.T.S Engineering College<br>Greater Noida, Uttar Pradesh<br><strong>Office Procurement Record</strong></div></header>
     {% if document_type == 'office_order' %}
@@ -27,7 +27,7 @@
       {% if grns %}<strong style="font-size:11px">Receipt references</strong><table class="doc-table"><thead><tr><th>GRN No.</th><th>Receipt Date</th><th>Supplier Challan</th></tr></thead><tbody>{% for grn in grns %}<tr><td>{{ grn.grn_number }}</td><td>{{ grn.receipt_date }}</td><td>{{ grn.supplier_challan_number or '—' }}</td></tr>{% endfor %}</tbody></table>{% endif %}
       <div class="footer-grid"><div class="signature"><strong>Supplier Acceptance</strong>Name, signature and stamp</div><div class="signature"><strong>For NFED</strong>Authorised Signatory</div></div>
     {% endif %}
-    <div class="fine-print">Generated from NFED OfficeFlow. Confirm the final signed copy and supporting approvals before external issue.</div>
+    <div class="fine-print">Generated from NFED NFED. Confirm the final signed copy and supporting approvals before external issue.</div>
   </main>
 </body>
 </html>

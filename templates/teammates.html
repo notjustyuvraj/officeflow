@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Teammates · OfficeFlow{% endblock %}
+{% block title %}Teammates · NFED{% endblock %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">PEOPLE DIRECTORY</div><h1>Teammates</h1><p class="muted">Find contact details for Admins, Executives and Interns.</p></div><span class="type-label">{{ teammates|length }} member(s)</span></div>
 <form method="get" class="panel teammate-search"><label for="teammate-search">Search teammates</label><div><input id="teammate-search" name="q" value="{{ search }}" placeholder="Search name, email or phone"><button class="btn btn-primary" type="submit">Search</button>{% if search %}<a class="btn btn-outline" href="{{ url_for('teammates_page') }}">Clear</a>{% endif %}</div></form>

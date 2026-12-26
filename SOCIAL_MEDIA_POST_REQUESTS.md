@@ -23,4 +23,4 @@ For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261223_social_
 
 ## Notifications
 
-The notification bell count updates while the site is open. The toast poller checks for new notifications every 45 seconds and when the tab becomes visible. Notifications remain inside OfficeFlow; SMTP is used only for password-reset messages.
+The notification bell count updates while the site is open. The toast poller checks for new notifications every 45 seconds and when the tab becomes visible. Notifications remain inside NFED; SMTP is used only for password-reset messages.

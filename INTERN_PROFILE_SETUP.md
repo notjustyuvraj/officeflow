@@ -1,4 +1,4 @@
-# NFED OfficeFlow — Intern and Executive profile setup (2.12.22)
+# NFED — Intern and Executive profile setup (2.12.22)
 
 ## What changed
 
@@ -12,7 +12,7 @@
 
 - Staff must be shown the purpose of collection, whether Aadhaar submission is mandatory or voluntary and the legal basis if mandatory, any available alternatives, and the intended access/retention before consent is recorded. Obtain the staff member's explicit consent.
 - Prefer masked Aadhaar. UIDAI describes Masked Aadhaar as hiding the first eight digits and showing only the last four.
-- Uploaded PDF/JPG/PNG bytes are encrypted by OfficeFlow before they are sent to the existing private Supabase Storage bucket. The encrypted file is stored at a random storage path; the original filename is not retained.
+- Uploaded PDF/JPG/PNG bytes are encrypted by NFED before they are sent to the existing private Supabase Storage bucket. The encrypted file is stored at a random storage path; the original filename is not retained.
 - Only Admin can download submitted files. Each download is recorded internally for security. Interns and Executives cannot view one another's documents.
 - Keep `SECRET_KEY` unchanged. It is used to derive the application-level encryption key; changing it makes existing identity files unreadable.
 - Maximum upload size is 3 MB. Accepted file formats are PDF, JPG/JPEG and PNG.
@@ -26,7 +26,7 @@ For a Vercel deployment with `OFFICEFLOW_SKIP_DB_INIT=true`:
 2. Confirm the Intern academic-profile and bank-detail migrations have already been applied (`20261223_intern_academic_profiles.sql`, then `20261223_intern_bank_details.sql`).
 3. Run `migrations/20261223_staff_identity_documents.sql` once in Supabase SQL Editor.
 4. Keep the existing private `officeflow-uploads` bucket and `SUPABASE_SERVICE_ROLE_KEY` server-side only.
-5. Deploy the matching OfficeFlow 2.12.22 package.
+5. Deploy the matching NFED 2.12.22 package.
 6. Test an Intern upload, an Executive upload, Admin-only download, audit-log entry, and missing-document access gate.
 
 The migration is additive. Existing academic results and bank details remain. Existing completed Intern profiles without an uploaded Aadhaar document are reopened for the document step; they do not repeat their academic or bank entry, or undergo in-person verification.

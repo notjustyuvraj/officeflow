@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block title %}{{ startup.name }} · OfficeFlow{% endblock %}
+{% extends 'base.html' %}{% block title %}{{ startup.name }} · NFED{% endblock %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">STARTUP PROFILE</div><h1>{{ startup.name }}</h1><p class="muted">{{ startup.sector or 'Sector not set' }}{% if startup.stage %} · {{ startup.stage }}{% endif %} · <span class="status status-{{ startup.status|lower }}">{{ startup.status }}</span></p></div><div class="heading-actions"><a class="btn btn-outline" href="{{ url_for('meetings_page', type='startup') }}">Startup meetings</a><a class="btn btn-outline" href="{{ url_for('admin_startup_profile', startup_id=startup.id) }}">Detailed profile</a>{% if g.user.role == 'admin' %}<a class="btn btn-primary" href="{{ url_for('new_meeting', startup_id=startup.id) }}">＋ Schedule meeting</a>{% endif %}</div></div>
 <section class="panel top-space">

@@ -1,14 +1,34 @@
-{% extends 'base.html' %}{% block title %}Tasks · OfficeFlow{% endblock %}
+{% extends 'base.html' %}{% block title %}Tasks · NFED{% endblock %}
 {% block content %}
 <div class="page-heading tasks-hero"><div><div class="eyebrow">TASK TRACKER · TEAM EXECUTION</div><h1>{% if g.user.role in ['admin','executive'] %}Team workboard{% else %}My tasks{% endif %}</h1><p class="muted">Move work forward, keep deadlines visible and track every deliverable.</p></div><div class="heading-actions">{% if can_assign_tasks %}<a class="btn btn-primary" href="{{ url_for('new_task') }}">＋ Assign task</a>{% endif %}{% if g.user.role == 'admin' %}<a class="btn btn-outline" href="{{ url_for('exports_page') }}">Reports &amp; exports</a>{% elif g.user.role == 'executive' %}<a class="btn btn-outline" href="{{ url_for('admin_reports') }}">Review intern reports</a>{% else %}<a class="btn btn-outline" href="{{ url_for('my_attendance') }}">My attendance</a>{% endif %}</div></div>
 <div class="task-toolbar panel">
-  <div class="task-search-wrap"><label class="sr-only" for="task-search">Search tasks</label><input id="task-search" type="search" placeholder="Search task, startup or owner…"><span class="task-result-count" id="task-result-count">{{ tasks|length }} tasks</span></div>
+  <div class="task-search-wrap"><label class="sr-only" for="task-search">Search tasks</label><input id="task-search" type="search" placeholder="Search task, startup or owner…"><span class="task-result-count" id="task-result-count" aria-live="polite">{{ tasks|length }} tasks</span></div>
   <div class="task-filters" role="group" aria-label="Filter tasks">
     <button class="filter-chip active" type="button" data-task-filter="all">All</button>
     <button class="filter-chip" type="button" data-task-filter="open">Open</button>
     <button class="filter-chip" type="button" data-task-filter="submitted">Submitted</button>
     <button class="filter-chip" type="button" data-task-filter="completed">Completed</button>
     <label class="sr-only" for="task-priority-filter">Filter by priority</label><select id="task-priority-filter" class="filter-select"><option value="all">All priorities</option><option value="high">High priority</option><option value="normal">Normal priority</option><option value="low">Low priority</option></select>
+    <div class="task-date-filter" role="group" aria-label="Filter tasks by due date">
+      <label class="sr-only" for="task-date-preset">Filter by due date</label>
+      <select id="task-date-preset" class="filter-select" aria-label="Filter tasks by due date">
+        <option value="all">All dates</option>
+        <option value="overdue">Overdue</option>
+        <option value="today">Today</option>
+        <option value="this-week">This week</option>
+        <option value="next-week">Next week</option>
+        <option value="this-month">This month</option>
+        <option value="custom">Custom range</option>
+        <option value="no-date">No due date</option>
+      </select>
+      <div class="task-custom-date-range" id="task-custom-date-range" hidden>
+        <label class="sr-only" for="task-date-from">Due date from</label>
+        <input id="task-date-from" type="date" aria-label="Due date from">
+        <span aria-hidden="true">to</span>
+        <label class="sr-only" for="task-date-to">Due date to</label>
+        <input id="task-date-to" type="date" aria-label="Due date to">
+      </div>
+    </div>
   </div>
 </div>
 {% set board_statuses = ['Not Started', 'In Progress', 'Submitted', 'Needs Revision', 'Completed'] %}
@@ -19,7 +39,7 @@
     <div class="task-column-body" data-column-body="{{ status }}">
       {% for task in tasks if task.status == status %}
       {% set can_manage_task = g.user.role == 'admin' or (g.user.role == 'executive' and task.created_by == g.user.id and task.assignee_role in ['intern','external']) %}
-      <article class="task-card" draggable="{% if not can_manage_task and task.status == 'Completed' %}false{% else %}true{% endif %}" data-task-card data-can-manage="{{ 'true' if can_manage_task else 'false' }}" data-status="{{ task.status }}" data-priority="{{ task.priority|lower }}" data-search="{{ (task.title ~ ' ' ~ (task.description or '') ~ ' ' ~ (task.assignee_name or '') ~ ' ' ~ (task.startup_name or ''))|lower|e }}" data-update-url="{{ url_for('task_detail', task_id=task.id) }}">
+      <article class="task-card" draggable="{% if not can_manage_task and task.status == 'Completed' %}false{% else %}true{% endif %}" data-task-card data-can-manage="{{ 'true' if can_manage_task else 'false' }}" data-status="{{ task.status }}" data-priority="{{ task.priority|lower }}" data-due-date="{{ task.due_date or '' }}" data-search="{{ (task.title ~ ' ' ~ (task.description or '') ~ ' ' ~ (task.assignee_name or '') ~ ' ' ~ (task.startup_name or ''))|lower|e }}" data-update-url="{{ url_for('task_detail', task_id=task.id) }}">
         <div class="task-card-top"><span class="task-priority priority-{{ task.priority|lower }}">{{ task.priority }} priority</span>{% if task.startup_name %}<span class="task-project-tag">{{ task.startup_name }}</span>{% endif %}</div>
         <a class="task-card-title" href="{{ url_for('task_detail', task_id=task.id) }}">{{ task.title }}</a>
         {% if task.description %}<p>{{ task.description[:105] }}{% if task.description|length > 105 %}…{% endif %}</p>{% endif %}
@@ -38,6 +58,7 @@
   </div>
   {% endfor %}
 </section>
+<div class="panel empty-state task-filter-empty" id="task-filter-empty" hidden>No tasks match the selected filters. Try another date range, status or priority.</div>
 {% if not tasks %}<div class="panel empty-state task-empty-state">No tasks yet. {% if can_assign_tasks %}Assign the first task to get your team moving.{% else %}Your supervisor has not assigned a task yet.{% endif %}</div>{% endif %}
 <p class="board-hint">Tip: On desktop, drag a task card to another status column. You can also use the status selector on each card. Changes are saved through the existing task permission checks.</p>
 <script>
@@ -47,25 +68,106 @@
   const cards = Array.from(board.querySelectorAll('[data-task-card]'));
   const search = document.getElementById('task-search');
   const priority = document.getElementById('task-priority-filter');
+  const datePreset = document.getElementById('task-date-preset');
+  const customDateRange = document.getElementById('task-custom-date-range');
+  const dateFrom = document.getElementById('task-date-from');
+  const dateTo = document.getElementById('task-date-to');
   const resultCount = document.getElementById('task-result-count');
+  const filterEmpty = document.getElementById('task-filter-empty');
   const filters = Array.from(document.querySelectorAll('[data-task-filter]'));
   let activeFilter = 'all';
   const isManager = card => card.dataset.canManage === 'true';
+
+  // Use local calendar dates so the filters follow the user's displayed timezone.
+  function toLocalISODate(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  function getDateBounds(preset) {
+    const now = new Date();
+    const today = toLocalISODate(now);
+    if (preset === 'today') return { start: today, end: today };
+    if (preset === 'this-week' || preset === 'next-week') {
+      const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+      if (preset === 'next-week') monday.setDate(monday.getDate() + 7);
+      const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate());
+      sunday.setDate(sunday.getDate() + 6);
+      return { start: toLocalISODate(monday), end: toLocalISODate(sunday) };
+    }
+    if (preset === 'this-month') {
+      const first = new Date(now.getFullYear(), now.getMonth(), 1);
+      const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      return { start: toLocalISODate(first), end: toLocalISODate(last) };
+    }
+    if (preset === 'custom') {
+      const start = dateFrom.value || '';
+      const end = dateTo.value || '';
+      if (!start && !end) return null;
+      if (start && end && start > end) return null;
+      return { start, end };
+    }
+    return null;
+  }
+
+  function matchesDueDate(card, preset) {
+    const dueDate = card.dataset.dueDate || '';
+    if (preset === 'all') return true;
+    if (preset === 'no-date') return !dueDate;
+    if (!dueDate) return false;
+    if (preset === 'overdue') {
+      return dueDate < toLocalISODate(new Date()) && card.dataset.status !== 'Completed';
+    }
+    const bounds = getDateBounds(preset);
+    if (!bounds) return false;
+    return (!bounds.start || dueDate >= bounds.start) && (!bounds.end || dueDate <= bounds.end);
+  }
+
   function applyFilters() {
     const query = (search.value || '').trim().toLowerCase();
     const priorityValue = priority.value;
+    const dateValue = datePreset.value;
+    const customRangeVisible = dateValue === 'custom';
+    customDateRange.hidden = !customRangeVisible;
     let visible = 0;
+
     cards.forEach(card => {
       const status = card.dataset.status;
-      const filterMatch = activeFilter === 'all' || (activeFilter === 'open' && !['Completed','Submitted'].includes(status)) || (activeFilter === status.toLowerCase().replace(' ', '-')) || (activeFilter === 'completed' && status === 'Completed');
+      const filterMatch = activeFilter === 'all' || (activeFilter === 'open' && !['Completed','Submitted'].includes(status)) || activeFilter === status.toLowerCase().replace(' ', '-') || (activeFilter === 'completed' && status === 'Completed');
       const searchMatch = !query || card.dataset.search.includes(query);
       const priorityMatch = priorityValue === 'all' || card.dataset.priority === priorityValue;
-      const show = filterMatch && searchMatch && priorityMatch;
+      const dateMatch = matchesDueDate(card, dateValue);
+      const show = filterMatch && searchMatch && priorityMatch && dateMatch;
       card.hidden = !show;
       if (show) visible++;
     });
+
     resultCount.textContent = `${visible} of ${cards.length} tasks`;
+    filterEmpty.hidden = !(cards.length > 0 && visible === 0);
+
+    // Keep each Kanban column's count and empty state in sync with active filters.
+    board.querySelectorAll('[data-drop-status]').forEach(column => {
+      const body = column.querySelector('[data-column-body]');
+      const count = column.querySelector('[data-column-count]');
+      const empty = body ? body.querySelector('.task-column-empty') : null;
+      if (!body || !count) return;
+      const columnCards = Array.from(body.querySelectorAll('[data-task-card]'));
+      const visibleInColumn = columnCards.filter(card => !card.hidden).length;
+      count.textContent = String(visibleInColumn);
+      if (empty) {
+        if (columnCards.length === 0) {
+          empty.hidden = false;
+        } else {
+          empty.hidden = visibleInColumn > 0;
+          empty.textContent = 'No tasks match the selected filters.';
+        }
+      }
+    });
   }
+
   filters.forEach(button => button.addEventListener('click', () => {
     activeFilter = button.dataset.taskFilter;
     filters.forEach(item => item.classList.toggle('active', item === button));
@@ -73,6 +175,9 @@
   }));
   search.addEventListener('input', applyFilters);
   priority.addEventListener('change', applyFilters);
+  datePreset.addEventListener('change', applyFilters);
+  dateFrom.addEventListener('change', applyFilters);
+  dateTo.addEventListener('change', applyFilters);
 
   let dragged = null;
   cards.forEach(card => {

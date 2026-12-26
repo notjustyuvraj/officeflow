@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.19 — Inventory Procurement Setup
+# NFED 2.12.19 — Inventory Procurement Setup
 
 ## What was added
 
@@ -45,9 +45,9 @@ The procurement routes and file-download endpoints enforce the Admin/Executive i
 
 ## Deployment to the existing Vercel + Supabase environment
 
-1. **Take a fresh OfficeFlow backup first.** Download it from the Admin backup area. Keep a separate copy outside the repository.
-2. Check which earlier OfficeFlow SQL migration files have already been applied in the live Supabase project. Do not run the same completed migration again unnecessarily.
-3. The original procurement tables should already exist from `migrations/20261223_inventory_procurement.sql`. For OfficeFlow 2.12.27, open Supabase → SQL Editor and execute `migrations/20261224_inventory_procurement_item_autocreate.sql` once. It adds the Office Order item-line table and index without deleting or rewriting existing inventory records.
+1. **Take a fresh NFED backup first.** Download it from the Admin backup area. Keep a separate copy outside the repository.
+2. Check which earlier NFED SQL migration files have already been applied in the live Supabase project. Do not run the same completed migration again unnecessarily.
+3. The original procurement tables should already exist from `migrations/20261223_inventory_procurement.sql`. For NFED 2.12.27, open Supabase → SQL Editor and execute `migrations/20261224_inventory_procurement_item_autocreate.sql` once. It adds the Office Order item-line table and index without deleting or rewriting existing inventory records.
 4. Keep `OFFICEFLOW_SKIP_DB_INIT=true` in Vercel. The runtime will not create this schema when that flag is enabled; the one-time SQL migration must be applied first. Do not paste `DATABASE_URL` or the Supabase service-role key into chat or source files.
 5. Deploy the 2.12.27 source to a Vercel Preview first. Check `/health`, login as an Admin and an Executive, then verify that an Intern receives a forbidden response when opening `/inventory/procurement` directly.
 6. Create an Office Order with a new item, submit and approve it, then create a linked PO and confirm the item lines are pre-filled. Also create a PO with an item entered directly. Verify that both new items appear in Inventory at zero stock.

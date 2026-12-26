@@ -1,4 +1,31 @@
-# NFED OfficeFlow 2.12.31
+# NFED 2.12.36
+
+Admin can safely remove access for interns, executives and mentors, and archive startups. Historical records are retained; startup archiving also deactivates linked founder accounts.
+
+The Task Workboard includes calendar-based due-date filters for overdue, today, this week, next week, this month, custom ranges, and tasks without a due date.
+
+
+## Project attribution
+
+Designed & Developed by **Yuvraj Jha**. This developer credit is included in the application footer, sign-in page and HTML author metadata.
+
+
+## 2.12.35 — Calendar-based Task Workboard filters
+
+The Task Workboard can filter task cards by overdue, today, this week, next week, this month, a custom inclusive date range, or tasks without a due date. These date filters combine with the existing search, status and priority filters. Counts and empty states reflect the visible filtered tasks. Weeks run Monday through Sunday. No database migration is required.
+
+## 2.12.34 — Developer attribution
+
+A discreet “Designed & Developed by Yuvraj Jha” credit appears in the shared footer and sign-in page, with HTML author metadata and source/documentation attribution. No application logic or database changes.
+
+## 2.12.33 — Daily attendance date search
+
+Admins can select a calendar date on the Attendance page to see all people with a recorded check-in on that date. Results show role, check-in/check-out, recorded hours, office verification and distance when available. This is a read-only on-screen view with no daily download button. Existing monthly summaries and CSV export options remain unchanged. No database migration is required.
+
+## 2.12.32 — NFED branding
+
+Visible product wording now uses NFED. Application logic, routes, permissions, database schema, environment-variable names, storage bucket names and backup formats remain unchanged. Existing Vercel deployments with `OFFICEFLOW_SKIP_DB_INIT=true` can run `migrations/20261225_nfed_branding.sql` once to update system-managed help article copy.
+
 
 ## 2.12.31 — Individual attendance exports
 
@@ -14,7 +41,7 @@ Office Orders can contain optional item lines. Each line can select an existing 
 
 Run `migrations/20261224_inventory_procurement_item_autocreate.sql` in Supabase SQL Editor before deploying this version when `OFFICEFLOW_SKIP_DB_INIT=true`.
 
-This is the Flask/Jinja NFED OfficeFlow application package for Vercel and local deployment.
+This is the Flask/Jinja NFED application package for Vercel and local deployment.
 
 ## Inventory descriptions and search (2.12.26)
 
@@ -22,7 +49,7 @@ Admins and Executives can add or edit an optional description of up to 1,000 cha
 
 ## Manual assignees (2.12.25)
 
-The existing “Choose from OfficeFlow users” option is retained. Admins and Executives can switch to manual entry to record any person's name, contact and department, even when the person is not in the account list and has no OfficeFlow login. This is available for Tasks, Meeting action items, and the direct “Assign an item” inventory workflow. Manual assignees are tracking records only; they do not receive an OfficeFlow login or notification. Manual Inventory recipients appear in the manager's current-loans register and returns update stock normally. For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_manual_task_assignees.sql` once in Supabase SQL Editor before deploying.
+The existing “Choose from NFED users” option is retained. Admins and Executives can switch to manual entry to record any person's name, contact and department, even when the person is not in the account list and has no NFED login. This is available for Tasks, Meeting action items, and the direct “Assign an item” inventory workflow. Manual assignees are tracking records only; they do not receive an NFED login or notification. Manual Inventory recipients appear in the manager's current-loans register and returns update stock normally. For Vercel with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_manual_task_assignees.sql` once in Supabase SQL Editor before deploying.
 
 ## Inventory item photos (2.12.24)
 
@@ -88,7 +115,7 @@ See [SOCIAL_MEDIA_POST_REQUESTS.md](SOCIAL_MEDIA_POST_REQUESTS.md) for timing, n
 
 ## Staff identity documents and intern profile (2.12.22)
 
-The previous in-person Aadhaar approval workflow has been retired. Interns still complete academic and bank details, and now upload an Aadhaar document to finish their profile. Executives submit the same document from My Profile before their workspace unlocks. The upload choices are Masked Aadhaar or Full Aadhaar. Masked Aadhaar is preferred. A full Aadhaar upload should be used only where NFED has a lawful, documented need and has provided the required notice and obtained consent. OfficeFlow encrypts file bytes before storing them in private Supabase Storage, and only Admin can download them; each download is recorded for security. The upload is not an authenticity verification. Apply `migrations/20261223_staff_identity_documents.sql` once before Vercel deployment when `OFFICEFLOW_SKIP_DB_INIT=true`. See `INTERN_PROFILE_SETUP.md` for the details.
+The previous in-person Aadhaar approval workflow has been retired. Interns still complete academic and bank details, and now upload an Aadhaar document to finish their profile. Executives submit the same document from My Profile before their workspace unlocks. The upload choices are Masked Aadhaar or Full Aadhaar. Masked Aadhaar is preferred. A full Aadhaar upload should be used only where NFED has a lawful, documented need and has provided the required notice and obtained consent. NFED encrypts file bytes before storing them in private Supabase Storage, and only Admin can download them; each download is recorded for security. The upload is not an authenticity verification. Apply `migrations/20261223_staff_identity_documents.sql` once before Vercel deployment when `OFFICEFLOW_SKIP_DB_INIT=true`. See `INTERN_PROFILE_SETUP.md` for the details.
 
 ## Startup team strength (2.12.20)
 
@@ -106,3 +133,6 @@ Interns now enter their account holder name, bank, account number, account type 
 Newly uploaded item photos are normalized and compressed to WebP, with a 320px thumbnail generated for the list/catalogue. The thumbnail appears beside the item name; clicking it opens the full-size optimized image in a new tab. No SQL migration is required.
 
 After deploying, optionally run `python scripts/optimize_inventory_images.py` once to convert existing inventory images and generate thumbnails. Take a database and Storage backup first. The script requires the same database and Supabase Storage environment variables as the application.
+
+### Safe removal of people and startups (v2.12.36)
+Admins can remove access for interns, executives and mentors, and archive startups. These are reversible/deactivation-oriented actions rather than hard deletes: historical attendance, tasks, meetings, reports and documents are retained. Archiving a startup deactivates linked founder logins. No database migration is required.

@@ -1,12 +1,12 @@
 {% extends 'base.html' %}
-{% block title %}My Profile · OfficeFlow{% endblock %}
+{% block title %}My Profile · NFED{% endblock %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">MY ACCOUNT</div><h1>My Profile</h1><p class="muted">Keep your contact and professional details up to date.</p></div></div>
 {% if g.user.role == 'intern' %}<section class="panel profile-academic-link"><div class="panel-heading"><div><h2>Academic, bank &amp; Aadhaar profile</h2><p class="muted">Complete your Class 10, Class 12 and latest-semester scores, bank details and Aadhaar document upload.</p></div><a class="btn btn-primary" href="{{ url_for('intern_complete_profile') }}">Open academic profile</a></div></section>{% endif %}
 {% if g.user.role == 'executive' %}
 <section class="panel top-space" id="identity-document">
   <div class="panel-heading"><div><div class="eyebrow">STAFF IDENTITY DOCUMENT</div><h2>Aadhaar document</h2><p class="muted">Upload either a masked Aadhaar copy (recommended) or a full Aadhaar copy only where specifically required.</p></div>{% if identity_document %}<span class="status status-reviewed">Uploaded</span>{% else %}<span class="type-label">Required</span>{% endif %}</div>
-  <div class="identity-privacy-notice"><b>Secure document storage</b><p>OfficeFlow encrypts the file before placing it in private storage. Only Admin can download it; every download is recorded for security. Uploading is a document submission, not an authenticity verification. Masked Aadhaar is preferred; select Full Aadhaar only where NFED has a documented lawful need for the unmasked number.</p><a href="https://uidai.gov.in/en/aadhaar-online-services.html" target="_blank" rel="noopener noreferrer">UIDAI Aadhaar services ↗</a></div>
+  <div class="identity-privacy-notice"><b>Secure document storage</b><p>NFED encrypts the file before placing it in private storage. Only Admin can download it; every download is recorded for security. Uploading is a document submission, not an authenticity verification. Masked Aadhaar is preferred; select Full Aadhaar only where NFED has a documented lawful need for the unmasked number.</p><a href="https://uidai.gov.in/en/aadhaar-online-services.html" target="_blank" rel="noopener noreferrer">UIDAI Aadhaar services ↗</a></div>
   {% if identity_document %}<div class="flash flash-success">{{ 'Masked Aadhaar' if identity_document.document_type == 'masked_aadhaar' else ('Full Aadhaar' if identity_document.document_type == 'full_aadhaar' else 'Previously submitted ID') }} uploaded on {{ identity_document.uploaded_at[:10] }}. Upload a new file below to replace it.</div>{% endif %}
   <form method="post" enctype="multipart/form-data" action="{{ url_for('staff_identity_document_upload') }}" class="form-stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -31,13 +31,13 @@
     <div class="panel-heading"><div><h2>Personal information</h2><p class="muted">Your name and contact information.</p></div></div>
     <form method="post" enctype="multipart/form-data" class="form-stack" id="profile-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="save_profile">
-      <label>Profile photo<input type="file" name="profile_photo" id="profile-photo-input" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"><span class="help-text">Uploading a new photo replaces the current one everywhere in OfficeFlow.</span></label>
+      <label>Profile photo<input type="file" name="profile_photo" id="profile-photo-input" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"><span class="help-text">Uploading a new photo replaces the current one everywhere in NFED.</span></label>
       <label>Full name<input name="full_name" maxlength="120" required value="{{ profile.full_name }}"></label>
       <label>Email address<input type="email" name="email" maxlength="254" value="{{ profile.email }}" placeholder="name@example.com"></label>
       <label>Phone number<input type="tel" name="phone" maxlength="30" value="{{ profile.phone }}" placeholder="+91 98765 43210"></label>
       <label>Address<textarea name="address" rows="2" maxlength="250" placeholder="Your address">{{ profile.address }}</textarea></label>
       <label>Designation<input name="designation" maxlength="100" value="{{ profile.designation }}" placeholder="e.g. Software Intern, Operations Executive"></label>
-      <label>Joining date<input value="{{ joining_date }}" readonly aria-readonly="true"><span class="help-text">Joining date is read-only and comes from your OfficeFlow account record.</span></label>
+      <label>Joining date<input value="{{ joining_date }}" readonly aria-readonly="true"><span class="help-text">Joining date is read-only and comes from your NFED account record.</span></label>
       <button class="btn btn-primary" type="submit">Save profile</button>
     </form>
     <div class="profile-tools-row">

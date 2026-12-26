@@ -21,7 +21,7 @@ class ManualTaskAssigneeTests(unittest.TestCase):
         self.assertIn('assignee_mode == "manual"', route)
         self.assertIn('manual_assignee_contact', route)
         self.assertIn('manual_assignee_department', route)
-        self.assertIn('They do not need an OfficeFlow account', route)
+        self.assertIn('They do not need an NFED account', route)
 
     def test_task_and_meeting_forms_offer_manual_entry(self):
         env = Environment(loader=FileSystemLoader(str(ROOT / "templates")))

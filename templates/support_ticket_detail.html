@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Request #{{ ticket.id }} · OfficeFlow{% endblock %}
+{% block title %}Request #{{ ticket.id }} · NFED{% endblock %}
 {% block content %}
 <section class="page-heading">
   <div>
@@ -38,7 +38,7 @@
             {% elif event.event_type == 'updated' %}Request updated
             {% else %}Request activity{% endif %}
           </strong>
-          <p class="muted">{{ event.actor_name or 'OfficeFlow system' }} · {{ event.created_at }}</p>
+          <p class="muted">{{ event.actor_name or 'NFED system' }} · {{ event.created_at }}</p>
           {% if event.event_type == 'updated' %}
             {% if event.old_status != event.new_status %}<p>Status: {{ event.old_status }} → {{ event.new_status }}</p>{% endif %}
             {% if event.old_assigned_to != event.new_assigned_to %}<p>Assignee: {{ event.old_assignee_name or 'Unassigned' }} → {{ event.new_assignee_name or 'Unassigned' }}</p>{% endif %}

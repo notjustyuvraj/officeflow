@@ -1,4 +1,27 @@
-# NFED OfficeFlow 2.12.31 — Vercel deployment package
+# NFED 2.12.36 — Vercel deployment package
+
+## 2.12.36 — Safe account and startup removal
+
+Admins can deactivate Intern, Executive and Mentor accounts without deleting historical records. Admins can archive a startup, which deactivates its linked Founder logins. Related tasks, meetings, reports and documents are preserved. No database migration or new environment variable is required.
+
+
+## Project attribution
+
+Designed & Developed by **Yuvraj Jha**. The credit appears in the shared application footer, sign-in page and HTML author metadata. No environment variables, routes, database structures or runtime behavior are changed by this attribution update.
+
+
+## 2.12.35 — Developer attribution
+
+Added the developer credit to the shared footer and sign-in page and added HTML author metadata. No runtime logic, routes, database structures or environment variables changed.
+
+## 2.12.33 — Daily attendance date search
+
+Admins can choose a date from Admin → Attendance to display everyone with a recorded check-in on that date, including check-in/check-out times, recorded hours, and available location-verification details. The daily view is read-only and does not create a downloadable report. No schema migration or environment-variable change is required.
+
+## 2.12.32 — NFED branding
+
+The visible product name is now NFED. No routes, tables, permissions, storage identifiers, or environment-variable names have changed. On an existing Vercel/Supabase deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261225_nfed_branding.sql` once in Supabase SQL Editor to update only system-managed help article copy. User-created help articles are not changed. No schema migration is required.
+
 
 ## 2.12.31 — Individual attendance exports
 
@@ -12,13 +35,13 @@ Long workspace sidebar labels now remain on one line and can be fully viewed wit
 
 Before deploying, take a backup and run `migrations/20261224_inventory_procurement_item_autocreate.sql` once in Supabase SQL Editor. It adds Office Order item lines. Office Order and Purchase Order forms can create new catalogue items directly at zero stock; linking an approved Office Order to a PO pre-fills the PO lines. Only accepted Goods Received Note quantities increase actual inventory. No existing stock is rewritten.
 
-This package is based on the uploaded OfficeFlow 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile (with the former in-person identity approval now retired), and the 2.12.19 inventory procurement module.
+This package is based on the uploaded NFED 2.12.4 source, merged with the 2.12.8 performance patch and 2.12.9 test-fixture patch, plus a Vercel Flask deployment adapter, the 2.12.16 startup-profile workflow, the 2.12.17 social media post approval workflow, the 2.12.18 intern academic profile (with the former in-person identity approval now retired), and the 2.12.19 inventory procurement module.
 
 ## Important safety properties
 
 - No `.env`, `.git`, `.venv`, SQLite database, instance folder, uploads folder, or backup archives are included.
-- The existing Supabase PostgreSQL database and `officeflow-uploads` Storage bucket remain the system of record. Keep this Storage bucket **private**: startup certificates, founder identity documents and other uploads are served through authenticated, permission-checked OfficeFlow routes.
-- `SECRET_KEY` must be copied from the currently working Render service and kept unchanged. OfficeFlow derives its TOTP and startup-profile identifier encryption keys from `SECRET_KEY`; generating a different key can make stored TOTP secrets and encrypted PAN/GST/TAN/Aadhaar values unreadable.
+- The existing Supabase PostgreSQL database and `officeflow-uploads` Storage bucket remain the system of record. Keep this Storage bucket **private**: startup certificates, founder identity documents and other uploads are served through authenticated, permission-checked NFED routes.
+- `SECRET_KEY` must be copied from the currently working Render service and kept unchanged. NFED derives its TOTP and startup-profile identifier encryption keys from `SECRET_KEY`; generating a different key can make stored TOTP secrets and encrypted PAN/GST/TAN/Aadhaar values unreadable.
 - Vercel's filesystem is read-only except for temporary `/tmp` storage. The application uses `/tmp` only for scratch paths; persistent files remain in Supabase Storage.
 - Vercel deployment is a parallel deployment. Keep Render running until all Vercel workflows have been tested.
 
@@ -61,7 +84,7 @@ Do not set `RENDER` in Vercel. Vercel supplies its own `VERCEL` environment vari
 Before enabling `OFFICEFLOW_SKIP_DB_INIT=true`, apply the latest application schema once from a trusted local copy with your existing `.env` configured to the current Supabase project. From the project root run:
 
 ```powershell
-py -3 -c "import app; print('OfficeFlow schema/index initialization completed')"
+py -3 -c "import app; print('NFED schema/index initialization completed')"
 ```
 
 This imports the app and executes the idempotent `init_db()` routine, including the performance indexes. It modifies schema/index metadata but is intended to preserve existing rows. Do this only after a fresh backup. Do not run the command from a Vercel runtime.
@@ -85,7 +108,7 @@ Founders can submit a social media post request with one or more platforms, a ti
 
 The decision window is 72 hours from submission. At 48 hours, reminders begin and repeat every 12 hours for requests still awaiting a decision. If still Pending Approval or In Review at the 72-hour deadline, the request becomes `Auto-approved`; this is approval of the request only and **does not publish** anything to a social platform. Manual approval/decline stops reminders.
 
-Vercel Schedules invokes the secured endpoint every 15 minutes. On Hobby, Schedules have a 15-minute jitter window, so the action may run up to roughly 15 minutes after its 72-hour eligibility time. The schedule uses the existing `CRON_SECRET` environment variable. Vercel sends it as `Authorization: Bearer <CRON_SECRET>` for path targets. The notification bell/toast poller displays new in-app notifications while a user has OfficeFlow open. Notification emails are not queued or sent.
+Vercel Schedules invokes the secured endpoint every 15 minutes. On Hobby, Schedules have a 15-minute jitter window, so the action may run up to roughly 15 minutes after its 72-hour eligibility time. The schedule uses the existing `CRON_SECRET` environment variable. Vercel sends it as `Authorization: Bearer <CRON_SECRET>` for path targets. The notification bell/toast poller displays new in-app notifications while a user has NFED open. Notification emails are not queued or sent.
 
 No new environment variable is required beyond the existing `CRON_SECRET`. Keep it configured in Vercel Production.
 
@@ -184,7 +207,7 @@ Before deploying with `OFFICEFLOW_SKIP_DB_INIT=true`, take a fresh database back
 
 ## Manual assignees (2.12.25)
 
-Before deploying with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_manual_task_assignees.sql` once in Supabase SQL Editor. It adds optional manual-recipient columns to `public.tasks` and `public.inventory_assignments`; existing records are retained. Admins and Executives keep the existing registered-user selectors and can also manually enter a person's name, contact and free-text department for Tasks, Meeting action items and direct Inventory assignments. Manual recipients do not need an OfficeFlow account and do not receive login credentials or in-app notifications. Inventory manual recipients remain visible to managers in the current-loans register, and returns correctly replenish stock.
+Before deploying with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_manual_task_assignees.sql` once in Supabase SQL Editor. It adds optional manual-recipient columns to `public.tasks` and `public.inventory_assignments`; existing records are retained. Admins and Executives keep the existing registered-user selectors and can also manually enter a person's name, contact and free-text department for Tasks, Meeting action items and direct Inventory assignments. Manual recipients do not need an NFED account and do not receive login credentials or in-app notifications. Inventory manual recipients remain visible to managers in the current-loans register, and returns correctly replenish stock.
 
 ## Inventory item photos (2.12.24)
 
@@ -204,3 +227,5 @@ The Admin sidebar no longer includes Audit log, Email delivery, Analytics or Pri
 
 For an existing Supabase deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_remove_notification_email_and_analytics.sql` in Supabase SQL Editor before deploying. This drops the retired notification outbox and analytics table. It deliberately retains `audit_logs` as an internal security record table.
 
+### Safe removal of people and startups (v2.12.36)
+Admins can remove access for interns, executives and mentors, and archive startups. These are reversible/deactivation-oriented actions rather than hard deletes: historical attendance, tasks, meetings, reports and documents are retained. Archiving a startup deactivates linked founder logins. No database migration is required.

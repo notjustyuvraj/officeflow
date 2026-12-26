@@ -11,7 +11,7 @@ The update follows the four-step information architecture documented in the offi
 
 ## Apply
 
-Copy the contents of this package over the existing OfficeFlow repository, preserving the directory structure. Then commit and push. No Supabase migration is required because the database schema and routes are unchanged.
+Copy the contents of this package over the existing NFED repository, preserving the directory structure. Then commit and push. No Supabase migration is required because the database schema and routes are unchanged.
 
 ```bash
 git add .

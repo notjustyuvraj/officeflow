@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block title %}Admin dashboard · OfficeFlow{% endblock %}
+{% extends 'base.html' %}{% block title %}Admin dashboard · NFED{% endblock %}
 {% block content %}
 <div class="page-heading dashboard-hero"><div><div class="eyebrow">OFFICE &amp; INCUBATION OVERVIEW</div><h1>Good day, {{ g.user.full_name.split(' ')[0] }}</h1><p class="muted">Your people, projects and priorities — in one clear workspace.</p></div><div class="heading-actions"><a class="btn btn-outline" href="{{ url_for('office_settings_page') }}">Office check-in setup</a><a class="btn btn-outline" href="{{ url_for('new_task') }}">＋ Assign task</a><a class="btn btn-primary" href="{{ url_for('new_startup') }}">＋ Add startup</a></div></div>
 <div class="stat-grid dashboard-stat-grid">

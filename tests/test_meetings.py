@@ -88,7 +88,7 @@ class MeetingWorkflowTests(unittest.TestCase):
         form = self.admin.get("/tasks/new")
         self.assertEqual(form.status_code, 200)
         form_text = form.get_data(as_text=True)
-        self.assertIn("Choose from OfficeFlow users", form_text)
+        self.assertIn("Choose from NFED users", form_text)
         self.assertIn("Manually enter a person", form_text)
         response = self.admin.post("/tasks/new", data={
             "csrf_token": "test-csrf", "title": "Collect vendor quotations",

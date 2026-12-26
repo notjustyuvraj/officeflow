@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.26 — Inventory descriptions and search
+# NFED 2.12.26 — Inventory descriptions and search
 
 ## What changed
 
@@ -13,7 +13,7 @@
 1. Back up the Supabase database.
 2. Open Supabase Dashboard → SQL Editor.
 3. Run the complete file `migrations/20261224_inventory_item_descriptions.sql` once.
-4. Replace the project source with the contents of `NFED_OfficeFlow_Vercel_2.12.26_Inventory_Descriptions_Search.zip`.
+4. Replace the project source with the contents of `NFED_NFED_Vercel_2.12.26_Inventory_Descriptions_Search.zip`.
 5. Commit and push the changes to GitHub, then deploy from Vercel.
 6. Keep the existing environment variables and `OFFICEFLOW_SKIP_DB_INIT=true` setting unchanged.
 

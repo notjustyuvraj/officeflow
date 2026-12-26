@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.28 — Sidebar horizontal scrolling
+# NFED 2.12.28 — Sidebar horizontal scrolling
 
 ## What changed
 

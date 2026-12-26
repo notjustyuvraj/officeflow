@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block title %}Executives · OfficeFlow{% endblock %}
+{% extends 'base.html' %}{% block title %}Executives · NFED{% endblock %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">PEOPLE</div><h1>Executives</h1><p class="muted">Create and manage executive accounts. New Executive accounts must submit an identity document before accessing the workspace.</p></div></div>
 <div class="two-column interns-layout">
@@ -10,12 +10,12 @@
       <button class="btn btn-primary" type="submit">Create executive account</button>
     </form>
   </section>
-  <section class="panel"><div class="panel-heading"><div><h2>Executive accounts</h2><p class="muted">{{ executives|length }} account(s)</p></div></div>
+  <section class="panel"><div class="panel-heading"><div><h2>Executive accounts</h2><p class="muted">{{ executives|length }} account(s) · Removing access preserves task and meeting history.</p></div></div>
     {% if executives %}<div class="simple-list">{% for executive in executives %}
       <div class="list-row"><div class="avatar">{{ executive.full_name[:1].upper() }}</div><div class="list-main"><b>{{ executive.full_name }}</b><span>{{ executive.username }}</span></div>
         <span class="status {% if executive.active %}status-reviewed{% else %}status-cancelled{% endif %}">{% if executive.active %}Active{% else %}Disabled{% endif %}</span>
         <span class="status {% if executive.aadhaar_document_type %}status-reviewed{% else %}status-pending{% endif %}">{% if executive.aadhaar_document_type %}Aadhaar uploaded{% else %}Aadhaar missing{% endif %}</span>
-        <form method="post" action="{{ url_for('toggle_executive', user_id=executive.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-quiet btn-small" type="submit">{% if executive.active %}Disable{% else %}Enable{% endif %}</button></form>
+        <form method="post" action="{{ url_for('toggle_executive', user_id=executive.id) }}" onsubmit="return !{{ 'true' if executive.active else 'false' }} || confirm('Remove this executive’s access? Assigned tasks, meetings and history will be preserved.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-quiet btn-small" type="submit">{% if executive.active %}Remove access{% else %}Restore access{% endif %}</button></form>
       </div>{% endfor %}</div>{% else %}<div class="empty-state">No executive accounts yet. Create the first account using the form.</div>{% endif %}
   </section>
 </div>

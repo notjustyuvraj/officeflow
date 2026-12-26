@@ -1,4 +1,4 @@
-# NFED OfficeFlow 2.12.24 — Inventory item images
+# NFED 2.12.24 — Inventory item images
 
 ## What changed
 
@@ -10,7 +10,7 @@ The uploaded photo appears as a thumbnail in the Admin / Executive master stock 
 
 - Image bytes are stored in the existing `officeflow-uploads` Supabase Storage bucket under `inventory_items/<item-id>/`.
 - Keep the bucket private. No public bucket policy or new environment variable is required.
-- OfficeFlow serves item photos through `/inventory/items/<item-id>/image`, protected by the existing Inventory access check (Admin, Executive and Intern only).
+- NFED serves item photos through `/inventory/items/<item-id>/image`, protected by the existing Inventory access check (Admin, Executive and Intern only).
 - The database stores only the private object path, sanitized filename and validated content type.
 - Only Admin and Executive can create, replace or remove item images because item editing remains manager-only.
 

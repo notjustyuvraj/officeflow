@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block title %}{{ page_title }} · OfficeFlow{% endblock %}
+{% extends 'base.html' %}{% block title %}{{ page_title }} · NFED{% endblock %}
 {% block content %}
 <div class="content-narrow">
   <div class="page-heading"><div><div class="eyebrow">MEETINGS</div><h1>{{ page_title }}</h1><p class="muted">Use one form for internal meetings and startup pitches or demos.</p>{% if meeting and meeting.meeting_request_id %}<p class="help-text">This meeting will be linked to a founder's meeting request.</p>{% endif %}</div><a class="text-link" href="{{ url_for('meetings_page') }}">← Back to meetings</a></div>

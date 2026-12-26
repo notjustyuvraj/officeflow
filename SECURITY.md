@@ -2,7 +2,7 @@
 
 ## Supported version
 
-Security fixes should be applied to the latest maintained OfficeFlow release. Older ZIP copies may not contain current fixes.
+Security fixes should be applied to the latest maintained NFED release. Older ZIP copies may not contain current fixes.
 
 ## Reporting a vulnerability
 

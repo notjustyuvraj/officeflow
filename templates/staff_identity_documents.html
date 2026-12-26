@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Staff identity documents · OfficeFlow{% endblock %}
+{% block title %}Staff identity documents · NFED{% endblock %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">RESTRICTED STAFF RECORDS</div><h1>Staff identity documents</h1><p class="muted">Admin-only register for identity documents submitted by Intern and Executive accounts. Each download is recorded for security.</p></div></div>
 <div class="stat-grid"><div class="stat-card"><span class="stat-label">Awaiting upload</span><strong>{{ pending_count }}</strong><span class="stat-foot">Active staff without a document</span></div><div class="stat-card"><span class="stat-label">Staff accounts</span><strong>{{ staff|length }}</strong><span class="stat-foot">Intern and Executive accounts, including disabled records</span></div></div>
