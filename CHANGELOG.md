@@ -1,4 +1,4 @@
-## 2.12.37 — Permanent startup deletion
+## 2.12.38 — Permanent startup deletion
 - Added an Admin-only, CSRF-protected permanent-delete action to the Startup Portfolio, available for active and archived startups.
 - Permanently removes the startup row and its milestones, requirements, meeting requests, startup-tagged tasks, startup meetings, founder profile rows and document metadata.
 - Removes startup profile documents and startup-meeting attachments from configured private storage after the database transaction commits.
@@ -241,3 +241,13 @@ No database records were edited by preparing this source package. New indexes ar
 - Validates image extension, file signature and a 5 MB size limit. New uploads replace the previous image; managers can also remove an existing image.
 - Stores image bytes in the existing private `officeflow-uploads` Supabase Storage bucket (or local uploads in SQLite mode), not in database rows.
 - Added an additive Supabase migration and image backup / restore / local-to-Supabase migration support. Existing inventory items remain unchanged and may have no image.
+
+## NFED 2.12.38 — Permanent intern and executive account deletion
+
+- Added Admin-only permanent deletion for individual intern and executive accounts.
+- Requires exact username confirmation and Admin password re-authentication.
+- Blocks deletion while inventory assignments remain outstanding.
+- Removes personal attendance, daily reports, leave requests, identity uploads, profile photos, notifications, personal profile data and assigned tasks.
+- Preserves shared organisational records created by the person with creator references cleared.
+- Deletes personal files from configured storage after the database transaction commits and reports cleanup failures.
+- No database schema migration required.

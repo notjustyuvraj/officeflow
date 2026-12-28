@@ -4623,6 +4623,140 @@ def admin_dashboard():
                            on_leave_today=on_leave_today, leave_people_today=leave_people_today, expected_staff=expected_staff)
 
 
+def permanently_delete_staff_account(user_id: int, expected_role: str) -> tuple[bool, str, int]:
+    """Permanently delete one Intern/Executive account and its personal records.
+
+    Re-authenticates the Admin and requires the target username to be typed exactly.
+    Operational records created by the staff member are retained with creator links
+    cleared; personal attendance/reports/leave/profile data and assigned tasks are
+    deleted. The deletion is blocked while issued inventory remains outstanding.
+    Uploaded personal files are deleted from storage after the DB transaction commits.
+    """
+    if expected_role not in {"intern", "executive"}:
+        abort(404)
+
+    confirm_username = request.form.get("confirm_username", "").strip()
+    admin_password = request.form.get("admin_password", "")
+    admin_id = int(g.user["id"])
+    storage_paths: list[str] = []
+    deleted_counts: dict[str, int] = {}
+    with db_session() as db:
+        target = db.execute(
+            "SELECT id, username, full_name, role, profile_photo FROM users WHERE id=? AND role=?",
+            (user_id, expected_role),
+        ).fetchone()
+        if not target:
+            abort(404)
+
+        admin = db.execute(
+            "SELECT password_hash FROM users WHERE id=? AND role='admin' AND active=1",
+            (admin_id,),
+        ).fetchone()
+        if not admin or not check_password_hash(admin["password_hash"], admin_password):
+            return False, "Admin password is incorrect. No records were deleted.", 0
+        if not hmac.compare_digest(confirm_username.casefold(), str(target["username"]).casefold()):
+            return False, "The username confirmation did not match. No records were deleted.", 0
+
+        outstanding_inventory = db.execute(
+            "SELECT COUNT(*) AS n FROM inventory_assignments WHERE user_id=? AND returned_quantity < quantity",
+            (user_id,),
+        ).fetchone()["n"]
+        if int(outstanding_inventory or 0) > 0:
+            return False, (
+                f"This account still has {int(outstanding_inventory)} outstanding inventory assignment(s). "
+                "Return the issued items before permanently deleting the account."
+            ), 0
+
+        if target["profile_photo"]:
+            storage_paths.append(str(target["profile_photo"]))
+        storage_paths.extend(
+            str(row["stored_name"]) for row in db.execute(
+                "SELECT stored_name FROM staff_identity_documents WHERE user_id=? AND COALESCE(stored_name,'')<>''",
+                (user_id,),
+            ).fetchall()
+        )
+        storage_paths.extend(
+            str(row["stored_name"]) for row in db.execute(
+                "SELECT stored_name FROM reports WHERE user_id=? AND COALESCE(stored_name,'')<>''",
+                (user_id,),
+            ).fetchall()
+        )
+        storage_paths.extend(
+            str(row["attachment_path"]) for row in db.execute(
+                "SELECT attachment_path FROM leave_requests WHERE requester_id=? AND COALESCE(attachment_path,'')<>''",
+                (user_id,),
+            ).fetchall()
+        )
+
+        # Preserve organization-wide meetings/startups/tasks created by this user,
+        # but remove their creator association. Personal task assignments are deleted.
+        db.execute("UPDATE meetings SET created_by=NULL WHERE created_by=?", (user_id,))
+        db.execute("UPDATE startups SET created_by=NULL WHERE created_by=?", (user_id,))
+        db.execute("UPDATE tasks SET created_by=NULL WHERE created_by=?", (user_id,))
+        db.execute("UPDATE support_ticket_events SET old_assigned_to=NULL WHERE old_assigned_to=?", (user_id,))
+        db.execute("UPDATE support_ticket_events SET new_assigned_to=NULL WHERE new_assigned_to=?", (user_id,))
+
+        result = db.execute("DELETE FROM tasks WHERE assignee_id=?", (user_id,))
+        deleted_counts["assigned_tasks"] = max(0, int(getattr(result, "rowcount", 0) or 0))
+        result = db.execute("DELETE FROM attendance WHERE user_id=?", (user_id,))
+        deleted_counts["attendance_records"] = max(0, int(getattr(result, "rowcount", 0) or 0))
+        result = db.execute("DELETE FROM reports WHERE user_id=?", (user_id,))
+        deleted_counts["daily_reports"] = max(0, int(getattr(result, "rowcount", 0) or 0))
+        result = db.execute("DELETE FROM leave_requests WHERE requester_id=?", (user_id,))
+        deleted_counts["leave_requests"] = max(0, int(getattr(result, "rowcount", 0) or 0))
+
+        # Remove audit entries that directly identify this user as an entity.
+        # Other operational audit events remain, with their actor FK set to NULL
+        # by the users FK, preserving a minimally identifying audit history.
+        db.execute(
+            "DELETE FROM audit_logs WHERE entity_type='user' AND entity_id=?",
+            (str(user_id),),
+        )
+
+        deleted_user = db.execute(
+            "DELETE FROM users WHERE id=? AND role=?",
+            (user_id, expected_role),
+        )
+        if int(getattr(deleted_user, "rowcount", 0) or 0) != 1:
+            raise RuntimeError("Staff account deletion did not remove exactly one user record.")
+
+        insert_audit(
+            db, "staff_account_permanently_deleted", "staff_account", f"{expected_role}:{user_id}",
+            {
+                "role": expected_role,
+                "permanently_deleted": True,
+                "attendance_records_deleted": deleted_counts["attendance_records"],
+                "daily_reports_deleted": deleted_counts["daily_reports"],
+                "leave_requests_deleted": deleted_counts["leave_requests"],
+                "assigned_tasks_deleted": deleted_counts["assigned_tasks"],
+                "personal_storage_files_cleanup_pending": len(set(storage_paths)),
+                "username_or_name_retained": False,
+            },
+            actor_id=admin_id, actor_role="admin",
+        )
+
+    failed_storage_deletes = 0
+    for stored_path in dict.fromkeys(storage_paths):
+        try:
+            storage_delete(stored_path)
+        except FileNotFoundError:
+            pass
+        except Exception:
+            failed_storage_deletes += 1
+            app.logger.exception("Could not remove a staff personal file after permanent account deletion")
+
+    if failed_storage_deletes:
+        write_audit(
+            "staff_account_storage_cleanup_incomplete", "staff_account", f"{expected_role}:{user_id}",
+            {"failed_file_deletions": failed_storage_deletes}, actor_id=admin_id, actor_role="admin",
+        )
+        return True, (
+            f"The {expected_role} account and database records were permanently deleted, "
+            f"but {failed_storage_deletes} personal file(s) could not be removed from storage. Check server logs and private storage."
+        ), failed_storage_deletes
+    return True, f"The {expected_role} account and its personal records were permanently deleted.", 0
+
+
 @app.route("/admin/interns", methods=["GET", "POST"])
 @admin_required
 def interns_page():
@@ -4662,6 +4796,14 @@ def toggle_intern(user_id: int):
         db.execute("UPDATE users SET active=? WHERE id=?", (new_active, user_id))
     write_audit("intern_account_status_changed", "user", user_id, {"active": bool(new_active)}, actor_id=g.user["id"], actor_role=g.user["role"])
     flash("Intern account status updated.", "success")
+    return redirect(url_for("interns_page"))
+
+
+@app.post("/admin/interns/<int:user_id>/delete")
+@admin_required
+def delete_intern_permanently(user_id: int):
+    deleted, message, storage_failures = permanently_delete_staff_account(user_id, "intern")
+    flash(message, "warning" if deleted and storage_failures else "success" if deleted else "error")
     return redirect(url_for("interns_page"))
 
 
@@ -4710,6 +4852,14 @@ def toggle_executive(user_id: int):
         db.execute("UPDATE users SET active=? WHERE id=?", (new_active, user_id))
     write_audit("executive_account_status_changed", "user", user_id, {"active": bool(new_active)}, actor_id=g.user["id"], actor_role=g.user["role"])
     flash("Executive account status updated.", "success")
+    return redirect(url_for("executives_page"))
+
+
+@app.post("/admin/executives/<int:user_id>/delete")
+@admin_required
+def delete_executive_permanently(user_id: int):
+    deleted, message, storage_failures = permanently_delete_staff_account(user_id, "executive")
+    flash(message, "warning" if deleted and storage_failures else "success" if deleted else "error")
     return redirect(url_for("executives_page"))
 
 

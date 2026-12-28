@@ -37,7 +37,7 @@ class AlignmentConsistencyTests(unittest.TestCase):
         self.assertIn(".attendance-export-form {", self.css)
 
     def test_css_cache_version_matches_release(self):
-        self.assertIn("filename='style.css', v='2.12.37'", self.base)
+        self.assertIn("filename='style.css', v='2.12.38'", self.base)
 
 
 if __name__ == "__main__":

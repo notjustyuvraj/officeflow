@@ -1,8 +1,8 @@
-# NFED 2.12.37 — Vercel deployment package
+# NFED 2.12.38 — Vercel deployment package
 
-## 2.12.37 — Safe account and startup removal
+## 2.12.38 — Safe account and startup removal
 
-Admins can deactivate Intern, Executive and Mentor accounts without deleting historical records. Admins can archive a startup or permanently delete it from Startup Portfolio. Permanent deletion removes startup-specific tasks, meetings, requirements, milestones, founder profile rows and stored profile/meeting files; linked Founder logins are deactivated and detached rather than deleted so unrelated user history is preserved. A minimal deletion audit event remains. No database migration or new environment variable is required.
+Admins can deactivate Intern, Executive and Mentor accounts without deleting historical records. Admins can permanently delete an individual Intern or Executive from the corresponding account list after entering the exact username and re-authenticating with the Admin password. Deletion is blocked while inventory is still issued to that person. Personal attendance, daily reports, leave requests, profile/identity uploads, personal profile records and tasks assigned to that person are deleted; shared organisation meetings/startups and tasks they created are retained with creator links cleared. Admins can archive or permanently delete a selected startup from Startup Portfolio. Startup deletion removes startup-specific tasks, meetings, requirements, milestones, founder profile rows and stored profile/meeting files; linked Founder logins are deactivated and detached to preserve unrelated user history. A minimal deletion audit event remains. No database migration or new environment variable is required. Historical backup archives are not automatically rewritten and must be handled according to the organisation's backup-retention policy.
 
 
 ## Project attribution
@@ -227,8 +227,8 @@ The Admin sidebar no longer includes Audit log, Email delivery, Analytics or Pri
 
 For an existing Supabase deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_remove_notification_email_and_analytics.sql` in Supabase SQL Editor before deploying. This drops the retired notification outbox and analytics table. It deliberately retains `audit_logs` as an internal security record table.
 
-### Safe removal of people and startups (v2.12.37)
+### Safe removal of people and startups (v2.12.38)
 Admins can remove access for interns, executives and mentors, and archive startups. These are reversible/deactivation-oriented actions rather than hard deletes: historical attendance, tasks, meetings, reports and documents are retained. Archiving a startup deactivates linked founder logins. No database migration is required.
 
-### Permanent startup deletion (v2.12.37)
+### Permanent startup deletion (v2.12.38)
 Admins can permanently delete a startup from Startup Portfolio. The operation removes the startup record and its directly related milestones, requirements, meeting requests, startup-tagged tasks, startup meetings, founder profile rows and stored startup documents/meeting attachments. Linked founder login accounts are deactivated and detached rather than deleted, so unrelated user-linked attendance and report history is not destroyed. A minimal deletion audit record remains without the startup name. Storage cleanup failures are reported for follow-up. No database migration is required.

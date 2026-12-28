@@ -6,16 +6,29 @@
     <form method="post" class="form-stack"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Full name<input name="full_name" required maxlength="120" placeholder="Executive's full name"></label>
       <label>Username<input name="username" required maxlength="80" placeholder="e.g. rahul.exec" autocomplete="off"></label>
-      <label>Temporary password<input type="password" name="password" required minlength="12" placeholder="At least 8 characters" autocomplete="new-password"></label>
+      <label>Temporary password<input type="password" name="password" required minlength="12" placeholder="At least 12 characters" autocomplete="new-password"></label>
       <button class="btn btn-primary" type="submit">Create executive account</button>
     </form>
   </section>
-  <section class="panel"><div class="panel-heading"><div><h2>Executive accounts</h2><p class="muted">{{ executives|length }} account(s) · Removing access preserves task and meeting history.</p></div></div>
+  <section class="panel"><div class="panel-heading"><div><h2>Executive accounts</h2><p class="muted">{{ executives|length }} account(s) · Remove access to retain history, or permanently delete an account and its personal records.</p></div></div>
     {% if executives %}<div class="simple-list">{% for executive in executives %}
-      <div class="list-row"><div class="avatar">{{ executive.full_name[:1].upper() }}</div><div class="list-main"><b>{{ executive.full_name }}</b><span>{{ executive.username }}</span></div>
+      <div class="list-row staff-account-row"><div class="avatar">{{ executive.full_name[:1].upper() }}</div><div class="list-main"><b>{{ executive.full_name }}</b><span>{{ executive.username }}</span></div>
         <span class="status {% if executive.active %}status-reviewed{% else %}status-cancelled{% endif %}">{% if executive.active %}Active{% else %}Disabled{% endif %}</span>
         <span class="status {% if executive.aadhaar_document_type %}status-reviewed{% else %}status-pending{% endif %}">{% if executive.aadhaar_document_type %}Aadhaar uploaded{% else %}Aadhaar missing{% endif %}</span>
         <form method="post" action="{{ url_for('toggle_executive', user_id=executive.id) }}" onsubmit="return !{{ 'true' if executive.active else 'false' }} || confirm('Remove this executive’s access? Assigned tasks, meetings and history will be preserved.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-quiet btn-small" type="submit">{% if executive.active %}Remove access{% else %}Restore access{% endif %}</button></form>
+        <details class="staff-permanent-delete">
+          <summary class="btn btn-destructive btn-small">Delete permanently</summary>
+          <div class="staff-delete-panel">
+            <strong>Permanent deletion</strong>
+            <p>This removes the executive's account, profile, attendance, daily reports, leave requests, personal uploads and tasks assigned to them. Existing organization meetings and tasks they created are retained without a creator link. Outstanding inventory must be returned first. This cannot be undone.</p>
+            <form method="post" action="{{ url_for('delete_executive_permanently', user_id=executive.id) }}" class="form-stack" onsubmit="return confirm('Permanently delete executive {{ executive.username|e }} and their personal records? This cannot be undone.');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <label>Type the username to confirm<input name="confirm_username" required autocomplete="off" placeholder="{{ executive.username }}"></label>
+              <label>Re-enter your Admin password<input type="password" name="admin_password" required autocomplete="current-password"></label>
+              <button class="btn btn-destructive" type="submit">Confirm permanent deletion</button>
+            </form>
+          </div>
+        </details>
       </div>{% endfor %}</div>{% else %}<div class="empty-state">No executive accounts yet. Create the first account using the form.</div>{% endif %}
   </section>
 </div>

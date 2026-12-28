@@ -716,3 +716,15 @@ form select, form textarea {
 
 /* Admin-only startup archive and permanent-delete actions. */
 .startup-admin-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}.startup-delete-form{display:flex;justify-content:flex-end;margin:0}.startup-delete-form .btn{min-height:32px}.btn-destructive{background:#fff1f0;color:#a12622;border-color:#f0c2bf}.btn-destructive:hover{background:#a12622;color:#fff;border-color:#a12622}
+
+/* Admin permanent staff-account deletion controls. */
+.staff-account-row { flex-wrap: wrap; align-items: center; }
+.staff-permanent-delete { position: relative; flex: 0 0 auto; }
+.staff-permanent-delete > summary { display: inline-flex; align-items: center; justify-content: center; list-style: none; cursor: pointer; }
+.staff-permanent-delete > summary::-webkit-details-marker { display: none; }
+.staff-delete-panel { flex: 1 1 100%; width: min(100%, 430px); margin-top: 10px; padding: 14px; border: 1px solid #efc4c1; border-radius: 12px; background: #fffafa; color: var(--ink, #243047); }
+.staff-delete-panel p { margin: 6px 0 12px; color: var(--muted, #64748b); font-size: 13px; line-height: 1.5; }
+.staff-delete-panel form { gap: 10px; }
+.staff-delete-panel label { display: grid; gap: 5px; font-size: 12px; font-weight: 650; }
+.staff-delete-panel input { width: 100%; min-width: 0; }
+@media (max-width: 700px) { .staff-delete-panel { width: 100%; } }
