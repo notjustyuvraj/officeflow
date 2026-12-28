@@ -4789,6 +4789,130 @@ def archive_startup(startup_id: int):
     return redirect(url_for("startups_page", status="Archived"))
 
 
+@app.post("/admin/startups/<int:startup_id>/delete")
+@admin_required
+def delete_startup_permanently(startup_id: int):
+    """Permanently remove one startup and its startup-specific operational data.
+
+    Founder login rows are deactivated and detached rather than deleted because
+    attendance, reports, support history, or other user-linked records may exist.
+    Startup profile documents and startup-meeting attachments are removed from
+    configured file storage after the database transaction commits.
+    """
+    storage_paths: list[str] = []
+    with db_session() as db:
+        startup = db.execute(
+            "SELECT id, name FROM startups WHERE id=?", (startup_id,)
+        ).fetchone()
+        if not startup:
+            abort(404)
+
+        storage_paths.extend(
+            str(row["stored_name"]) for row in db.execute(
+                "SELECT stored_name FROM startup_documents WHERE startup_id=? AND COALESCE(stored_name,'')<>''",
+                (startup_id,),
+            ).fetchall()
+        )
+        storage_paths.extend(
+            str(row["stored_name"]) for row in db.execute(
+                "SELECT a.stored_name FROM meeting_attachments a JOIN meetings m ON m.id=a.meeting_id "
+                "WHERE m.startup_id=? AND COALESCE(a.stored_name,'')<>''",
+                (startup_id,),
+            ).fetchall()
+        )
+        founder_ids = [int(row["id"]) for row in db.execute(
+            "SELECT id FROM users WHERE role='founder' AND startup_id=? ORDER BY id",
+            (startup_id,),
+        ).fetchall()]
+
+        # Delete task records tied to this startup or to its startup meetings.
+        deleted_task_result = db.execute(
+            "DELETE FROM tasks WHERE startup_id=? OR meeting_id IN "
+            "(SELECT id FROM meetings WHERE startup_id=?)",
+            (startup_id, startup_id),
+        )
+        deleted_tasks = max(0, int(getattr(deleted_task_result, "rowcount", 0) or 0))
+
+        # Remove request rows before meetings so scheduled_meeting_id links do not
+        # leave dangling request records. The remaining children use FK cascades.
+        delete_result = db.execute("DELETE FROM startup_meeting_requests WHERE startup_id=?", (startup_id,))
+        deleted_meeting_requests = max(0, int(getattr(delete_result, "rowcount", 0) or 0))
+        delete_result = db.execute("DELETE FROM startup_requirements WHERE startup_id=?", (startup_id,))
+        deleted_requirements = max(0, int(getattr(delete_result, "rowcount", 0) or 0))
+        delete_result = db.execute("DELETE FROM startup_milestones WHERE startup_id=?", (startup_id,))
+        deleted_milestones = max(0, int(getattr(delete_result, "rowcount", 0) or 0))
+        delete_result = db.execute("DELETE FROM startup_documents WHERE startup_id=?", (startup_id,))
+        deleted_documents = max(0, int(getattr(delete_result, "rowcount", 0) or 0))
+        delete_result = db.execute("DELETE FROM startup_founders WHERE startup_id=?", (startup_id,))
+        deleted_founders = max(0, int(getattr(delete_result, "rowcount", 0) or 0))
+
+        db.execute("DELETE FROM meeting_attendance WHERE meeting_id IN "
+                   "(SELECT id FROM meetings WHERE startup_id=?)", (startup_id,))
+        db.execute("DELETE FROM meeting_attendees WHERE meeting_id IN "
+                   "(SELECT id FROM meetings WHERE startup_id=?)", (startup_id,))
+        db.execute("DELETE FROM meeting_attachments WHERE meeting_id IN "
+                   "(SELECT id FROM meetings WHERE startup_id=?)", (startup_id,))
+        deleted_meeting_result = db.execute("DELETE FROM meetings WHERE startup_id=?", (startup_id,))
+        deleted_meetings = max(0, int(getattr(deleted_meeting_result, "rowcount", 0) or 0))
+
+        # Invalidate active founder sessions. Keep the independent user records
+        # to avoid destroying attendance/report history unrelated to the startup.
+        db.execute(
+            "UPDATE users SET active=0, startup_id=NULL, session_version=COALESCE(session_version, 1)+1 "
+            "WHERE role='founder' AND startup_id=?",
+            (startup_id,),
+        )
+
+        # Clear old startup-specific audit payloads that may contain its name,
+        # then retain a minimal deletion event without the startup's name or data.
+        db.execute("DELETE FROM audit_logs WHERE entity_type='startup' AND entity_id=?", (str(startup_id),))
+        startup_delete_result = db.execute("DELETE FROM startups WHERE id=?", (startup_id,))
+        if getattr(startup_delete_result, "rowcount", 0) != 1:
+            raise RuntimeError("Startup deletion did not remove exactly one startup record.")
+
+        insert_audit(
+            db, "startup_permanently_deleted", "startup", startup_id,
+            {
+                "permanently_deleted": True,
+                "related_meetings_deleted": deleted_meetings,
+                "related_tasks_deleted": deleted_tasks,
+                "milestones_deleted": deleted_milestones,
+                "requirements_deleted": deleted_requirements,
+                "meeting_requests_deleted": deleted_meeting_requests,
+                "founder_profile_rows_deleted": deleted_founders,
+                "startup_document_rows_deleted": deleted_documents,
+                "linked_founder_accounts_deactivated": len(founder_ids),
+                "startup_name_retained": False,
+            },
+            actor_id=g.user["id"], actor_role=g.user["role"],
+        )
+
+    failed_storage_deletes = 0
+    for stored_path in dict.fromkeys(storage_paths):
+        try:
+            storage_delete(stored_path)
+        except Exception:
+            failed_storage_deletes += 1
+            app.logger.exception("Could not remove a startup file from storage after permanent deletion")
+
+    if failed_storage_deletes:
+        try:
+            write_audit(
+                "startup_delete_storage_cleanup_incomplete", "startup", startup_id,
+                {"failed_file_deletions": failed_storage_deletes},
+                actor_id=g.user["id"], actor_role=g.user["role"],
+            )
+        except Exception:
+            app.logger.exception("Could not record startup storage cleanup failure")
+        flash(
+            f"Startup deleted from the database, but {failed_storage_deletes} stored file(s) could not be removed. Check server logs and private storage.",
+            "warning",
+        )
+    else:
+        flash("Startup and its startup-specific database records were permanently deleted.", "success")
+    return redirect(url_for("startups_page", status="all"))
+
+
 @app.route("/admin/startups/new", methods=["GET", "POST"])
 @admin_or_executive_required
 def new_startup():

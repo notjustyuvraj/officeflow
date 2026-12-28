@@ -1,6 +1,6 @@
-# NFED 2.12.36
+# NFED 2.12.37
 
-Admin can safely remove access for interns, executives and mentors, and archive startups. Historical records are retained; startup archiving also deactivates linked founder accounts.
+Admin can safely remove access for interns, executives and mentors, archive startups, or permanently delete a startup and its startup-specific records. Permanent deletion deactivates and detaches linked founder logins while preserving their independent user records and unrelated history.
 
 The Task Workboard includes calendar-based due-date filters for overdue, today, this week, next week, this month, custom ranges, and tasks without a due date.
 
@@ -134,5 +134,8 @@ Newly uploaded item photos are normalized and compressed to WebP, with a 320px t
 
 After deploying, optionally run `python scripts/optimize_inventory_images.py` once to convert existing inventory images and generate thumbnails. Take a database and Storage backup first. The script requires the same database and Supabase Storage environment variables as the application.
 
-### Safe removal of people and startups (v2.12.36)
+### Safe removal of people and startups (v2.12.37)
 Admins can remove access for interns, executives and mentors, and archive startups. These are reversible/deactivation-oriented actions rather than hard deletes: historical attendance, tasks, meetings, reports and documents are retained. Archiving a startup deactivates linked founder logins. No database migration is required.
+
+### Permanent startup deletion (v2.12.37)
+Admins can permanently delete a startup from Startup Portfolio. The operation removes the startup record and its directly related milestones, requirements, meeting requests, startup-tagged tasks, startup meetings, founder profile rows and stored startup documents/meeting attachments. Linked founder login accounts are deactivated and detached rather than deleted, so unrelated user-linked attendance and report history is not destroyed. A minimal deletion audit record remains without the startup name. Storage cleanup failures are reported for follow-up. No database migration is required.

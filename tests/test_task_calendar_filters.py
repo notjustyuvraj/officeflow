@@ -45,8 +45,8 @@ class TaskCalendarFilterTests(unittest.TestCase):
 
     def test_public_and_flask_stylesheets_match_and_cache_version_is_bumped(self):
         self.assertEqual(self.css, self.public_css)
-        self.assertIn("filename='style.css', v='2.12.36'", self.base)
-        self.assertIn("v='2.12.36'", (ROOT / "templates" / "login.html").read_text(encoding="utf-8"))
+        self.assertIn("filename='style.css', v='2.12.37'", self.base)
+        self.assertIn("v='2.12.37'", (ROOT / "templates" / "login.html").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

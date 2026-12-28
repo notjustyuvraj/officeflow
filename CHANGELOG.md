@@ -1,3 +1,11 @@
+## 2.12.37 — Permanent startup deletion
+- Added an Admin-only, CSRF-protected permanent-delete action to the Startup Portfolio, available for active and archived startups.
+- Permanently removes the startup row and its milestones, requirements, meeting requests, startup-tagged tasks, startup meetings, founder profile rows and document metadata.
+- Removes startup profile documents and startup-meeting attachments from configured private storage after the database transaction commits.
+- Deactivates and detaches linked founder login accounts while preserving those separate user rows and unrelated attendance/report history.
+- Retains a minimal deletion audit event without retaining the startup name; older startup-specific audit payloads are cleared.
+- No schema migration or new environment variable is required.
+
 ## 2.12.36 — Safe account and startup removal
 - Admin can remove/restore intern, executive and mentor access while preserving historical records.
 - Admin can archive startups; linked founder sign-ins are deactivated and operational history/documents are retained.

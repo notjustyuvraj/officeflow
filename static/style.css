@@ -713,3 +713,6 @@ form select, form textarea {
   .panel { padding: 15px; }
   .table-panel { padding: 0; }
 }
+
+/* Admin-only startup archive and permanent-delete actions. */
+.startup-admin-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}.startup-delete-form{display:flex;justify-content:flex-end;margin:0}.startup-delete-form .btn{min-height:32px}.btn-destructive{background:#fff1f0;color:#a12622;border-color:#f0c2bf}.btn-destructive:hover{background:#a12622;color:#fff;border-color:#a12622}

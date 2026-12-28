@@ -1,8 +1,8 @@
-# NFED 2.12.36 — Vercel deployment package
+# NFED 2.12.37 — Vercel deployment package
 
-## 2.12.36 — Safe account and startup removal
+## 2.12.37 — Safe account and startup removal
 
-Admins can deactivate Intern, Executive and Mentor accounts without deleting historical records. Admins can archive a startup, which deactivates its linked Founder logins. Related tasks, meetings, reports and documents are preserved. No database migration or new environment variable is required.
+Admins can deactivate Intern, Executive and Mentor accounts without deleting historical records. Admins can archive a startup or permanently delete it from Startup Portfolio. Permanent deletion removes startup-specific tasks, meetings, requirements, milestones, founder profile rows and stored profile/meeting files; linked Founder logins are deactivated and detached rather than deleted so unrelated user history is preserved. A minimal deletion audit event remains. No database migration or new environment variable is required.
 
 
 ## Project attribution
@@ -227,5 +227,8 @@ The Admin sidebar no longer includes Audit log, Email delivery, Analytics or Pri
 
 For an existing Supabase deployment with `OFFICEFLOW_SKIP_DB_INIT=true`, run `migrations/20261224_remove_notification_email_and_analytics.sql` in Supabase SQL Editor before deploying. This drops the retired notification outbox and analytics table. It deliberately retains `audit_logs` as an internal security record table.
 
-### Safe removal of people and startups (v2.12.36)
+### Safe removal of people and startups (v2.12.37)
 Admins can remove access for interns, executives and mentors, and archive startups. These are reversible/deactivation-oriented actions rather than hard deletes: historical attendance, tasks, meetings, reports and documents are retained. Archiving a startup deactivates linked founder logins. No database migration is required.
+
+### Permanent startup deletion (v2.12.37)
+Admins can permanently delete a startup from Startup Portfolio. The operation removes the startup record and its directly related milestones, requirements, meeting requests, startup-tagged tasks, startup meetings, founder profile rows and stored startup documents/meeting attachments. Linked founder login accounts are deactivated and detached rather than deleted, so unrelated user-linked attendance and report history is not destroyed. A minimal deletion audit record remains without the startup name. Storage cleanup failures are reported for follow-up. No database migration is required.
