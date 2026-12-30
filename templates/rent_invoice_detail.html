@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block title %}Rent invoice · NFED{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">RENT &amp; BILLING · INVOICE #{{ invoice.id }}</div><h1>{{ invoice.startup_name }}</h1><p class="muted">{{ invoice.period_start }} to {{ invoice.period_end }} · Due {{ invoice.due_date }}</p></div><a class="btn btn-outline" href="{{ url_for('admin_rent_page') }}">← Back to rent management</a></div>
+<div class="stat-grid rent-stat-grid">
+  <div class="stat-card"><span class="stat-label">Rent</span><strong class="rent-stat-amount">{{ invoice.amount_paise|inr }}</strong></div>
+  <div class="stat-card"><span class="stat-label">Paid</span><strong class="rent-stat-amount">{{ invoice.paid_amount_paise|inr }}</strong></div>
+  <div class="stat-card"><span class="stat-label">Outstanding</span><strong class="rent-stat-amount">{{ invoice.outstanding_paise|inr }}</strong></div>
+  <div class="stat-card"><span class="stat-label">Status</span><strong class="rent-stat-status">{{ invoice.status }}</strong></div>
+</div>
+<div class="rent-page-grid">
+  <section class="panel"><div class="panel-heading"><div><div class="eyebrow">ADMIN CONTROL</div><h2>Edit rent schedule</h2><p class="muted">Date and amount changes are saved in the invoice history.</p></div></div>
+    <form method="post" class="form-stack"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid"><label>Period starts<input type="date" name="period_start" value="{{ invoice.period_start }}" required></label><label>Period ends<input type="date" name="period_end" value="{{ invoice.period_end }}" required></label><label>Due date<input type="date" name="due_date" value="{{ invoice.due_date }}" required></label></div>
+      <div class="form-grid"><label>Rent amount (₹)<input type="number" name="amount" min="0.01" step="0.01" value="{{ '%.2f'|format(invoice.amount_paise / 100) }}" required></label><label>Configured late fee (₹)<input type="number" name="late_fee" min="0" step="0.01" value="{{ '%.2f'|format(invoice.late_fee_paise / 100) }}"></label></div>
+      <label>Reason for change<textarea name="note" rows="3" maxlength="1000" placeholder="Required for financial record clarity">{{ invoice.notes }}</textarea></label>
+      <p class="help-text">The rent amount cannot be reduced below payments already allocated. Late fee is applied only at cycle end after the five-day grace period, when an amount remains unpaid.</p>
+      <button class="btn btn-primary" type="submit">Save rent schedule</button>
+    </form>
+  </section>
+  <section class="panel"><div class="panel-heading"><div><div class="eyebrow">PAYMENT ALLOCATION</div><h2>How this invoice was paid</h2></div></div>
+    {% if allocations %}<div class="rent-history-list">{% for allocation in allocations %}<div class="rent-history-row"><div><b>{{ allocation.allocation_source|title }} allocation</b><small>{% if allocation.payment_id %}{{ allocation.payment_date }} · {{ allocation.payment_method }}{% if allocation.transaction_reference %} · {{ allocation.transaction_reference }}{% endif %}{% else %}Applied from startup advance-credit balance{% endif %}</small></div><strong>{{ allocation.amount_paise|inr }}</strong></div>{% endfor %}</div>{% else %}<div class="empty-state">No payment has been allocated to this invoice yet.</div>{% endif %}
+  </section>
+</div>
+<section class="panel"><div class="panel-heading"><div><div class="eyebrow">FINANCIAL CHANGE HISTORY</div><h2>Invoice history</h2></div></div>
+  {% if history %}<div class="rent-history-list">{% for item in history %}<div class="rent-history-row"><div><b>{{ item.change_type|replace('_',' ')|title }}</b><small>{{ item.created_at }} · {{ item.changed_by_name or 'System' }}</small>{% if item.note %}<p>{{ item.note }}</p>{% endif %}</div></div>{% endfor %}</div>{% else %}<p class="muted">No history entries.</p>{% endif %}
+</section>
+{% endblock %}

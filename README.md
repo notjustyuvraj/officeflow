@@ -139,3 +139,9 @@ Admins can remove access for interns, executives and mentors, and archive startu
 
 ### Permanent startup deletion (v2.12.38)
 Admins can permanently delete a startup from Startup Portfolio. The operation removes the startup record and its directly related milestones, requirements, meeting requests, startup-tagged tasks, startup meetings, founder profile rows and stored startup documents/meeting attachments. Linked founder login accounts are deactivated and detached rather than deleted, so unrelated user-linked attendance and report history is not destroyed. A minimal deletion audit record remains without the startup name. Storage cleanup failures are reported for follow-up. No database migration is required.
+
+## Rent & Billing Management
+
+Admins can create and edit rent periods per startup, set period dates, due dates and an optional cycle-end late fee. Founders submit payment details and PDF/image receipts for Admin verification. Approved payments are allocated to the oldest outstanding rent periods; excess amounts remain as advance credit and are automatically applied to future invoices. In-app reminders run from five days before through five days after the due date. Configure the late fee in the rent invoice; it is applied once at the end of the rent period only when the invoice remains outstanding and the five-day grace period has elapsed.
+
+For Vercel deployments using `OFFICEFLOW_SKIP_DB_INIT=true`, apply `migrations/20261230_rent_billing.sql` in Supabase SQL Editor before deploying this release. The daily `/api/cron/daily-operations` schedule requires `CRON_SECRET` and processes rent reminders.

@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}Rent & Billing Management · NFED{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">FINANCE · INCUBATION OPERATIONS</div><h1>Rent &amp; Billing Management</h1><p class="muted">Create rent periods, review founder payment submissions and track advance balances.</p></div>
+</div>
+<div class="stat-grid rent-stat-grid">
+  <div class="stat-card"><span class="stat-label">Paid invoices</span><strong>{{ stats.paid }}</strong><span class="stat-foot">Fully settled rent periods</span></div>
+  <div class="stat-card"><span class="stat-label">Open invoices</span><strong>{{ stats.pending }}</strong><span class="stat-foot">Awaiting full payment</span></div>
+  <div class="stat-card"><span class="stat-label">Overdue invoices</span><strong>{{ stats.overdue }}</strong><span class="stat-foot">Past the configured due date</span></div>
+  <div class="stat-card"><span class="stat-label">Outstanding rent</span><strong class="rent-stat-amount">{{ stats.outstanding_paise|inr }}</strong><span class="stat-foot">After approved allocations</span></div>
+</div>
+<div class="rent-page-grid">
+  <section class="panel rent-create-panel">
+    <div class="panel-heading"><div><div class="eyebrow">NEW BILLING PERIOD</div><h2>Create rent invoice</h2><p class="muted">Each startup can have its own rent period and due date.</p></div></div>
+    {% if startups %}
+    <form method="post" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="create_invoice">
+      <label>Startup<select name="startup_id" required><option value="">Choose startup</option>{% for startup in startups %}<option value="{{ startup.id }}">{{ startup.name }}{% if startup.sector %} · {{ startup.sector }}{% endif %}</option>{% endfor %}</select></label>
+      <div class="form-grid"><label>Rent period starts<input type="date" name="period_start" required></label><label>Rent period ends<input type="date" name="period_end" required></label><label>Payment due date<input type="date" name="due_date" required></label></div>
+      <div class="form-grid"><label>Rent amount (₹)<input type="number" name="amount" min="0.01" max="100000000" step="0.01" required placeholder="14160.00"></label><label>Configured late fee (₹)<input type="number" name="late_fee" min="0" max="100000000" step="0.01" value="0"></label></div>
+      <p class="help-text">The configured late fee is applied once only if rent remains outstanding at the end of the rent period and at least five days have passed after its due date. Set it to zero when no fee applies.</p>
+      <label>Admin note (optional)<textarea name="notes" rows="2" maxlength="1000" placeholder="Reference to rent agreement or approved schedule"></textarea></label>
+      <button class="btn btn-primary" type="submit">Create rent period</button>
+    </form>
+    {% else %}<div class="empty-state">Add a startup before creating its rent period.</div>{% endif %}
+  </section>
+  <section class="panel rent-review-panel">
+    <div class="panel-heading"><div><div class="eyebrow">PAYMENT VERIFICATION</div><h2>Payment submissions</h2><p class="muted">Review the receipt and transaction details before approval.</p></div><span class="status status-pending">{{ stats.payment_review }} pending</span></div>
+    {% if payments %}<div class="rent-payment-list">
+      {% for payment in payments %}
+      <article class="rent-payment-card">
+        <div class="rent-payment-card-head"><div><b>{{ payment.startup_name }}</b><small>{{ payment.payment_date }} · {{ payment.payment_method }}{% if payment.transaction_reference %} · Ref: {{ payment.transaction_reference }}{% endif %}</small></div><div class="rent-payment-amount">{{ payment.amount_paise|inr }}<span class="status status-{{ payment.status|lower }}">{{ payment.status }}</span></div></div>
+        <div class="rent-payment-meta"><span>Submitted by: {{ payment.submitter_name or 'Former user' }}</span><a class="text-link" href="{{ url_for('rent_payment_receipt', payment_id=payment.id) }}">View receipt ↗</a></div>
+        {% if payment.note %}<p class="help-text">{{ payment.note }}</p>{% endif %}
+        {% if payment.status == 'Pending' %}
+        <form class="rent-review-form" method="post" action="{{ url_for('review_rent_payment', payment_id=payment.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label>Review note (required when rejecting)<textarea name="review_note" rows="2" maxlength="1000" placeholder="Optional approval note or mandatory rejection reason"></textarea></label>
+          <div class="row-actions"><button class="btn btn-primary btn-small" name="action" value="approve" type="submit" onclick="return confirm('Approve this payment? It will be allocated to the oldest outstanding rent periods; any remaining amount becomes advance credit.');">Approve payment</button><button class="btn btn-destructive btn-small" name="action" value="reject" type="submit" onclick="return confirm('Reject this payment submission? A reason is required.');">Reject</button></div>
+        </form>
+        {% elif payment.review_note %}<p class="help-text">Review note: {{ payment.review_note }}</p>{% endif %}
+      </article>
+      {% endfor %}
+    </div>{% else %}<div class="empty-state">No rent payment submissions yet.</div>{% endif %}
+  </section>
+</div>
+<section class="panel table-panel rent-invoice-panel">
+  <div class="panel-heading rent-table-heading"><div><div class="eyebrow">BILLING REGISTER</div><h2>Rent periods</h2><p class="muted">Edit a period to change its dates, due date, rent or configured late fee. Every change is recorded.</p></div><form method="get" class="meeting-search"><select name="status"><option value="all" {% if status_filter == 'all' %}selected{% endif %}>All statuses</option>{% for value in ['Open','Partially Paid','Paid','Cancelled'] %}<option value="{{ value }}" {% if status_filter == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select><button type="submit" class="btn btn-outline btn-small">Filter</button></form></div>
+  {% if invoices %}<div class="table-wrap"><table><thead><tr><th>Startup</th><th>Rent period</th><th>Due date</th><th>Rent</th><th>Paid</th><th>Outstanding</th><th>Status</th><th></th></tr></thead><tbody>
+    {% for invoice in invoices %}<tr><td><b>{{ invoice.startup_name }}</b>{% if not invoice.startup_id %}<small>Historical record · startup removed</small>{% endif %}</td><td>{{ invoice.period_start }}<small>to {{ invoice.period_end }}</small></td><td>{{ invoice.due_date }}</td><td>{{ (invoice.amount_paise + invoice.late_fee_applied_paise)|inr }}{% if invoice.late_fee_applied_paise %}<small>Includes late fee</small>{% endif %}</td><td>{{ invoice.paid_amount_paise|inr }}</td><td><b>{{ invoice.outstanding_paise|inr }}</b></td><td><span class="status status-{{ invoice.status|lower|replace(' ', '-') }}">{{ invoice.status }}</span></td><td><a class="text-link" href="{{ url_for('admin_rent_invoice_detail', invoice_id=invoice.id) }}">View / edit</a></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state">No rent periods match this filter. Create the first invoice above.</div>{% endif %}
+</section>
+{% if credit_rows %}<section class="panel table-panel"><div class="panel-heading"><div><div class="eyebrow">ADVANCE PAYMENTS</div><h2>Available startup credit</h2><p class="muted">Approved overpayments waiting to be allocated to future rent periods.</p></div></div><div class="table-wrap"><table><thead><tr><th>Startup</th><th>Available credit</th></tr></thead><tbody>{% for credit in credit_rows %}<tr><td>{{ credit.startup_name_snapshot }}</td><td><b>{{ credit.balance|inr }}</b></td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+{% endblock %}

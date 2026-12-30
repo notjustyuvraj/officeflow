@@ -1889,6 +1889,187 @@ def ensure_extended_schema(db) -> None:
         )
 
 
+
+SQLITE_RENT_TABLES = """
+CREATE TABLE IF NOT EXISTS rent_invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    startup_id INTEGER REFERENCES startups(id) ON DELETE SET NULL,
+    startup_name_snapshot TEXT NOT NULL DEFAULT '',
+    period_start TEXT NOT NULL,
+    period_end TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+    paid_amount_paise INTEGER NOT NULL DEFAULT 0 CHECK(paid_amount_paise >= 0),
+    late_fee_paise INTEGER NOT NULL DEFAULT 0 CHECK(late_fee_paise >= 0),
+    late_fee_applied_paise INTEGER NOT NULL DEFAULT 0 CHECK(late_fee_applied_paise >= 0),
+    status TEXT NOT NULL DEFAULT 'Open' CHECK(status IN ('Open','Partially Paid','Paid','Cancelled')),
+    notes TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(startup_id, period_start, period_end),
+    CHECK(period_start <= period_end)
+);
+CREATE TABLE IF NOT EXISTS rent_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    startup_id INTEGER REFERENCES startups(id) ON DELETE SET NULL,
+    startup_name_snapshot TEXT NOT NULL DEFAULT '',
+    amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+    payment_date TEXT NOT NULL,
+    payment_method TEXT NOT NULL,
+    transaction_reference TEXT NOT NULL DEFAULT '',
+    receipt_upload_name TEXT NOT NULL,
+    receipt_path TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Approved','Rejected')),
+    submitted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TEXT DEFAULT NULL,
+    review_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rent_payment_allocations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    payment_id INTEGER REFERENCES rent_payments(id) ON DELETE RESTRICT,
+    invoice_id INTEGER NOT NULL REFERENCES rent_invoices(id) ON DELETE CASCADE,
+    amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+    allocation_source TEXT NOT NULL DEFAULT 'payment' CHECK(allocation_source IN ('payment','credit')),
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rent_credit_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    startup_id INTEGER REFERENCES startups(id) ON DELETE SET NULL,
+    startup_name_snapshot TEXT NOT NULL DEFAULT '',
+    payment_id INTEGER REFERENCES rent_payments(id) ON DELETE SET NULL,
+    invoice_id INTEGER REFERENCES rent_invoices(id) ON DELETE SET NULL,
+    entry_type TEXT NOT NULL CHECK(entry_type IN ('advance_credit','credit_applied','adjustment','refund')),
+    amount_paise INTEGER NOT NULL CHECK(amount_paise <> 0),
+    note TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rent_invoice_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id INTEGER NOT NULL REFERENCES rent_invoices(id) ON DELETE CASCADE,
+    changed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    change_type TEXT NOT NULL,
+    previous_data TEXT NOT NULL DEFAULT '{}',
+    new_data TEXT NOT NULL DEFAULT '{}',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rent_reminder_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id INTEGER NOT NULL REFERENCES rent_invoices(id) ON DELETE CASCADE,
+    event_key TEXT NOT NULL,
+    due_date_snapshot TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    UNIQUE(invoice_id, event_key, due_date_snapshot)
+);
+CREATE INDEX IF NOT EXISTS idx_rent_invoices_startup_period ON rent_invoices(startup_id, period_start, period_end);
+CREATE INDEX IF NOT EXISTS idx_rent_invoices_due_status ON rent_invoices(status, due_date, period_end);
+CREATE INDEX IF NOT EXISTS idx_rent_payments_startup_status ON rent_payments(startup_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rent_allocations_invoice ON rent_payment_allocations(invoice_id, id);
+CREATE INDEX IF NOT EXISTS idx_rent_credit_startup ON rent_credit_ledger(startup_id, id);
+CREATE INDEX IF NOT EXISTS idx_rent_reminder_due ON rent_reminder_events(due_date_snapshot, sent_at);
+"""
+
+POSTGRES_RENT_TABLES = """
+CREATE TABLE IF NOT EXISTS rent_invoices (
+    id BIGSERIAL PRIMARY KEY,
+    startup_id BIGINT REFERENCES startups(id) ON DELETE SET NULL,
+    startup_name_snapshot TEXT NOT NULL DEFAULT '',
+    period_start TEXT NOT NULL,
+    period_end TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    amount_paise BIGINT NOT NULL CHECK(amount_paise > 0),
+    paid_amount_paise BIGINT NOT NULL DEFAULT 0 CHECK(paid_amount_paise >= 0),
+    late_fee_paise BIGINT NOT NULL DEFAULT 0 CHECK(late_fee_paise >= 0),
+    late_fee_applied_paise BIGINT NOT NULL DEFAULT 0 CHECK(late_fee_applied_paise >= 0),
+    status TEXT NOT NULL DEFAULT 'Open' CHECK(status IN ('Open','Partially Paid','Paid','Cancelled')),
+    notes TEXT NOT NULL DEFAULT '',
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(startup_id, period_start, period_end),
+    CHECK(period_start <= period_end)
+);
+CREATE TABLE IF NOT EXISTS rent_payments (
+    id BIGSERIAL PRIMARY KEY,
+    startup_id BIGINT REFERENCES startups(id) ON DELETE SET NULL,
+    startup_name_snapshot TEXT NOT NULL DEFAULT '',
+    amount_paise BIGINT NOT NULL CHECK(amount_paise > 0),
+    payment_date TEXT NOT NULL,
+    payment_method TEXT NOT NULL,
+    transaction_reference TEXT NOT NULL DEFAULT '',
+    receipt_upload_name TEXT NOT NULL,
+    receipt_path TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Approved','Rejected')),
+    submitted_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TEXT DEFAULT NULL,
+    review_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rent_payment_allocations (
+    id BIGSERIAL PRIMARY KEY,
+    payment_id BIGINT REFERENCES rent_payments(id) ON DELETE RESTRICT,
+    invoice_id BIGINT NOT NULL REFERENCES rent_invoices(id) ON DELETE CASCADE,
+    amount_paise BIGINT NOT NULL CHECK(amount_paise > 0),
+    allocation_source TEXT NOT NULL DEFAULT 'payment' CHECK(allocation_source IN ('payment','credit')),
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rent_credit_ledger (
+    id BIGSERIAL PRIMARY KEY,
+    startup_id BIGINT REFERENCES startups(id) ON DELETE SET NULL,
+    startup_name_snapshot TEXT NOT NULL DEFAULT '',
+    payment_id BIGINT REFERENCES rent_payments(id) ON DELETE SET NULL,
+    invoice_id BIGINT REFERENCES rent_invoices(id) ON DELETE SET NULL,
+    entry_type TEXT NOT NULL CHECK(entry_type IN ('advance_credit','credit_applied','adjustment','refund')),
+    amount_paise BIGINT NOT NULL CHECK(amount_paise <> 0),
+    note TEXT NOT NULL DEFAULT '',
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rent_invoice_history (
+    id BIGSERIAL PRIMARY KEY,
+    invoice_id BIGINT NOT NULL REFERENCES rent_invoices(id) ON DELETE CASCADE,
+    changed_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    change_type TEXT NOT NULL,
+    previous_data TEXT NOT NULL DEFAULT '{}',
+    new_data TEXT NOT NULL DEFAULT '{}',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rent_reminder_events (
+    id BIGSERIAL PRIMARY KEY,
+    invoice_id BIGINT NOT NULL REFERENCES rent_invoices(id) ON DELETE CASCADE,
+    event_key TEXT NOT NULL,
+    due_date_snapshot TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    UNIQUE(invoice_id, event_key, due_date_snapshot)
+);
+CREATE INDEX IF NOT EXISTS idx_rent_invoices_startup_period ON rent_invoices(startup_id, period_start, period_end);
+CREATE INDEX IF NOT EXISTS idx_rent_invoices_due_status ON rent_invoices(status, due_date, period_end);
+CREATE INDEX IF NOT EXISTS idx_rent_payments_startup_status ON rent_payments(startup_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rent_allocations_invoice ON rent_payment_allocations(invoice_id, id);
+CREATE INDEX IF NOT EXISTS idx_rent_credit_startup ON rent_credit_ledger(startup_id, id);
+CREATE INDEX IF NOT EXISTS idx_rent_reminder_due ON rent_reminder_events(due_date_snapshot, sent_at);
+ALTER TABLE rent_invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rent_payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rent_payment_allocations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rent_credit_ledger ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rent_invoice_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rent_reminder_events ENABLE ROW LEVEL SECURITY;
+"""
+
+
+def ensure_rent_management_schema(db) -> None:
+    """Create the startup rent schedule, payment, allocation and reminder ledger."""
+    db.executescript(POSTGRES_RENT_TABLES if DATABASE_URL else SQLITE_RENT_TABLES)
+
+
 def ensure_performance_indexes(db) -> None:
     """Create additive indexes used by the busiest dashboard and list queries."""
     statements = (
@@ -2484,6 +2665,7 @@ def init_db() -> None:
         ensure_inventory_schema(db)
         ensure_inventory_procurement_schema(db)
         ensure_extended_schema(db)
+        ensure_rent_management_schema(db)
         ensure_performance_indexes(db)
     if not DATABASE_URL:
         # SQLite cannot alter a role CHECK constraint in place; this rebuild preserves IDs and links.
@@ -5362,6 +5544,598 @@ def mentor_dashboard():
     return render_template("mentor_dashboard.html", startups=startups)
 
 
+
+# ------------------------------ Rent & Billing ------------------------------
+
+RENT_PAYMENT_METHODS = ("NEFT", "RTGS", "IMPS", "UPI", "Bank Transfer", "Cheque", "Cash", "Other")
+RENT_RECEIPT_MAX_BYTES = 10 * 1024 * 1024
+RENT_RECEIPT_SIGNATURES = {
+    ".pdf": ("application/pdf", lambda data: data.startswith(b"%PDF-")),
+    ".jpg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".jpeg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".png": ("image/png", lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
+    ".webp": ("image/webp", lambda data: data.startswith(b"RIFF") and data[8:12] == b"WEBP"),
+}
+
+
+def parse_rent_paise(raw_value: str, *, allow_zero: bool = False) -> int:
+    """Parse a rupee amount into integer paise without floating-point rounding."""
+    try:
+        amount = Decimal(str(raw_value or "").replace(",", "").strip()).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except (InvalidOperation, ValueError):
+        raise ValueError("Enter a valid amount in rupees.")
+    if amount < 0 or (amount == 0 and not allow_zero) or amount > Decimal("100000000"):
+        raise ValueError("Enter an amount within the allowed range.")
+    return int(amount * 100)
+
+
+def format_rent_amount(amount_paise: int | None) -> str:
+    amount = Decimal(int(amount_paise or 0)) / Decimal(100)
+    return f"₹{amount:,.2f}"
+
+
+app.jinja_env.filters["inr"] = format_rent_amount
+
+
+def rent_invoice_outstanding(invoice) -> int:
+    return max(0, int(invoice["amount_paise"] or 0) + int(invoice["late_fee_applied_paise"] or 0) - int(invoice["paid_amount_paise"] or 0))
+
+
+def update_rent_invoice_status(db, invoice_id: int) -> None:
+    invoice = db.execute("SELECT * FROM rent_invoices WHERE id=?", (invoice_id,)).fetchone()
+    if not invoice or invoice["status"] == "Cancelled":
+        return
+    total = int(invoice["amount_paise"] or 0) + int(invoice["late_fee_applied_paise"] or 0)
+    paid = int(invoice["paid_amount_paise"] or 0)
+    status = "Paid" if paid >= total else "Partially Paid" if paid > 0 else "Open"
+    db.execute("UPDATE rent_invoices SET status=?, updated_at=? WHERE id=?", (status, now_text(), invoice_id))
+
+
+def rent_startup_founders(db, startup_id: int) -> list[int]:
+    return [int(row["id"]) for row in db.execute(
+        "SELECT id FROM users WHERE role='founder' AND active=1 AND startup_id=? ORDER BY id", (startup_id,)
+    ).fetchall()]
+
+
+def rent_record_history(db, invoice_id: int, change_type: str, previous_data: dict, new_data: dict,
+                        note: str = "", actor_id: int | None = None) -> None:
+    db.execute(
+        "INSERT INTO rent_invoice_history (invoice_id, changed_by, change_type, previous_data, new_data, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (invoice_id, actor_id, change_type, json.dumps(previous_data, ensure_ascii=False),
+         json.dumps(new_data, ensure_ascii=False), note[:1000], now_text()),
+    )
+
+
+def apply_available_rent_credit(db, startup_id: int, invoice_id: int) -> int:
+    """Apply unused advance credit to a newly created or increased invoice."""
+    invoice = db.execute("SELECT * FROM rent_invoices WHERE id=?", (invoice_id,)).fetchone()
+    if not invoice or not invoice["startup_id"] or invoice["status"] == "Cancelled":
+        return 0
+    balance_row = db.execute(
+        "SELECT COALESCE(SUM(amount_paise), 0) AS balance FROM rent_credit_ledger WHERE startup_id=?",
+        (startup_id,),
+    ).fetchone()
+    available = max(0, int(balance_row["balance"] or 0))
+    outstanding = rent_invoice_outstanding(invoice)
+    applied = min(available, outstanding)
+    if applied <= 0:
+        return 0
+    stamp = now_text()
+    db.execute(
+        "INSERT INTO rent_payment_allocations (payment_id, invoice_id, amount_paise, allocation_source, created_at) VALUES (NULL, ?, ?, 'credit', ?)",
+        (invoice_id, applied, stamp),
+    )
+    db.execute(
+        "INSERT INTO rent_credit_ledger (startup_id, startup_name_snapshot, invoice_id, entry_type, amount_paise, note, created_by, created_at) VALUES (?, ?, ?, 'credit_applied', ?, ?, NULL, ?)",
+        (startup_id, invoice["startup_name_snapshot"], invoice_id, -applied, f"Advance credit applied to rent period {invoice['period_start']} to {invoice['period_end']}", stamp),
+    )
+    db.execute("UPDATE rent_invoices SET paid_amount_paise=paid_amount_paise+?, updated_at=? WHERE id=?", (applied, stamp, invoice_id))
+    update_rent_invoice_status(db, invoice_id)
+    return applied
+
+
+def apply_approved_rent_payment(db, payment) -> tuple[int, int]:
+    """Allocate an approved receipt to oldest unpaid invoices; retain any excess as credit."""
+    remaining = int(payment["amount_paise"])
+    startup_id = int(payment["startup_id"])
+    allocations = 0
+    stamp = now_text()
+    invoices = db.execute(
+        "SELECT * FROM rent_invoices WHERE startup_id=? AND status<>'Cancelled' "
+        "AND amount_paise+late_fee_applied_paise>paid_amount_paise "
+        "ORDER BY period_start, due_date, id",
+        (startup_id,),
+    ).fetchall()
+    for invoice in invoices:
+        if remaining <= 0:
+            break
+        amount = min(remaining, rent_invoice_outstanding(invoice))
+        if amount <= 0:
+            continue
+        db.execute(
+            "INSERT INTO rent_payment_allocations (payment_id, invoice_id, amount_paise, allocation_source, created_at) VALUES (?, ?, ?, 'payment', ?)",
+            (payment["id"], invoice["id"], amount, stamp),
+        )
+        db.execute("UPDATE rent_invoices SET paid_amount_paise=paid_amount_paise+?, updated_at=? WHERE id=?", (amount, stamp, invoice["id"]))
+        update_rent_invoice_status(db, invoice["id"])
+        remaining -= amount
+        allocations += amount
+    if remaining > 0:
+        db.execute(
+            "INSERT INTO rent_credit_ledger (startup_id, startup_name_snapshot, payment_id, entry_type, amount_paise, note, created_by, created_at) VALUES (?, ?, ?, 'advance_credit', ?, ?, ?, ?)",
+            (startup_id, payment["startup_name_snapshot"], payment["id"], remaining,
+             "Unallocated balance from an approved startup rent payment.", payment["reviewed_by"], stamp),
+        )
+    return allocations, remaining
+
+
+def store_rent_receipt(file_storage, startup_id: int) -> tuple[str, str, str]:
+    original = secure_filename(file_storage.filename or "")
+    suffix = Path(original).suffix.lower()
+    if not original or suffix not in RENT_RECEIPT_SIGNATURES:
+        raise ValueError("Upload a payment receipt as PDF, JPG, PNG or WEBP.")
+    content = file_storage.read(RENT_RECEIPT_MAX_BYTES + 1)
+    if not content:
+        raise ValueError("The selected payment receipt is empty.")
+    if len(content) > RENT_RECEIPT_MAX_BYTES:
+        raise ValueError("Payment receipts must be 10 MB or smaller.")
+    content_type, signature_check = RENT_RECEIPT_SIGNATURES[suffix]
+    if not signature_check(content):
+        raise ValueError("The receipt file does not match its file type.")
+    stored = f"rent-{startup_id}-{uuid.uuid4().hex}{suffix}"
+    if DATABASE_URL:
+        key = f"rent_receipts/{startup_id}/{stored}"
+        storage_upload(key, content, content_type)
+    else:
+        key = stored
+        (UPLOAD_DIR / stored).write_bytes(content)
+    return original, key, content_type
+
+
+def process_rent_reminders(current_day: date | None = None) -> dict[str, int]:
+    """Send idempotent daily due-window reminders and apply configured cycle-end fees."""
+    current_day = current_day or now_dt().date()
+    current_text = current_day.isoformat()
+    stats = {"reminders_sent": 0, "warnings_sent": 0, "late_fees_applied": 0}
+    with db_session() as db:
+        invoices = db.execute(
+            "SELECT ri.*, COALESCE(s.name, ri.startup_name_snapshot) AS startup_name "
+            "FROM rent_invoices ri LEFT JOIN startups s ON s.id=ri.startup_id "
+            "WHERE ri.status<>'Cancelled' AND ri.startup_id IS NOT NULL "
+            "ORDER BY ri.startup_id, ri.period_start, ri.due_date, ri.id LIMIT 1000"
+        ).fetchall()
+        # Pending submissions are provisional coverage, allocated oldest-period-first
+        # just like an approved payment. Consume each startup's pending amount once.
+        pending_rows = db.execute(
+            "SELECT startup_id, COALESCE(SUM(amount_paise), 0) AS amount "
+            "FROM rent_payments WHERE status='Pending' AND startup_id IS NOT NULL GROUP BY startup_id"
+        ).fetchall()
+        pending_remaining = {int(row["startup_id"]): max(0, int(row["amount"] or 0)) for row in pending_rows}
+        for invoice in invoices:
+            startup_id = int(invoice["startup_id"])
+            founders = rent_startup_founders(db, startup_id)
+            if not founders:
+                continue
+            outstanding = rent_invoice_outstanding(invoice)
+            if outstanding <= 0:
+                continue
+            pending_for_startup = pending_remaining.get(startup_id, 0)
+            pending_coverage = min(outstanding, pending_for_startup)
+            pending_remaining[startup_id] = pending_for_startup - pending_coverage
+            outstanding_after_pending = max(0, outstanding - pending_coverage)
+            if outstanding_after_pending <= 0:
+                continue
+            due_day = date.fromisoformat(invoice["due_date"])
+            period_end = date.fromisoformat(invoice["period_end"])
+            days_from_due = (current_day - due_day).days
+
+            configured_fee = int(invoice["late_fee_paise"] or 0)
+            applied_fee = int(invoice["late_fee_applied_paise"] or 0)
+            fee_date_reached = current_day >= period_end and current_day >= due_day + timedelta(days=5)
+            # Do not penalise an invoice while a submitted receipt is awaiting review
+            # and already covers its remaining balance.
+            if configured_fee > applied_fee and fee_date_reached and outstanding_after_pending > 0:
+                fee_to_apply = configured_fee - applied_fee
+                fee_update = db.execute(
+                    "UPDATE rent_invoices SET late_fee_applied_paise=late_fee_applied_paise+?, updated_at=? WHERE id=? AND late_fee_applied_paise=?",
+                    (fee_to_apply, now_text(), invoice["id"], applied_fee),
+                )
+                # Two cron invocations may overlap. Only the worker that changed the
+                # invoice may record the fee and notify the startup.
+                if getattr(fee_update, "rowcount", 0) != 1:
+                    continue
+                update_rent_invoice_status(db, int(invoice["id"]))
+                rent_record_history(
+                    db, int(invoice["id"]), "cycle_end_late_fee_applied",
+                    {"late_fee_applied_paise": applied_fee},
+                    {"late_fee_applied_paise": applied_fee + fee_to_apply},
+                    "Configured late fee applied at the end of the rent period after the five-day grace period.", None,
+                )
+                for founder_id in founders:
+                    insert_notification(
+                        db, founder_id, "Late fee applied to rent",
+                        f"A configured late fee of {format_rent_amount(fee_to_apply)} has been applied to {invoice['startup_name']} for {invoice['period_start']} to {invoice['period_end']}. Please review your rent statement.",
+                        url_for("founder_rent_page"),
+                    )
+                db.execute(
+                    "INSERT INTO audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, details, ip_address, created_at) VALUES (NULL, 'system', 'rent_late_fee_applied', 'rent_invoice', ?, ?, '', ?)",
+                    (str(invoice["id"]), json.dumps({"amount_paise": fee_to_apply, "startup_id": invoice["startup_id"]}), now_text()),
+                )
+                stats["late_fees_applied"] += 1
+                outstanding += fee_to_apply
+                outstanding_after_pending += fee_to_apply
+
+            if -5 <= days_from_due <= 5:
+                event_key = f"day_{days_from_due:+d}"
+                event = db.execute(
+                    "INSERT INTO rent_reminder_events (invoice_id, event_key, due_date_snapshot, sent_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(invoice_id, event_key, due_date_snapshot) DO NOTHING",
+                    (invoice["id"], event_key, invoice["due_date"], now_text()),
+                )
+                if getattr(event, "rowcount", 0) == 1:
+                    period_label = f"{invoice['period_start']} to {invoice['period_end']}"
+                    if days_from_due < 0:
+                        title = "Upcoming startup rent payment"
+                        message = f"Rent of {format_rent_amount(outstanding_after_pending)} for {period_label} is due in {abs(days_from_due)} day(s), on {invoice['due_date']}. Please arrange payment."
+                    elif days_from_due == 0:
+                        title = "Startup rent payment due today"
+                        message = f"Rent of {format_rent_amount(outstanding_after_pending)} for {period_label} is due today ({invoice['due_date']})."
+                    elif days_from_due == 5:
+                        title = "Final rent payment warning"
+                        fee_text = f" A configured late fee of {format_rent_amount(max(0, configured_fee - applied_fee))} may be applied when the rent period ends on {invoice['period_end']}." if configured_fee > applied_fee else " Please contact the incubation team if you need clarification about the overdue amount."
+                        message = f"Rent of {format_rent_amount(outstanding_after_pending)} for {period_label} remains unpaid five days after the due date.{fee_text}"
+                        stats["warnings_sent"] += 1
+                    else:
+                        title = "Startup rent payment overdue"
+                        message = f"Rent of {format_rent_amount(outstanding_after_pending)} for {period_label} remains outstanding. The due date was {invoice['due_date']}. If you have already submitted a receipt, it is awaiting verification."
+                    for founder_id in founders:
+                        insert_notification(db, founder_id, title, message, url_for("founder_rent_page"))
+                    stats["reminders_sent"] += len(founders)
+    return stats
+
+
+@app.route("/admin/rent", methods=["GET", "POST"])
+@admin_required
+def admin_rent_page():
+    if request.method == "POST":
+        if request.form.get("action") != "create_invoice":
+            abort(400)
+        try:
+            startup_id = int(request.form.get("startup_id", ""))
+            period_start = request.form.get("period_start", "").strip()
+            period_end = request.form.get("period_end", "").strip()
+            due_date = request.form.get("due_date", "").strip()
+            amount_paise = parse_rent_paise(request.form.get("amount", ""))
+            late_fee_paise = parse_rent_paise(request.form.get("late_fee", "0"), allow_zero=True)
+            note = request.form.get("notes", "").strip()[:1000]
+            if not all(_is_valid_iso_date(value) for value in (period_start, period_end, due_date)):
+                raise ValueError("Choose valid rent period and due dates.")
+            if period_start > period_end:
+                raise ValueError("Rent period end must be on or after its start date.")
+        except (TypeError, ValueError) as exc:
+            flash(str(exc) or "Enter valid rent invoice details.", "error")
+            return redirect(url_for("admin_rent_page"))
+
+        with db_session() as db:
+            startup = db.execute("SELECT id, name, status FROM startups WHERE id=?", (startup_id,)).fetchone()
+            if not startup or startup["status"] == "Archived":
+                flash("Choose an active, non-archived startup.", "error")
+                return redirect(url_for("admin_rent_page"))
+            overlap = db.execute(
+                "SELECT id FROM rent_invoices WHERE startup_id=? AND status<>'Cancelled' AND period_start<=? AND period_end>=? LIMIT 1",
+                (startup_id, period_end, period_start),
+            ).fetchone()
+            if overlap:
+                flash("This rent period overlaps an existing invoice. Edit the existing period or choose different dates.", "error")
+                return redirect(url_for("admin_rent_page"))
+            stamp = now_text()
+            cursor = db.execute(
+                "INSERT INTO rent_invoices (startup_id, startup_name_snapshot, period_start, period_end, due_date, amount_paise, late_fee_paise, status, notes, created_by, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?, ?, ?) RETURNING id",
+                (startup_id, startup["name"], period_start, period_end, due_date, amount_paise, late_fee_paise, note, g.user["id"], stamp, stamp),
+            )
+            invoice_id = cursor.fetchone()["id"]
+            rent_record_history(db, invoice_id, "invoice_created", {},
+                                {"startup_id": startup_id, "startup_name": startup["name"], "period_start": period_start,
+                                 "period_end": period_end, "due_date": due_date, "amount_paise": amount_paise,
+                                 "late_fee_paise": late_fee_paise}, note, g.user["id"])
+            credit_applied = apply_available_rent_credit(db, startup_id, invoice_id)
+            for founder_id in rent_startup_founders(db, startup_id):
+                invoice_status = db.execute("SELECT status FROM rent_invoices WHERE id=?", (invoice_id,)).fetchone()["status"]
+                msg = f"A rent invoice for {period_start} to {period_end} has been created. Amount: {format_rent_amount(amount_paise)}; due date: {due_date}."
+                if credit_applied:
+                    msg += f" Existing advance credit of {format_rent_amount(credit_applied)} has been applied."
+                insert_notification(db, founder_id, "New startup rent invoice", msg, url_for("founder_rent_page"))
+            insert_audit(db, "rent_invoice_created", "rent_invoice", invoice_id,
+                         {"startup_id": startup_id, "period_start": period_start, "period_end": period_end,
+                          "due_date": due_date, "amount_paise": amount_paise, "credit_applied_paise": credit_applied},
+                         actor_id=g.user["id"], actor_role=g.user["role"])
+        flash("Rent period created." + (f" Advance credit of {format_rent_amount(credit_applied)} was applied." if credit_applied else ""), "success")
+        return redirect(url_for("admin_rent_page"))
+
+    status_filter = request.args.get("status", "all")
+    if status_filter not in {"all", "Open", "Partially Paid", "Paid", "Cancelled"}:
+        status_filter = "all"
+    with db_session() as db:
+        startups = db.execute("SELECT id, name, sector, status FROM startups WHERE status<>'Archived' ORDER BY name").fetchall()
+        sql = (
+            "SELECT ri.*, COALESCE(s.name, ri.startup_name_snapshot) AS startup_name "
+            "FROM rent_invoices ri LEFT JOIN startups s ON s.id=ri.startup_id "
+        )
+        params: tuple = ()
+        if status_filter != "all":
+            sql += "WHERE ri.status=? "
+            params = (status_filter,)
+        invoices = db.execute(sql + "ORDER BY ri.due_date DESC, ri.id DESC LIMIT 200", params).fetchall()
+        payments = db.execute(
+            "SELECT rp.*, COALESCE(s.name, rp.startup_name_snapshot) AS startup_name, u.full_name AS submitter_name "
+            "FROM rent_payments rp LEFT JOIN startups s ON s.id=rp.startup_id LEFT JOIN users u ON u.id=rp.submitted_by "
+            "ORDER BY CASE rp.status WHEN 'Pending' THEN 0 WHEN 'Approved' THEN 1 ELSE 2 END, rp.created_at DESC LIMIT 100"
+        ).fetchall()
+        credit_rows = db.execute(
+            "SELECT startup_id, startup_name_snapshot, SUM(amount_paise) AS balance FROM rent_credit_ledger "
+            "WHERE startup_id IS NOT NULL GROUP BY startup_id, startup_name_snapshot HAVING SUM(amount_paise)>0 ORDER BY startup_name_snapshot"
+        ).fetchall()
+    invoice_rows = []
+    total_outstanding = 0
+    overdue_count = 0
+    for invoice in invoices:
+        item = dict(invoice)
+        item["outstanding_paise"] = rent_invoice_outstanding(invoice)
+        total_outstanding += item["outstanding_paise"] if invoice["status"] != "Cancelled" else 0
+        if invoice["status"] not in {"Paid", "Cancelled"} and invoice["due_date"] < today_text() and item["outstanding_paise"] > 0:
+            overdue_count += 1
+        invoice_rows.append(item)
+    stats = {
+        "paid": sum(1 for row in invoice_rows if row["status"] == "Paid"),
+        "pending": sum(1 for row in invoice_rows if row["status"] in {"Open", "Partially Paid"}),
+        "overdue": overdue_count,
+        "outstanding_paise": total_outstanding,
+        "payment_review": sum(1 for row in payments if row["status"] == "Pending"),
+    }
+    return render_template("rent_management.html", startups=startups, invoices=invoice_rows, payments=payments,
+                           credit_rows=credit_rows, stats=stats, status_filter=status_filter,
+                           payment_methods=RENT_PAYMENT_METHODS)
+
+
+@app.route("/admin/rent/invoices/<int:invoice_id>", methods=["GET", "POST"])
+@admin_required
+def admin_rent_invoice_detail(invoice_id: int):
+    if request.method == "POST":
+        try:
+            period_start = request.form.get("period_start", "").strip()
+            period_end = request.form.get("period_end", "").strip()
+            due_date = request.form.get("due_date", "").strip()
+            amount_paise = parse_rent_paise(request.form.get("amount", ""))
+            late_fee_paise = parse_rent_paise(request.form.get("late_fee", "0"), allow_zero=True)
+            note = request.form.get("note", "").strip()[:1000]
+            if not all(_is_valid_iso_date(value) for value in (period_start, period_end, due_date)) or period_start > period_end:
+                raise ValueError("Choose valid rent dates; the period end cannot be before its start.")
+        except ValueError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("admin_rent_invoice_detail", invoice_id=invoice_id))
+        with db_session() as db:
+            invoice = db.execute("SELECT * FROM rent_invoices WHERE id=?", (invoice_id,)).fetchone()
+            if not invoice:
+                abort(404)
+            if invoice["status"] == "Cancelled":
+                flash("Cancelled rent invoices cannot be edited.", "error")
+                return redirect(url_for("admin_rent_invoice_detail", invoice_id=invoice_id))
+            applied = int(invoice["paid_amount_paise"] or 0)
+            applied_fee = int(invoice["late_fee_applied_paise"] or 0)
+            if amount_paise + applied_fee < applied:
+                flash("The rent amount cannot be reduced below payments already allocated to this invoice.", "error")
+                return redirect(url_for("admin_rent_invoice_detail", invoice_id=invoice_id))
+            if late_fee_paise < applied_fee:
+                flash("The configured late fee cannot be reduced below a fee that has already been applied.", "error")
+                return redirect(url_for("admin_rent_invoice_detail", invoice_id=invoice_id))
+            overlap = db.execute(
+                "SELECT id FROM rent_invoices WHERE startup_id=? AND id<>? AND status<>'Cancelled' AND period_start<=? AND period_end>=? LIMIT 1",
+                (invoice["startup_id"], invoice_id, period_end, period_start),
+            ).fetchone()
+            if overlap:
+                flash("The updated rent period overlaps another invoice for this startup.", "error")
+                return redirect(url_for("admin_rent_invoice_detail", invoice_id=invoice_id))
+            previous = {key: invoice[key] for key in ("period_start", "period_end", "due_date", "amount_paise", "late_fee_paise")}
+            changed = {
+                "period_start": period_start, "period_end": period_end, "due_date": due_date,
+                "amount_paise": amount_paise, "late_fee_paise": late_fee_paise,
+            }
+            db.execute(
+                "UPDATE rent_invoices SET period_start=?, period_end=?, due_date=?, amount_paise=?, late_fee_paise=?, notes=?, updated_at=? WHERE id=?",
+                (period_start, period_end, due_date, amount_paise, late_fee_paise, note, now_text(), invoice_id),
+            )
+            rent_record_history(db, invoice_id, "invoice_updated", previous, changed, note, g.user["id"])
+            credit_applied = apply_available_rent_credit(db, int(invoice["startup_id"]), invoice_id) if invoice["startup_id"] else 0
+            update_rent_invoice_status(db, invoice_id)
+            if due_date != invoice["due_date"]:
+                db.execute("DELETE FROM rent_reminder_events WHERE invoice_id=?", (invoice_id,))
+            if invoice["startup_id"]:
+                for founder_id in rent_startup_founders(db, int(invoice["startup_id"])):
+                    insert_notification(db, founder_id, "Rent schedule updated",
+                                        f"Admin updated your rent period or payment terms for {period_start} to {period_end}. New due date: {due_date}.",
+                                        url_for("founder_rent_page"))
+            insert_audit(db, "rent_invoice_updated", "rent_invoice", invoice_id,
+                         {"previous": previous, "new": changed, "credit_applied_paise": credit_applied},
+                         actor_id=g.user["id"], actor_role=g.user["role"])
+        flash("Rent period and payment schedule updated." + (f" {format_rent_amount(credit_applied)} advance credit was applied." if credit_applied else ""), "success")
+        return redirect(url_for("admin_rent_invoice_detail", invoice_id=invoice_id))
+
+    with db_session() as db:
+        invoice = db.execute(
+            "SELECT ri.*, COALESCE(s.name, ri.startup_name_snapshot) AS startup_name FROM rent_invoices ri "
+            "LEFT JOIN startups s ON s.id=ri.startup_id WHERE ri.id=?", (invoice_id,),
+        ).fetchone()
+        if not invoice:
+            abort(404)
+        allocations = db.execute(
+            "SELECT a.*, rp.payment_date, rp.payment_method, rp.transaction_reference FROM rent_payment_allocations a "
+            "LEFT JOIN rent_payments rp ON rp.id=a.payment_id WHERE a.invoice_id=? ORDER BY a.created_at, a.id",
+            (invoice_id,),
+        ).fetchall()
+        history = db.execute("SELECT h.*, u.full_name AS changed_by_name FROM rent_invoice_history h LEFT JOIN users u ON u.id=h.changed_by WHERE h.invoice_id=? ORDER BY h.created_at DESC, h.id DESC LIMIT 50", (invoice_id,)).fetchall()
+    invoice_data = dict(invoice)
+    invoice_data["outstanding_paise"] = rent_invoice_outstanding(invoice)
+    return render_template("rent_invoice_detail.html", invoice=invoice_data, allocations=allocations, history=history)
+
+
+@app.post("/admin/rent/payments/<int:payment_id>/review")
+@admin_required
+def review_rent_payment(payment_id: int):
+    action = request.form.get("action", "").strip().lower()
+    review_note = request.form.get("review_note", "").strip()[:1000]
+    if action not in {"approve", "reject"}:
+        abort(400)
+    if action == "reject" and not review_note:
+        flash("Provide a reason when rejecting a rent payment.", "error")
+        return redirect(url_for("admin_rent_page"))
+    with db_session() as db:
+        payment = db.execute("SELECT * FROM rent_payments WHERE id=?", (payment_id,)).fetchone()
+        if not payment:
+            abort(404)
+        if payment["status"] != "Pending":
+            flash("This payment has already been reviewed.", "info")
+            return redirect(url_for("admin_rent_page"))
+        if not payment["startup_id"]:
+            abort(409, description="This payment is not linked to an active startup.")
+        startup_id = int(payment["startup_id"])
+        startup = db.execute("SELECT name FROM startups WHERE id=?", (startup_id,)).fetchone()
+        if action == "approve":
+            review_update = db.execute("UPDATE rent_payments SET status='Approved', reviewed_by=?, reviewed_at=?, review_note=? WHERE id=? AND status='Pending'",
+                                       (g.user["id"], now_text(), review_note, payment_id))
+            if getattr(review_update, "rowcount", 0) != 1:
+                flash("This payment was already reviewed by another Admin.", "info")
+                return redirect(url_for("admin_rent_page"))
+            updated_payment = dict(payment)
+            updated_payment["reviewed_by"] = g.user["id"]
+            allocated, credit = apply_approved_rent_payment(db, updated_payment)
+            message = f"Your payment of {format_rent_amount(payment['amount_paise'])} was approved. {format_rent_amount(allocated)} was allocated to rent invoices."
+            if credit:
+                message += f" Remaining advance credit: {format_rent_amount(credit)}."
+            for founder_id in rent_startup_founders(db, startup_id):
+                insert_notification(db, founder_id, "Rent payment approved", message, url_for("founder_rent_page"))
+            insert_audit(db, "rent_payment_approved", "rent_payment", payment_id,
+                         {"startup_id": startup_id, "amount_paise": payment["amount_paise"], "allocated_paise": allocated, "advance_credit_paise": credit},
+                         actor_id=g.user["id"], actor_role=g.user["role"])
+            flash("Payment approved and allocated to outstanding rent. Any excess is now advance credit.", "success")
+        else:
+            review_update = db.execute("UPDATE rent_payments SET status='Rejected', reviewed_by=?, reviewed_at=?, review_note=? WHERE id=? AND status='Pending'",
+                                       (g.user["id"], now_text(), review_note, payment_id))
+            if getattr(review_update, "rowcount", 0) != 1:
+                flash("This payment was already reviewed by another Admin.", "info")
+                return redirect(url_for("admin_rent_page"))
+            for founder_id in rent_startup_founders(db, startup_id):
+                insert_notification(db, founder_id, "Rent payment requires attention",
+                                    f"Your payment submission of {format_rent_amount(payment['amount_paise'])} was not approved. Reason: {review_note}",
+                                    url_for("founder_rent_page"))
+            insert_audit(db, "rent_payment_rejected", "rent_payment", payment_id,
+                         {"startup_id": startup_id, "reason": review_note}, actor_id=g.user["id"], actor_role=g.user["role"])
+            flash("Payment rejected. The founder has been notified with the reason.", "warning")
+    return redirect(url_for("admin_rent_page"))
+
+
+@app.route("/founder/rent", methods=["GET", "POST"])
+@founder_required
+def founder_rent_page():
+    startup_id = int(g.user["startup_id"])
+    if request.method == "POST":
+        try:
+            amount_paise = parse_rent_paise(request.form.get("amount", ""))
+            payment_date = request.form.get("payment_date", "").strip()
+            method = request.form.get("payment_method", "").strip()
+            reference = request.form.get("transaction_reference", "").strip()[:160]
+            note = request.form.get("note", "").strip()[:1000]
+            if not _is_valid_iso_date(payment_date) or payment_date > today_text():
+                raise ValueError("Choose a valid payment date that is not in the future.")
+            if method not in RENT_PAYMENT_METHODS:
+                raise ValueError("Choose a valid payment method.")
+            if method in {"NEFT", "RTGS", "IMPS", "UPI", "Bank Transfer", "Cheque"} and not reference:
+                raise ValueError("Enter the bank or transaction reference for this payment method.")
+            receipt = request.files.get("receipt")
+            if not receipt or not receipt.filename:
+                raise ValueError("Upload a payment receipt to submit the payment for verification.")
+        except ValueError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("founder_rent_page"))
+        receipt_path = None
+        try:
+            with db_session() as db:
+                startup = db.execute("SELECT id, name FROM startups WHERE id=? AND status<>'Archived'", (startup_id,)).fetchone()
+                if not startup:
+                    abort(403)
+                if reference:
+                    duplicate = db.execute(
+                        "SELECT id FROM rent_payments WHERE startup_id=? AND transaction_reference=? AND status<>'Rejected' LIMIT 1",
+                        (startup_id, reference),
+                    ).fetchone()
+                    if duplicate:
+                        flash("This transaction reference has already been submitted.", "error")
+                        return redirect(url_for("founder_rent_page"))
+                receipt_name, receipt_path, _content_type = store_rent_receipt(receipt, startup_id)
+                stamp = now_text()
+                cursor = db.execute(
+                    "INSERT INTO rent_payments (startup_id, startup_name_snapshot, amount_paise, payment_date, payment_method, transaction_reference, receipt_upload_name, receipt_path, note, status, submitted_by, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?) RETURNING id",
+                    (startup_id, startup["name"], amount_paise, payment_date, method, reference, receipt_name, receipt_path, note, g.user["id"], stamp),
+                )
+                payment_id = cursor.fetchone()["id"]
+                admins = db.execute("SELECT id FROM users WHERE role='admin' AND active=1").fetchall()
+                for admin in admins:
+                    insert_notification(db, admin["id"], "Startup rent payment submitted",
+                                        f"{startup['name']} submitted a payment of {format_rent_amount(amount_paise)} for verification.",
+                                        url_for("admin_rent_page"))
+                insert_audit(db, "rent_payment_submitted", "rent_payment", payment_id,
+                             {"startup_id": startup_id, "amount_paise": amount_paise, "payment_method": method},
+                             actor_id=g.user["id"], actor_role=g.user["role"])
+        except Exception:
+            if receipt_path:
+                try:
+                    storage_delete(receipt_path)
+                except Exception:
+                    app.logger.exception("Could not remove orphaned rent receipt after failed submission")
+            raise
+        flash("Payment submitted. It will be allocated to rent periods and any remaining amount will become advance credit after Admin approval.", "success")
+        return redirect(url_for("founder_rent_page"))
+
+    with db_session() as db:
+        startup = db.execute("SELECT id, name FROM startups WHERE id=? AND status<>'Archived'", (startup_id,)).fetchone()
+        if not startup:
+            abort(403)
+        invoices = db.execute("SELECT * FROM rent_invoices WHERE startup_id=? AND status<>'Cancelled' ORDER BY period_start DESC, id DESC LIMIT 100", (startup_id,)).fetchall()
+        payments = db.execute("SELECT * FROM rent_payments WHERE startup_id=? ORDER BY created_at DESC, id DESC LIMIT 100", (startup_id,)).fetchall()
+        credit_row = db.execute("SELECT COALESCE(SUM(amount_paise),0) AS balance FROM rent_credit_ledger WHERE startup_id=?", (startup_id,)).fetchone()
+        pending_row = db.execute("SELECT COALESCE(SUM(amount_paise),0) AS total FROM rent_payments WHERE startup_id=? AND status='Pending'", (startup_id,)).fetchone()
+    invoice_rows = []
+    outstanding_total = 0
+    for invoice in invoices:
+        item = dict(invoice)
+        item["outstanding_paise"] = rent_invoice_outstanding(invoice)
+        outstanding_total += item["outstanding_paise"]
+        invoice_rows.append(item)
+    return render_template("founder_rent.html", startup=startup, invoices=invoice_rows, payments=payments,
+                           credit_balance=int(credit_row["balance"] or 0), pending_payments=int(pending_row["total"] or 0),
+                           outstanding_total=outstanding_total, payment_methods=RENT_PAYMENT_METHODS, today=today_text())
+
+
+@app.get("/rent/payments/<int:payment_id>/receipt")
+@login_required
+def rent_payment_receipt(payment_id: int):
+    with db_session() as db:
+        payment = db.execute("SELECT * FROM rent_payments WHERE id=?", (payment_id,)).fetchone()
+        if not payment:
+            abort(404)
+        if g.user["role"] != "admin" and not (g.user["role"] == "founder" and payment["startup_id"] == g.user.get("startup_id")):
+            abort(403)
+        receipt_path = payment["receipt_path"]
+        receipt_name = payment["receipt_upload_name"]
+    try:
+        content = storage_download(receipt_path)
+    except FileNotFoundError:
+        abort(404)
+    mimetype = mimetypes.guess_type(receipt_name)[0] or "application/octet-stream"
+    return send_file(BytesIO(content), mimetype=mimetype, as_attachment=True, download_name=secure_filename(receipt_name) or "rent-receipt")
+
+
 SOCIAL_MEDIA_APPROVAL_HOURS = 72
 SOCIAL_MEDIA_REMINDER_START_HOURS = 48
 SOCIAL_MEDIA_REMINDER_INTERVAL_HOURS = 12
@@ -8039,7 +8813,7 @@ def export_startups():
     return csv_response("officeflow-startups.csv", ["Startup", "Sector", "Stage", "Founder", "Founder email", "Assigned mentor", "Status", "Milestones", "Completed milestones", "Meetings", "Summary", "Created"], data)
 
 
-BACKUP_TABLES = ["users", "intern_profiles", "staff_identity_documents", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_office_order_items", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents"]
+BACKUP_TABLES = ["users", "intern_profiles", "staff_identity_documents", "leave_requests", "inventory_items", "startups", "startup_founders", "startup_documents", "rent_invoices", "rent_payments", "rent_payment_allocations", "rent_credit_ledger", "rent_invoice_history", "rent_reminder_events", "meetings", "attendance", "office_settings", "reports", "tasks", "meeting_attendees", "meeting_attendance", "meeting_attachments", "startup_milestones", "startup_requirements", "startup_meeting_requests", "inventory_requests", "inventory_assignments", "inventory_suppliers", "inventory_office_orders", "inventory_office_order_items", "inventory_purchase_orders", "inventory_purchase_order_items", "inventory_goods_receipts", "inventory_goods_receipt_items", "audit_logs", "user_notifications", "support_tickets", "support_ticket_comments", "support_ticket_events", "knowledge_articles", "shared_documents"]
 
 
 def row_dict(row) -> dict:
@@ -8090,6 +8864,12 @@ def backup_bytes() -> bytes:
             content = storage_download(document["stored_name"])
             ext = Path(document.get("upload_name") or "attachment.bin").suffix or ".bin"
             archive.writestr(f"files/startup-document-{document['id']}{ext}", content)
+        for payment in data["tables"].get("rent_payments", []):
+            if not payment.get("receipt_path"):
+                continue
+            content = storage_download(payment["receipt_path"])
+            ext = Path(payment.get("receipt_upload_name") or "receipt.bin").suffix or ".bin"
+            archive.writestr(f"files/rent-payment-{payment['id']}{ext}", content)
         for document in data["tables"]["staff_identity_documents"]:
             if not document.get("stored_name"):
                 continue
@@ -8442,6 +9222,25 @@ def backup_restore():
                 (UPLOAD_DIR / filename).write_bytes(content)
                 document["stored_name"] = filename
 
+        for payment in tables.get("rent_payments", []):
+            if not payment.get("receipt_path"):
+                continue
+            ext = Path(payment.get("receipt_upload_name") or "receipt.bin").suffix or ".bin"
+            archive_path = f"files/rent-payment-{payment['id']}{ext}"
+            content = file_contents.get(archive_path)
+            if content is None:
+                payment["receipt_path"] = ""
+                continue
+            local_name = f"rent-restore-{uuid.uuid4().hex}{ext}"
+            if DATABASE_URL:
+                key = f"rent_receipts/restore/{local_name}"
+                content_type = RENT_RECEIPT_SIGNATURES.get(ext.lower(), ("application/octet-stream", None))[0]
+                storage_upload(key, content, content_type)
+                payment["receipt_path"] = key
+            else:
+                (UPLOAD_DIR / local_name).write_bytes(content)
+                payment["receipt_path"] = local_name
+
         for item in tables.get("inventory_items", []):
             if not item.get("image_path"):
                 continue
@@ -8528,7 +9327,7 @@ def backup_restore():
                 user["profile_photo"] = filename
 
         with db_session() as db:
-            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "shared_documents", "user_notifications", "audit_logs", "knowledge_articles", "login_limits", "password_reset_tokens", "staff_identity_documents", "intern_profiles", "leave_requests", "inventory_goods_receipt_items", "inventory_goods_receipts", "inventory_purchase_order_items", "inventory_purchase_orders", "inventory_office_order_items", "inventory_office_orders", "inventory_suppliers", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
+            for table in ["support_ticket_events", "support_ticket_comments", "support_tickets", "rent_reminder_events", "rent_invoice_history", "rent_payment_allocations", "rent_credit_ledger", "rent_payments", "rent_invoices", "shared_documents", "user_notifications", "audit_logs", "knowledge_articles", "login_limits", "password_reset_tokens", "staff_identity_documents", "intern_profiles", "leave_requests", "inventory_goods_receipt_items", "inventory_goods_receipts", "inventory_purchase_order_items", "inventory_purchase_orders", "inventory_office_order_items", "inventory_office_orders", "inventory_suppliers", "startup_documents", "startup_founders", "inventory_assignments", "inventory_requests", "startup_meeting_requests", "startup_requirements", "startup_milestones", "meeting_attendance", "meeting_attendees", "meeting_attachments", "tasks", "reports", "attendance", "office_settings", "meetings", "startups", "inventory_items", "users"]:
                 db.execute(f"DELETE FROM {table}")
             field_order = {
                 "users": ["id", "username", "full_name", "password_hash", "role", "active", "created_at", "startup_id", "email", "phone", "address", "designation", "joining_date", "profile_photo", "totp_secret", "totp_enabled", "session_version"],
@@ -8548,6 +9347,12 @@ def backup_restore():
                 "startups": ["id", "name", "sector", "stage", "founder_name", "founder_email", "status", "summary", "created_by", "created_at", "mentor_id", "registered_name", "brand_name", "company_email", "company_mobile", "dpiit_recognition_number", "business_concept", "innovation_type", "innovation_model", "funding_grants", "website_url", "industry_group", "sub_sector", "udyog_aadhaar_number", "nature_of_entity", "ipr_applied", "incorporation_number", "incorporation_date", "registered_address", "registered_state", "registered_city", "registered_tehsil", "pincode", "entity_pan_encrypted", "gst_number_encrypted", "tan_number_encrypted", "single_founder", "profile_completed_at"],
                 "startup_founders": ["id", "startup_id", "founder_order", "full_name", "gender", "mobile", "email", "pan_encrypted", "aadhaar_encrypted", "designation", "address", "equity_percent", "created_at", "updated_at"],
                 "startup_documents": ["id", "startup_id", "document_type", "upload_name", "stored_name", "content_type", "uploaded_by", "created_at"],
+                "rent_invoices": ["id", "startup_id", "startup_name_snapshot", "period_start", "period_end", "due_date", "amount_paise", "paid_amount_paise", "late_fee_paise", "late_fee_applied_paise", "status", "notes", "created_by", "created_at", "updated_at"],
+                "rent_payments": ["id", "startup_id", "startup_name_snapshot", "amount_paise", "payment_date", "payment_method", "transaction_reference", "receipt_upload_name", "receipt_path", "note", "status", "submitted_by", "reviewed_by", "reviewed_at", "review_note", "created_at"],
+                "rent_payment_allocations": ["id", "payment_id", "invoice_id", "amount_paise", "allocation_source", "created_at"],
+                "rent_credit_ledger": ["id", "startup_id", "startup_name_snapshot", "payment_id", "invoice_id", "entry_type", "amount_paise", "note", "created_by", "created_at"],
+                "rent_invoice_history": ["id", "invoice_id", "changed_by", "change_type", "previous_data", "new_data", "note", "created_at"],
+                "rent_reminder_events": ["id", "invoice_id", "event_key", "due_date_snapshot", "sent_at"],
                 "meetings": ["id", "title", "meeting_date", "start_time", "end_time", "location", "attendees", "agenda", "notes", "status", "created_by", "created_at", "is_startup", "investor", "pitch_deck_link", "nda_required", "startup_id"],
                 "attendance": ["id", "user_id", "work_date", "check_in", "check_out", "location_verified", "distance_m", "accuracy_m", "verification_method"],
                 "office_settings": ["id", "office_name", "latitude", "longitude", "radius_m", "max_accuracy_m", "updated_at"],
@@ -8713,6 +9518,7 @@ def daily_backup_and_retention():
         if _ADMIN_HOUSEKEEPING_DAY == current_day:
             return
         run_daily_backup_if_needed()
+        process_rent_reminders()
         cleanup_key = f"retention-cleanup:{current_day}"
         with db_session() as db:
             done = db.execute("SELECT bucket_key FROM login_limits WHERE bucket_key=?", (cleanup_key,)).fetchone()
@@ -8745,9 +9551,11 @@ def vercel_daily_operations():
         app.logger.error("Vercel daily maintenance backup failed: %s", backup_row["message"] if backup_row else "No backup row")
         return {"status": "error", "message": backup_row["message"] if backup_row else "Daily backup was not recorded."}, 500
     cleanup_expired_operational_data()
+    rent_result = process_rent_reminders()
     return {
         "status": "ok",
         "backup": backup_row["file_name"],
+        "rent": rent_result,
         "backup_bytes": backup_row["size_bytes"],
     }
 

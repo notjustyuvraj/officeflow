@@ -1,3 +1,19 @@
+# Changelog
+
+## 2.12.40 — Rent & Billing Management
+- Added Admin rent-period management with per-startup period dates, due dates, charges and configurable late fees.
+- Added Founder payment submissions with receipt uploads and Admin verification.
+- Added oldest-outstanding-first payment allocation and advance-credit balances for future rent.
+- Added daily in-app reminders from five days before through five days after the due date.
+- Added cycle-end late-fee processing after the five-day grace period, subject to the configured fee.
+- Added rent ledgers and receipt files to backup/restore workflows.
+- Secured rent ledger tables with PostgreSQL row-level security and server-only access.
+- Made payment review and late-fee application safe against overlapping Admin/cron requests.
+
+
+## 2.12.39 — Internal rent module implementation
+- Initial Rent & Billing scaffolding was integrated and superseded by the hardened 2.12.40 release.
+
 ## 2.12.38 — Permanent startup deletion
 - Added an Admin-only, CSRF-protected permanent-delete action to the Startup Portfolio, available for active and archived startups.
 - Permanently removes the startup row and its milestones, requirements, meeting requests, startup-tagged tasks, startup meetings, founder profile rows and document metadata.

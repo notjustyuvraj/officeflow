@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block title %}My Rent & Payments · NFED{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">FOUNDER PORTAL · FINANCE</div><h1>My Rent &amp; Payments</h1><p class="muted">View your rent schedule, submit payment receipts and track advance credit.</p></div><span class="type-label startup-label">{{ startup.name }}</span></div>
+<div class="stat-grid rent-stat-grid">
+  <div class="stat-card"><span class="stat-label">Outstanding rent</span><strong class="rent-stat-amount">{{ outstanding_total|inr }}</strong><span class="stat-foot">Current invoices after approved payments</span></div>
+  <div class="stat-card"><span class="stat-label">Available advance credit</span><strong class="rent-stat-amount">{{ credit_balance|inr }}</strong><span class="stat-foot">Automatically applied to new invoices</span></div>
+  <div class="stat-card"><span class="stat-label">Under verification</span><strong class="rent-stat-amount">{{ pending_payments|inr }}</strong><span class="stat-foot">Submitted payments awaiting Admin review</span></div>
+</div>
+<section class="panel table-panel"><div class="panel-heading"><div><div class="eyebrow">YOUR BILLING SCHEDULE</div><h2>Rent periods</h2><p class="muted">Each period can have its own dates and due date as set by Admin.</p></div></div>
+  {% if invoices %}<div class="table-wrap"><table><thead><tr><th>Rent period</th><th>Due date</th><th>Rent + applied fee</th><th>Paid</th><th>Outstanding</th><th>Status</th></tr></thead><tbody>{% for invoice in invoices %}<tr><td>{{ invoice.period_start }}<small>to {{ invoice.period_end }}</small></td><td>{{ invoice.due_date }}</td><td>{{ (invoice.amount_paise + invoice.late_fee_applied_paise)|inr }}</td><td>{{ invoice.paid_amount_paise|inr }}</td><td><b>{{ invoice.outstanding_paise|inr }}</b></td><td><span class="status status-{{ invoice.status|lower|replace(' ', '-') }}">{{ invoice.status }}</span></td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="empty-state">No rent invoice has been issued for your startup yet.</div>{% endif %}
+</section>
+<div class="rent-page-grid">
+  <section class="panel"><div class="panel-heading"><div><div class="eyebrow">PAYMENT SUBMISSION</div><h2>Submit a payment</h2><p class="muted">You can pay for the current dues, multiple future periods or make a custom advance payment.</p></div></div>
+    <form method="post" enctype="multipart/form-data" class="form-stack"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Amount paid (₹)<input type="number" name="amount" min="0.01" max="100000000" step="0.01" placeholder="14160.00" required></label>
+      <div class="form-grid"><label>Payment date<input type="date" name="payment_date" value="{{ today }}" max="{{ today }}" required></label><label>Payment mode<select name="payment_method" required>{% for method in payment_methods %}<option value="{{ method }}">{{ method }}</option>{% endfor %}</select></label></div>
+      <label>Transaction / bank reference<input name="transaction_reference" maxlength="160" placeholder="UTR / transaction ID (required for bank payments)"></label>
+      <label>Payment receipt (PDF, JPG, PNG or WEBP)<input type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" required></label>
+      <label>Note (optional)<textarea name="note" rows="2" maxlength="1000" placeholder="Mention the rent period(s) you intend to cover"></textarea></label>
+      <div class="rent-advance-note"><b>How advance payments work</b><p>After Admin approves your receipt, the amount is allocated to the oldest outstanding rent periods first. Any remaining amount is stored as advance credit and automatically applied to future invoices.</p></div>
+      <button class="btn btn-primary" type="submit">Submit payment for verification</button>
+    </form>
+  </section>
+  <section class="panel"><div class="panel-heading"><div><div class="eyebrow">PAYMENT HISTORY</div><h2>Your submissions</h2></div></div>
+    {% if payments %}<div class="rent-history-list">{% for payment in payments %}<div class="rent-history-row"><div><b>{{ payment.amount_paise|inr }} · {{ payment.payment_method }}</b><small>{{ payment.payment_date }}{% if payment.transaction_reference %} · {{ payment.transaction_reference }}{% endif %}</small><span class="status status-{{ payment.status|lower }}">{{ payment.status }}</span>{% if payment.review_note %}<p>{{ payment.review_note }}</p>{% endif %}</div><a class="text-link" href="{{ url_for('rent_payment_receipt', payment_id=payment.id) }}">Receipt</a></div>{% endfor %}</div>{% else %}<div class="empty-state">You have not submitted a rent payment yet.</div>{% endif %}
+  </section>
+</div>
+{% endblock %}

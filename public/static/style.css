@@ -728,3 +728,34 @@ form select, form textarea {
 .staff-delete-panel label { display: grid; gap: 5px; font-size: 12px; font-weight: 650; }
 .staff-delete-panel input { width: 100%; min-width: 0; }
 @media (max-width: 700px) { .staff-delete-panel { width: 100%; } }
+
+/* NFED 2.12.40 — startup rent and billing workspace. */
+.rent-page-grid{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);gap:18px;align-items:start}
+.rent-stat-grid .rent-stat-amount{font-size:clamp(19px,2vw,27px);letter-spacing:-.5px;overflow-wrap:anywhere}
+.rent-stat-grid .rent-stat-status{font-size:19px;line-height:1.2}
+.rent-payment-list,.rent-history-list{display:grid;gap:10px}
+.rent-payment-card{min-width:0;padding:13px;border:1px solid var(--line);border-radius:12px;background:#fbfcfe}
+.rent-payment-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.rent-payment-card-head>div:first-child{display:grid;gap:4px;min-width:0}
+.rent-payment-card-head b{font-size:13px;color:var(--navy);overflow-wrap:anywhere}
+.rent-payment-card-head small,.rent-payment-meta{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+.rent-payment-amount{display:grid;justify-items:end;gap:5px;flex:none;font-size:14px;font-weight:900;color:var(--navy);white-space:nowrap}
+.rent-payment-meta{display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:9px;margin-top:8px;border-top:1px solid #eaf0f7}
+.rent-review-form{display:grid;gap:9px;margin-top:11px;padding-top:11px;border-top:1px solid #eaf0f7}
+.rent-review-form label{display:grid;gap:6px;color:#29466c;font-size:11px;font-weight:800}
+.rent-review-form textarea{width:100%;border:1px solid #d2dfed;border-radius:9px;padding:9px;font:inherit;font-size:12px}
+.rent-invoice-panel{margin-top:18px}
+.rent-table-heading{align-items:center}
+.rent-advance-note{padding:12px 14px;border:1px solid #dbe7f5;border-radius:10px;background:#f5f8fc;color:#3d5573;font-size:11px;line-height:1.55}
+.rent-advance-note b{display:block;color:var(--navy);margin-bottom:3px}
+.rent-advance-note p{margin:0}
+.rent-history-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:11px 0;border-top:1px solid #eaf0f7}
+.rent-history-row:first-child{border-top:0}
+.rent-history-row>div{display:grid;gap:4px;min-width:0}
+.rent-history-row b{font-size:12px;color:var(--navy)}
+.rent-history-row small{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+.rent-history-row strong{font-size:13px;white-space:nowrap;color:var(--navy)}
+.rent-history-row p{margin:2px 0 0;color:#617895;font-size:11px;overflow-wrap:anywhere}
+.status-partially-paid{background:#fff6df;color:#7a5100;border-color:#f1dda4}
+@media(max-width:900px){.rent-page-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){.rent-payment-card-head{flex-direction:column}.rent-payment-amount{justify-items:start;white-space:normal}.rent-payment-meta{align-items:flex-start;flex-direction:column}.rent-table-heading{align-items:flex-start;flex-direction:column}.rent-table-heading form{width:100%}}
